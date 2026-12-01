@@ -14,7 +14,7 @@
 //        都等於現在的值、沒加 --redo → 不送出,印 {"skipped":true,"file":…}。同 id 同雜湊成功生成的張數(跨派工、跨日期)已有 3 張 → 結束碼 5。
 //   node restyle.mjs pending --plan <plan.json> [--art art] [--redo <id>]...
 //        第二次派工的第 0 步預估:印這次要生成的 item(items[{id, reason}])、count、跳過的 skipped、已達 3 張的 blocked;判斷和 gen 的跳過共用(itemState)
-//   node restyle.mjs verdict --out-dir <過程目錄> --item <id> --n <n> accepted|rejected   看圖後寫入 manifest
+//   node restyle.mjs verdict [--art art] --out-dir <過程目錄> --item <id> --n <n> accepted|rejected   看圖後寫入 manifest
 //   node restyle.mjs pick    --plan <plan.json> --trial art/out/<日期>-restyle/trial-<n>.png [--repick]
 //        trial 要是 manifest 裡 Codex 產生的那張(雜湊比對)→ 複製成 art/restyle/anchor.png,style.json 的 trial = n(其他欄位保留,沒有就建空白骨架);
 //        已有 anchor:n 相同 → 沿用(reused: true);不同且沒加 --repick → 結束碼 2,印受影響要重畫的 id 與張數。
@@ -113,8 +113,9 @@ function projectBudget(art, file, limit) {
   };
   read();
   return {
-    reserve(run, what) {
+    reserve(run, what, precheck) {
       return withLock(want, () => {
+        precheck?.(); // 在鎖內重新檢查(同 id 3 張上限、試作檔已存在):平行的 gen / trial 不會一起越過
         const b = read(), m = countGenerated(art), used = Math.max(b.used, m);
         if (used + 1 > limit) throw new BudgetError(`${what} 需要 1 張,已用 ${used} / 上限 ${limit}:不送出`);
         b.used = used + 1; b.limit = limit; b.runs.push({ run, what, at: new Date().toISOString(), used: b.used, limit });
@@ -133,17 +134,17 @@ export function budgetStatus(art, limit) {
 }
 
 // ---------- 出圖(trial / gen 共用)----------
-async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n, file, text, task, ref, refs, anchor_sha, subject_sha, reserveName }) {
+async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n, file, text, task, ref, refs, anchor_sha, subject_sha, reserveName, precheck }) {
   if (!run) die('缺 --run <派工 id>');
   const b = projectBudget(art, budget, limit);
   let mode; try { mode = loginMode(); } catch (e) { if (e instanceof CodexMissing) die(e.message); throw e; }
   if (mode !== 'chatgpt') die(NOT_CHATGPT(mode));
-  const used = b.reserve(run, `codex ${kind} ${id}${kind === 'trial' ? ' ' + n : ''}`); // 送出前先記;超過上限丟 BudgetError(結束碼 6)
+  const used = b.reserve(run, `codex ${kind} ${id}${kind === 'trial' ? ' ' + n : ''}`, precheck); // 送出前先記;超過上限丟 BudgetError(結束碼 6)
   mkdirSync(outDir, { recursive: true });
   const manifest = join(outDir, 'manifest.json'), uid = randomUUID();
   // 記帳之後到 codexImage 接手訊號之前被中止:刪佔位檔、把 pending 那筆改成被中止,不留 0 位元組的圖與永遠 pending 的紀錄
   let early = { placeholder: null, appended: false };
-  const earlyAbort = (sig) => { try { if (early.placeholder && statSync(early.placeholder).size === 0) rmSync(early.placeholder); } catch { /* */ } if (early.appended) { try { updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, { status: '被中止', file: null }); return 1; }); } catch { /* */ } } process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143); };
+  const earlyAbort = (sig) => { try { if (early.placeholder && statSync(early.placeholder).size === 0) rmSync(early.placeholder); } catch { /* */ } if (early.appended) { try { updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, { status: '被中止', file: null, ...(kind === 'item' ? { n: null } : {}) }); return 1; }); } catch { /* */ } } process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143); };
   const SIGS = ['SIGINT', 'SIGTERM', 'SIGHUP']; for (const s of SIGS) process.once(s, earlyAbort);
   const releaseEarly = () => { for (const s of SIGS) process.removeListener(s, earlyAbort); };
   try { if (reserveName) { ({ n, file } = reserveName()); early.placeholder = join(outDir, file); } } // 佔好檔名(wx),平行時不撞號
@@ -184,7 +185,8 @@ export async function trial(planPath, { n, outDir, budget, limit, run, art: artA
   if (![1, 2, 3].includes(n)) die('--n 要是 1、2 或 3');
   const file = `trial-${n}.png`;
   if (existsSync(join(o, file)) && !redo) die(`${file} 已存在:要重做加 --redo(會再用 1 張)`);
-  return generate({ art, outDir: o, budget, limit, run, timeout, kind: 'trial', id: 'trial', n, file, text: trialPrompt(plan, n), task: T.task_trial, ref: null, refs: [], anchor_sha: null, subject_sha: null });
+  return generate({ art, outDir: o, budget, limit, run, timeout, kind: 'trial', id: 'trial', n, file, text: trialPrompt(plan, n), task: T.task_trial, ref: null, refs: [], anchor_sha: null, subject_sha: null,
+    precheck: () => { if (existsSync(join(o, file)) && !redo) die(`${file} 已存在(平行的另一個 trial 剛完成):要重做加 --redo`); } });
 }
 
 export async function gen(planPath, { item: id, ref, outDir, budget, limit, run, art: artArg, timeout = 540, redo = false }) {
@@ -207,7 +209,8 @@ export async function gen(planPath, { item: id, ref, outDir, budget, limit, run,
   const reserveName = () => {
     for (let k = 1; ; k++) { const f = `${id}-${k}.png`; try { writeFileSync(join(o, f), '', { flag: 'wx' }); return { n: k, file: f }; } catch (e) { if (e.code !== 'EEXIST') throw e; } }
   };
-  return generate({ art, outDir: o, budget, limit, run, timeout, kind: 'item', id, n: null, file: null, text, task: T.task_ref, ref: anchor, refs: ['restyle/anchor.png'], anchor_sha, subject_sha, reserveName });
+  return generate({ art, outDir: o, budget, limit, run, timeout, kind: 'item', id, n: null, file: null, text, task: T.task_ref, ref: anchor, refs: ['restyle/anchor.png'], anchor_sha, subject_sha, reserveName,
+    precheck: () => { const s2 = itemState(allEntries(art), item, anchor_sha, redo, style, plan); if (s2.generated >= 3) die(`${id} 在相同的 anchor 與 subject 下已生成 ${s2.generated} 次:不再送出,記失敗`, 5, { ok: false, id, generated: s2.generated }); if (!redo && (s2.undecided || s2.skip)) die(`${id} 剛被平行的另一個 gen 處理過(${s2.reason}):這次不送出,重跑一次 gen 看結果`, 2); } });
 }
 
 // gen 的跳過判斷與 pending 共用:該 id 最新一筆 verdict: accepted、anchor_sha 與 subject_sha 都等於現在的值、沒有 --redo → 跳過;
@@ -227,7 +230,10 @@ export function itemState(entries, item, anchor_sha, redo = false, style = null,
   const newer = accIdx >= 0 ? mine.slice(accIdx + 1).filter(({ e }) => e.anchor_sha === anchor_sha && e.subject_sha === subject_sha) : [];
   const latestRejected = newer.some(({ e }) => e.verdict === 'rejected');
   // accepted 之後有同雜湊、出圖成功但還沒判定的新圖(例如「重做」後派工中斷):不要跳過,先判定那張
-  const undecided = newer.find(({ e }) => e.status === 'ok' && e.file && e.verdict == null);
+  // 沒有 accepted 時(第一次出圖、或上一張 rejected 後)也一樣:同雜湊下最後一張出圖成功的還沒判定 → 先判定
+  const sameHash = (accIdx >= 0 ? newer : mine.filter(({ e }) => e.anchor_sha === anchor_sha && e.subject_sha === subject_sha)).filter(({ e }) => e.status === 'ok' && e.file);
+  const lastOk = sameHash.at(-1);
+  const undecided = lastOk && lastOk.e.verdict == null ? lastOk : null;
   if (!redo && undecided) return { skip: false, reason: '有還沒判定的新圖(先看圖寫 verdict)', latest: undecided, undecided: true, generated: mine.filter(({ e }) => e.status === 'ok' && e.anchor_sha === anchor_sha && e.subject_sha === subject_sha).length, subject_sha };
   if (!redo && anchor_sha && accepted && !latestRejected)
     return { skip: true, reason: '已有 accepted 的一張,anchor 與 subject 都沒變', latest: accepted, generated, subject_sha };
@@ -272,9 +278,9 @@ export function needs(planPath, { out, art: artArg }) {
   return { ok: true, file: dst, needs: doc.needs.length };
 }
 
-export function verdict({ outDir, item, n, value }) {
+export function verdict({ outDir, item, n, value, art: artArg }) {
   if (!['accepted', 'rejected'].includes(value)) die('最後一個參數要是 accepted 或 rejected');
-  if (!/-restyle$/.test(basename(resolve(outDir)))) die(`--out-dir 要是 art/out/<日期>-restyle(收到 ${outDir})`);
+  checkOutDir(real(artArg ?? 'art'), real(outDir)); // 必須是這個專案的 art/out/<日期>-restyle
   const manifest = join(resolve(outDir), 'manifest.json');
   if (!existsSync(manifest)) die(`${manifest} 不存在`);
   let found = 0;
@@ -398,7 +404,7 @@ if (isMain) {
       else r = { task: 'task_ref', prompt: itemPrompt(p, loadStyle(art), itemOf(p, f.item ?? die('缺 --item <id> 或 --trial <n>'))) };
     } else if (cmd === 'trial') r = await trial(plan(), { n: int('n'), outDir: f['out-dir'] ?? die('缺 --out-dir'), budget: f.budget, limit: f.limit != null ? int('limit') : undefined, run: f.run, art: f.art, timeout: int('timeout', 540), redo: !!f.redo });
     else if (cmd === 'gen') r = await gen(plan(), { item: f.item ?? die('缺 --item'), ref: f.ref, outDir: f['out-dir'] ?? die('缺 --out-dir'), budget: f.budget, limit: f.limit != null ? int('limit') : undefined, run: f.run, art: f.art, timeout: int('timeout', 540), redo: !!f.redo });
-    else if (cmd === 'verdict') r = verdict({ outDir: f['out-dir'] ?? die('缺 --out-dir'), item: f.item ?? die('缺 --item'), n: int('n'), value: pos[0] ?? die('缺 accepted|rejected') });
+    else if (cmd === 'verdict') r = verdict({ art: f.art, outDir: f['out-dir'] ?? die('缺 --out-dir'), item: f.item ?? die('缺 --item'), n: int('n'), value: pos[0] ?? die('缺 accepted|rejected') });
     else if (cmd === 'pick') r = pick(plan(), { trial: f.trial, repick: !!f.repick, art: f.art });
     else if (cmd === 'budget') r = budgetStatus(resolve(f.art ?? die('缺 --art')), f.limit != null ? int('limit') : undefined);
     else if (cmd === 'audit') r = audit({ art: f.art, plan: f.plan, allowMissing: f['allow-missing'] === true });

@@ -165,7 +165,7 @@ node <kit>/scripts/restyle.mjs pick  --plan … --trial art/out/<日期>-restyle
 # 3. 整套(只附 anchor.png,前言寫明它只代表畫風)
 node <kit>/scripts/restyle.mjs gen   --plan … --item <id> --ref art/restyle/anchor.png --out-dir art/out/<日期>-restyle --budget art/restyle/budget.json --limit <M> --run <派工 id> [--redo] [--timeout 540]
 node <kit>/scripts/restyle.mjs pending --plan art/restyle/plan.json --art art [--redo <id>]...   # 第二次派工第 0 步預估:這次要生成的 items / count、skipped、blocked(已 3 張);和 gen 的跳過判斷同一段程式,不送出
-node <kit>/scripts/restyle.mjs verdict --out-dir art/out/<日期>-restyle --item <id> --n <n> accepted|rejected
+node <kit>/scripts/restyle.mjs verdict --art art --out-dir art/out/<日期>-restyle --item <id> --n <n> accepted|rejected
 node <kit>/scripts/restyle.mjs budget --art art --limit <M>
 node <kit>/scripts/restyle.mjs audit  --art art --plan art/restyle/plan.json
 node <kit>/scripts/restyle.mjs cleanup --stage art/out/<日期>-restyle/stage [--item <id>] [--tmp $TMPDIR/game-art-kit/<name>/<派工 id>]
