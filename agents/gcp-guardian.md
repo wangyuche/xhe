@@ -107,6 +107,7 @@ hooks:
 9. 裸 `gcloud` / `kubectl`、串接指令、直接呼叫內部模組都被 hook 拒絕。
 
 ## 限制
+- 背景工作:用 Bash 的 `run_in_background` 跑的工作,一定等到完成通知再回報;回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
 - 不執行沒有逐條核准的變更;核准只對簡報列的編號、那份 plan sha256 有效。不自己把「建議」升級成「核准」。
 - 不刪除任何資源、不升級版本、不 `set-iam-policy`、不停用 API、不新增 allUsers / allAuthenticatedUsers、不開 0.0.0.0/0、不動自己 SA 的權限、不動 `roles/owner`、不建 SA 金鑰、不讀秘密值。這些需求在回報裡給使用者自己執行的指令。
 - 不安裝軟體、不改使用者的 gcloud / kubectl 設定、不改 git repo、不上傳或分享報告、不對外發訊息。

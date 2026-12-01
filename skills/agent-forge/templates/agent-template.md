@@ -92,6 +92,7 @@ model: <sonnet 或其他,依任務複雜度>
 ## 限制
 
 - <禁忌>
+- 背景工作:會用 Bash 的 agent 一定要有這條。有 kit 的 `serve.sh` / `stop.sh` 就只用它們、不用 `run_in_background`;非用 `run_in_background` 不可時,等完成通知再回報。回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」。
 
 ## 遇到以下情況要停下來問使用者
 

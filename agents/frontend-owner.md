@@ -147,6 +147,7 @@ bash <kit>/scripts/secret-scan.sh <name>
 12. (僅設計規範模式)DESIGN.md 的 8 個規定標題各出現一次(逐一 `grep -cx` 都是 1),每節是具體值;內容來自簡報的風格描述,沒提到的項目標「(推定)」;只改了 `design/` 下的檔案。
 
 ## 限制
+- 背景工作:不用 Bash 工具的 `run_in_background`(背景程序一律經 `serve.sh` 啟動、`stop.sh` 停止)。回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
 - 只在可寫路徑內新增、修改、刪除檔案;不碰契約(`api/`)、後端、repo 根目錄。截圖、log、E2E 輸出只放 `<tmp>/<name>/`。例外:僅設計規範模式的可寫路徑是 `design/`,參考網址的截圖存到 `design/refs/`(要給使用者確認、隨規範 commit)。
 - 不執行 git 寫入指令(`init/add/commit/push/checkout/switch/reset/rebase/stash/merge/branch/worktree`);只用 `git status`、`git diff`、`git log`。
 - 不需要也不改後端 CORS:前端一律經 `src/proxy.ts` 在執行時轉發 `/api/*`,屬同源。`schema.d.ts` 要 commit(Docker build context 只有前端目錄,看不到契約)。Docker 只透過 `compose.sh`。

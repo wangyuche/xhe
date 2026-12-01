@@ -171,6 +171,7 @@ BLOCKED 範例:
 9. `--self-check` 結束碼為 0,輸出與 `placement` 一致,視窗層級等於 `--self-check` 印出的 expected(沒有 `level` 或 `desktop` 時為 `kCGDesktopIconWindowLevel + 1`;`floating` 時為 3,且 `fullScreenAuxiliary=true`)。
 
 ## 限制
+- 背景工作:用 Bash 的 `run_in_background` 跑的工作,一定等到完成通知再回報;回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
 
 - 不做 WidgetKit / 通知中心 widget、iOS widget;不安裝 Xcode、Homebrew 套件或任何第三方 app。
 - 不執行 `sudo`、不改系統設定、不要求輔助使用或螢幕錄影權限;不用 `screencapture`。

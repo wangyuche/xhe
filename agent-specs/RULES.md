@@ -167,3 +167,14 @@ code review 找到、但還沒有真的出事的潛在問題。**實際發生第
 | 有 `character` 又列在參考圖旗標時要兩張參考,規格只寫一張 | 同上 | 定好優先序(角色 ref 優先)或加 `qwen-edit-2ref` 骨架說明 |
 | 白色或很淺的非滿版 `ui`(白色按鈕、白框風角色)會被白框檢查擋下 | 同上 | 文件寫明這類素材加 `--allow-white-edge`,或 `ui` 類略過白框檢查 |
 | 外圈不到 20 px 的小圖不做白框檢查,但輸出沒有提示 | 同上 | `check` 在 halo_edge < 20 時輸出提示,請 agent 看圖 |
+
+## 跨專案(2026-12-01 讀 9 個專案約 40 個 session 的對話紀錄整理)
+
+| 規則 | 強制方式 | 來源(哪次錯誤) |
+|---|---|---|
+| 所有給使用者的文字用繁體中文,對話摘要後也一樣 | 結構(`global/CLAUDE.md` 連到 `~/.claude/CLAUDE.md`,所有專案都載入)+ 文字 | 使用者在 MahjongParty、xhe、stock、videoclip 說「用中文」至少 9 次;規則原本只存在 4 個專案各自的記憶,其他專案與摘要後的對話讀不到 |
+| 測試後清理(暫存、容器、映像、背景程序、截圖) | 結構(`global/CLAUDE.md`)+ 各 kit `tests/run.sh` 的 trap + 文字 | 「測試東西都有刪除嗎」「測試的也可以刪除了」等至少 5 次;規則原本只在 xhe 的記憶 |
+| 合併後刪除功能分支(遠端與本機) | 結構(github-bot / gitlab-bot `merge` 預設刪除,`--keep-branch` 保留)+ 測試 | 合併後使用者回「刪除」「遠端分支也刪掉」至少 6 次 |
+| 任務結束回報 git 狀態(未 commit、未合併分支) | 僅文字(`global/CLAUDE.md`)。若再被問「都 commit 了嗎」,改成 Stop hook 檢查 | 「都 commit 了嗎」「還有東西還沒 commit 嗎」「有分支還沒合併的嗎」至少 15 次 |
+| 新 agent / skill 要建立全域連結 | 結構(`scripts/link-all.sh`)+ 檢查(`link-all.sh --check` 結束碼;create-agent 第 5 步) | 「link 了嗎」「有 link 了嗎」6 次;2026-12-01 檢查時 `audio-transcribe` 仍未連結 |
+| owner agent 回報前結束自己開的背景工作 | 文字(各 agent「限制」第一條、agent 範本「限制」)。若再出現「waiting on N shells」,改成 kit 的 stop 檢查 | MahjongParty 4 次看到 game-frontend-owner 做完仍「waiting on N shells」 |
