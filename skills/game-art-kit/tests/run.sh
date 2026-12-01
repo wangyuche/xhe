@@ -575,6 +575,9 @@ if [ -x "$CH" ]; then
   [ "$(jq_ 'j.images.map(i=>i.url.split("/").pop()+":"+i.format+":"+i.width+"x"+i.height).sort().join(",")' < "$INV")" = "after_click.png:png:20x20,bg_dragon_palace.png:png:160x90,hero.png:png:48x24,lantern.jpg:jpeg:70x50,spark.gif:gif:1x1,sym:png:8x8,sym:png:8x8,sym_avif.avif:avif:24x16,symbols.png:png:64x32,ui_panel.png:png:300x100,ui_spin_btn.png:png:64x64,ui_turbo.png:png:48x48" ] \
     && ! grep -q 'v=3' "$INV" && [ "$(jq_ 'j.images.every(i=>/^[0-9a-f]{64}$/.test(i.sha256)&&i.bytes>0&&i.mime.startsWith("image/"))' < "$INV")" = true ] \
     && ok "inventory:圖片回應(PNG / JPEG / GIF 檔頭寬高、sha256、MIME、路徑去 query);點擊 (100,100) 後才載入的圖也有(--click 有效)" || bad "inventory 圖片" "$(jq_ 'j.images' < "$INV")"
+  t0=$(date +%s); o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/slot/" --out "$RW/invc" --wait 2 --click 1230,40@4 --click 1230,40)"; rc=$?; t1=$(date +%s)
+  [ $rc -eq 0 ] && [ $((t1 - t0)) -ge 8 ] && [ "$(jq_ 'JSON.stringify(j.clicks)' < "$RW/invc/inventory.json")" = '[[1230,40,4],[1230,40,1]]' ] && ok "inventory --click x,y@秒:點完等指定秒數再點下一個(預設 1 秒),inventory.json 記點擊與等待" || bad "inventory click@" "rc=$rc $((t1 - t0))s $o"
+  o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/slot/" --out "$RW/invc2" --click 1,1@99 2>&1)"; [ $? -eq 2 ] && ok "inventory --click 的 @秒 超過 60 → 結束碼 2" || bad "inventory click@ 範圍" "$o"
   [ "$(jq_ 'j.atlases.map(a=>a.kind+":"+a.frames.map(f=>f.name+"="+f.width+"x"+f.height+(f.sha256?"#":"")).join("|")).join(",")' < "$INV")" = "texturepacker:dragon_gold.png=32x32#|sym_PearlHigh.png=40x40#,spine:tiger_claw=24x24#|phoenixFeather=24x24" ] \
     && ok "inventory:圖集(TexturePacker hash frames 用 sourceSize、Spine .atlas region;frame 像素雜湊,rotated 不算)" || bad "inventory 圖集" "$(jq_ 'j.atlases' < "$INV")"
   [ "$(jq_ 'j.viewports.map(v=>v.width+":"+v.canvas.width+"x"+v.canvas.height+"/"+v.canvas.clientWidth+"/"+v.devicePixelRatio).join(",")+":"+j.adaptive_canvas' < "$INV")" = "1280:1280x720/1280/1,1920:1280x720/1920/1:false" ] \
@@ -620,6 +623,8 @@ fi
 
 # plan-sources → plan.json
 o="$(R plan-sources --inventory "$INV")"; echo "$o" > "$RW/src.json"
+echo '{"url":"http://127.0.0.1/help/","images":[{"url":"http://127.0.0.1/help/paytable_kirin.png","sha256":"abcdefabcdefabcdef00","width":10,"height":10}],"atlases":[]}' > "$RW/inv-rules.json"
+o2="$(R plan-sources --inventory "$INV" --inventory "$RW/inv-rules.json")" && [ "$(echo "$o2" | jq_ 'j.source_fingerprints.some(f=>f.sha256==="abcdefabcdefabcd")')" = true ] && [ "$(echo "$o2" | jq_ 'j.source_stems.length')" -gt "$(echo "$o" | jq_ 'j.source_stems.length')" ] && ok "restyle plan-sources:--inventory 可給多次(說明頁那幾次的圖片與網址詞幹一起算)" || bad "plan-sources 多個" "$o2"
 [ "$(echo "$o" | jq_ 'j.source_fingerprints.length>=2&&j.source_stems.length>=5&&j.source_fingerprints.every(f=>/^[0-9a-f]{16}$/.test(f.sha256))')" = true ] && ! echo "$o" | grep -qi 'dragon\|pearl\|tiger\|phoenix\|palace' \
   && ok "restyle plan-sources:印 source_fingerprints / source_stems(只有雜湊前 16 碼,不含原檔名)" || bad "plan-sources" "$o"
 node -e '
@@ -664,14 +669,14 @@ o="$(R prompt --plan "$PL" --trial 2)" && echo "$o" | grep -q 'soft watercolor' 
 # trial(假 codex,不附圖)
 export CODEX_EXE="$K/tests/fake-codex.mjs" CODEX_HOME="$W/codexhome-rs" FAKE_CODEX_LOG="$W/codex-rs.log"; mkdir -p "$CODEX_HOME"; : > "$FAKE_CODEX_LOG"
 cnt() { wc -l < "$FAKE_CODEX_LOG" | tr -d ' '; }
-o="$(OPENAI_API_KEY=sk-should-not-pass R trial --plan "$PL" --n 1 --out-dir "$RO" --budget "$RB" --limit 12 --run r-1)"; rc=$?
+o="$(OPENAI_API_KEY=sk-should-not-pass R trial --plan "$PL" --n 1 --out-dir "$RO" --budget "$RB" --run r-1)"; rc=$?
 [ $rc -eq 0 ] && [ -s "$RO/trial-1.png" ] && tail -1 "$FAKE_CODEX_LOG" | grep -q '"hasImage":false' && tail -1 "$FAKE_CODEX_LOG" | grep -q '"noImageTask":true' && tail -1 "$FAKE_CODEX_LOG" | grep -q '"hasOpenAIKey":false' \
-  && [ "$(jq_ 'j.used+":"+j.limit+":"+j.runs.length' < "$RB")" = "1:12:1" ] && [ -z "$(ls -A "$CODEX_HOME/generated_images")" ] \
+  && [ "$(jq_ 'j.used+":"+("limit" in j)+":"+j.runs.length+":"+("limit" in j.runs[0])' < "$RB")" = "1:false:1:false" ] && [ -z "$(ls -A "$CODEX_HOME/generated_images")" ] \
   && [ "$(jq_ 'j.items.map(e=>e.kind+":"+e.n+":"+e.file+":"+JSON.stringify(e.refs)+":"+e.status+":"+e.verdict+":"+e.budget_used).join()' < "$RO/manifest.json")" = 'trial:1:trial-1.png:[]:ok:null:1' ] \
   && ok "restyle trial:不附圖(沒有 -i、前言寫明沒附圖)→ trial-1.png;專案累計 1 張;manifest pending → ok 同一筆、refs [];thread 目錄已刪" || bad "restyle trial" "rc=$rc $o $(tail -1 "$FAKE_CODEX_LOG")"
-n0=$(cnt); o="$(R trial --plan "$PL" --n 1 --out-dir "$RO" --budget "$RB" --limit 12 --run r-1 2>&1)"; [ $? -eq 2 ] && [ "$(cnt)" = "$n0" ] && ok "restyle trial:trial-1.png 已存在、沒加 --redo → 結束碼 2,不送出" || bad "trial 重複" "$o"
-R trial --plan "$PL" --n 2 --out-dir "$RO" --budget "$RB" --limit 12 --run r-1 >/dev/null && R trial --plan "$PL" --n 3 --out-dir "$RO" --budget "$RB" --limit 12 --run r-1 >/dev/null && [ "$(jq_ 'j.used' < "$RB")" = 3 ] && ok "restyle trial:3 張試作,累計 3" || bad "trial 2/3" "$(cat "$RB")"
-o="$(R trial --plan "$PL" --n 1 --out-dir "$RA/out/x" --budget "$RB" --limit 12 --run r-1 2>&1)"; [ $? -eq 2 ] && o2="$(R trial --plan "$PL" --n 1 --out-dir "$RO" --budget "$RW/b.json" --limit 12 --run r-1 --redo 2>&1)"; [ $? -eq 2 ] && echo "$o2" | grep -q 'art/restyle/budget.json' \
+n0=$(cnt); o="$(R trial --plan "$PL" --n 1 --out-dir "$RO" --budget "$RB" --run r-1 2>&1)"; [ $? -eq 2 ] && [ "$(cnt)" = "$n0" ] && ok "restyle trial:trial-1.png 已存在、沒加 --redo → 結束碼 2,不送出" || bad "trial 重複" "$o"
+R trial --plan "$PL" --n 2 --out-dir "$RO" --budget "$RB" --run r-1 >/dev/null && R trial --plan "$PL" --n 3 --out-dir "$RO" --budget "$RB" --run r-1 >/dev/null && [ "$(jq_ 'j.used' < "$RB")" = 3 ] && ok "restyle trial:3 張試作,累計 3" || bad "trial 2/3" "$(cat "$RB")"
+o="$(R trial --plan "$PL" --n 1 --out-dir "$RA/out/x" --budget "$RB" --run r-1 2>&1)"; [ $? -eq 2 ] && o2="$(R trial --plan "$PL" --n 1 --out-dir "$RO" --budget "$RW/b.json" --run r-1 --redo 2>&1)"; [ $? -eq 2 ] && echo "$o2" | grep -q 'art/restyle/budget.json' \
   && ok "restyle trial:--out-dir 不是 art/out/*-restyle、--budget 不是專案層級累計檔 → 結束碼 2" || bad "trial 路徑檢查" "$o $o2"
 o="$(R pending --plan "$PL")" && [ "$(echo "$o" | jq_ 'j.anchor+":"+j.count+":"+j.skipped.length')" = "false:5:0" ] && echo "$o" | grep -q 'pick' && [ "$(node "$K/scripts/comfy.mjs" pngsize "$RO/trial-1.png")" = '{"width":144,"height":96}' ] \
   && ok "restyle pending:還沒有 anchor → 全部 5 項要生成(提示先 pick);假 codex 試作依 Canvas 出橫圖" || bad "pending 無 anchor" "$o"
@@ -682,19 +687,19 @@ o="$(R pick --plan "$PL" --trial "$RA/out/20261130-restyle/trial-2.png" 2>&1)"; 
 rm -rf "$RA/out/20261130-restyle"
 o="$(R pick --plan "$PL" --trial "$RO/trial-1.png")" && cmp -s "$RO/trial-1.png" "$RA/restyle/anchor.png" && [ "$(jq_ 'j.trial' < "$RA/restyle/style.json")" = 1 ] && echo "$o" | grep -q '"style_needs_text":true' \
   && ok "restyle pick:trial-1 → anchor.png、style.json trial = 1(風格文字待寫)" || bad "restyle pick" "$o"
-n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-2 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q 'style' && [ "$(cnt)" = "$n0" ] && ok "restyle gen:style.json 的 style 是空的 → 結束碼 2,不送出" || bad "gen 沒 style" "$o"
+n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-2 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q 'style' && [ "$(cnt)" = "$n0" ] && ok "restyle gen:style.json 的 style 是空的 → 結束碼 2,不送出" || bad "gen 沒 style" "$o"
 node -e 'const fs=require("fs"),f=process.argv[1],s=JSON.parse(fs.readFileSync(f));Object.assign(s,{style:"bold ink outlines, flat washi paper colors",palette:"vermilion, indigo, cream",line:"thick brush ink",avoid:"photorealism, text",source:"和風、紙感"});fs.writeFileSync(f,JSON.stringify(s))' "$RA/restyle/style.json"
-cp "$RA/restyle/anchor.png" "$RW/other.png"; n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RW/other.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-2 2>&1)"; [ $? -eq 2 ] && [ "$(cnt)" = "$n0" ] && ok "restyle gen:--ref 不是 art/restyle/anchor.png → 結束碼 2" || bad "gen ref" "$o"
+cp "$RA/restyle/anchor.png" "$RW/other.png"; n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RW/other.png" --out-dir "$RO" --budget "$RB" --run r-2 2>&1)"; [ $? -eq 2 ] && [ "$(cnt)" = "$n0" ] && ok "restyle gen:--ref 不是 art/restyle/anchor.png → 結束碼 2" || bad "gen ref" "$o"
 
 # gen
-o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-2)"; rc=$?
+o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-2)"; rc=$?
 [ $rc -eq 0 ] && [ -s "$RO/symbol.high1-1.png" ] && tail -1 "$FAKE_CODEX_LOG" | grep -q '"hasImage":true,"ref":"anchor.png"' && tail -1 "$FAKE_CODEX_LOG" | grep -q '"styleOnlyTask":true' \
   && [ "$(jq_ '(e=>[e.kind,e.id,e.n,e.file,JSON.stringify(e.refs),/^[0-9a-f]{16}$/.test(e.anchor_sha),/^[0-9a-f]{16}$/.test(e.subject_sha),e.status,e.verdict,e.budget_used,e.thread_cleaned].join())(j.items.at(-1))' < "$RO/manifest.json")" = 'item,symbol.high1,1,symbol.high1-1.png,["restyle/anchor.png"],true,true,ok,,4,true' ] \
   && ok "restyle gen:只附 anchor.png(前言:只代表畫風)→ symbol.high1-1.png;manifest 記 refs、anchor_sha、subject_sha、累計 4" || bad "restyle gen" "rc=$rc $o $(tail -1 "$FAKE_CODEX_LOG")"
 o="$(R prompt --plan "$PL" --item ui.panel)" && echo "$o" | grep -q 'plain flat single-color center' && echo "$o" | grep -q 'vermilion' && echo "$o" | grep -q 'horizontal 3:2' && ok "restyle prompt --item:role 範本 + style.json + subject + 生成比例" || bad "prompt item" "$o"
 o="$(R verdict --art "$RA" --out-dir "$RO" --item symbol.high1 --n 1 accepted)" && [ "$(jq_ 'j.items.at(-1).verdict' < "$RO/manifest.json")" = accepted ] && ok "restyle verdict:看圖後寫 accepted" || bad "verdict" "$o"
 o="$(R verdict --art "$RA" --out-dir "$RO" --item symbol.high1 --n 9 accepted 2>&1)"; [ $? -eq 2 ] && ok "restyle verdict:找不到那一張 → 結束碼 2" || bad "verdict 找不到" "$o"
-n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-3)" && echo "$o" | grep -q '"skipped":true' && [ "$(cnt)" = "$n0" ] && [ "$(jq_ 'j.used' < "$RB")" = 4 ] \
+n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-3)" && echo "$o" | grep -q '"skipped":true' && [ "$(cnt)" = "$n0" ] && [ "$(jq_ 'j.used' < "$RB")" = 4 ] \
   && ok "restyle gen:最新一筆 accepted 且雜湊相同 → 跳過(不送出、不記張數)" || bad "gen 跳過" "$o"
 n0=$(cnt); o="$(R pending --plan "$PL" --art "$RA")" && [ "$(echo "$o" | jq_ 'j.count+":"+j.skipped.join()+":"+j.items.map(i=>i.id).join()')" = "4:symbol.high1:symbol.wild,symbol.low-a,bg.main,ui.panel" ] && [ "$(cnt)" = "$n0" ] \
   && o2="$(R pending --plan "$PL" --redo symbol.high1 --redo bg.main)" && [ "$(echo "$o2" | jq_ 'j.count+":"+j.skipped.length+":"+j.items.find(i=>i.id==="symbol.high1").reason')" = "5:0:重做" ] \
@@ -720,54 +725,54 @@ o="$(node --input-type=module -e "import { itemState, contentSha } from '$K/scri
 o="$(node --input-type=module -e "import { isLocalUrl } from '$K/schemas/validate.mjs'; const loc=['http://0.1.2.3/','http://[::]:8080/','http://[::c0a8:105]/','http://[64:ff9b::c0a8:105]/']; const bad=loc.filter(u=>!isLocalUrl(u)); console.log(JSON.stringify(bad)); process.exit(bad.length?1:0)")" && ok "validate isLocalUrl:0.x、[::]、IPv4-compatible、NAT64 都算區網" || bad "isLocalUrl 補強" "$o"
 o="$(R verdict --out-dir "$RW/notstage" --item symbol.high1 --n 1 accepted 2>&1)"; [ $? -eq 2 ] && ok "restyle verdict:--out-dir 不是 *-restyle → 結束碼 2" || bad "verdict out-dir" "$o"
 o="$(node --input-type=module -e "import { itemState, contentSha } from '$K/scripts/restyle.mjs'; const st={style:'s'}; const it={id:'s.w',subject:'S',role:'symbol-wild',gen_aspect:'square'}; const h=contentSha(it,st); const e=[{e:{kind:'item',id:'s.w',file:'s.w-1.png',status:'ok',verdict:null,anchor_sha:'A',subject_sha:h}}]; const r=itemState(e,it,'A',false,st); process.exit(r.undecided&&!r.skip?0:1)")" && ok "restyle itemState:第一張出圖後還沒判定(沒有 accepted)也算 undecided → 不再送出" || bad "itemState 第一張未判定" "$o"
-o="$(R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-x --timeout 900 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '840' && ok "restyle gen:--timeout 超過 840 秒 → 結束碼 2" || bad "gen timeout 上限" "$o"
+o="$(R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-x --timeout 900 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '840' && ok "restyle gen:--timeout 超過 840 秒 → 結束碼 2" || bad "gen timeout 上限" "$o"
 mkdir -p "$RW/rp/assets"; echo '{"version":1,"assets":[{"id":"ui.panel","width":150,"height":100,"stretchTo":[300,100]}]}' > "$RW/rp/assets/assets.json"; o="$(node --input-type=module -e "import { needsReprocess } from '$K/scripts/restyle.mjs'; const a=needsReprocess('$RW/rp',{id:'ui.panel',width:150,height:100,stretch_to:[300,100]}), b=needsReprocess('$RW/rp',{id:'ui.panel',width:225,height:150,stretch_to:[450,150]}); console.log(JSON.stringify([a,b])); process.exit(a===null&&b?0:1)")" && ok "restyle needsReprocess:已交付的尺寸 / stretchTo 和 plan 不同 → 要重做後處理(不重畫)" || bad "needsReprocess" "$o"
 o="$(node --input-type=module -e "import { stemHits, stemHashes } from '$K/scripts/stems.mjs'; const st=new Set(stemHashes(['cherries'])); const a=stemHits('a bunch of cherries', st, ['cherry']), b=stemHits('a bunch of cherries', st, []); console.log(JSON.stringify([a,b])); process.exit(a.length===0&&b.length>0?0:1)")" && ok "stems:允許詞 cherry 也放行 cherries" || bad "allowed 複數" "$o"
 mkdir -p "$RW/avart/restyle" && printf 'AVIFDATA' > "$RW/avart/restyle/x.avif" && h=$(shasum -a 256 "$RW/avart/restyle/x.avif" | cut -c1-16) && echo "{\"source_fingerprints\":[{\"sha256\":\"$h\",\"width\":1,\"height\":1}]}" > "$RW/avart/restyle/plan.json"; o="$(R audit --art "$RW/avart" --plan "$RW/avart/restyle/plan.json" 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q 'x.avif' && ok "restyle audit:art/ 裡的原 AVIF 也抓得到" || bad "audit avif" "$o"
 o="$(node --input-type=module -e "import { stemHits, stemHashes } from '$K/scripts/stems.mjs'; const st=new Set(stemHashes(['btn_koi.png','sym_fox.png'])); const a=stemHits('golden koi and a red fox', st); console.log(JSON.stringify(a)); process.exit(a.includes('koi')&&a.includes('fox')&&!a.includes('red')?0:1)")" && ok "stems:3 個字母的原檔名詞(koi、fox)也擋;btn / sym / png 這類通用詞不算" || bad "stems 短詞" "$o"
 o="$(R pending --plan "$PL" --redo nope 2>&1)"; [ $? -eq 2 ] && ok "restyle pending:--redo 的 id 不在 plan → 結束碼 2" || bad "pending redo id" "$o"
 cp "$RO/manifest.json" "$RW/m.bak"; node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));const e=[...m.items].reverse().find(x=>x.kind==="item"&&x.id==="symbol.high1"&&x.anchor_sha);m.items.push({...e,uid:"inflight-test",status:"pending",verdict:null,file:null,at:new Date().toISOString()});fs.writeFileSync(f,JSON.stringify(m,null,1))' "$RO/manifest.json"
-n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-5 --redo 2>&1)"; rc=$?; cp "$RW/m.bak" "$RO/manifest.json"; [ $rc -eq 2 ] && echo "$o" | grep -q '平行' && [ "$(cnt)" = "$n0" ] && ok "restyle gen:同 id 有 15 分鐘內的 pending(平行的 gen 正在出圖)→ 結束碼 2、不送出" || bad "gen in-flight" "rc=$rc $o"
-R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-3 --redo >/dev/null && R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-3 --redo >/dev/null
-n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-3 --redo 2>&1)"; rc=$?
+n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-5 --redo 2>&1)"; rc=$?; cp "$RW/m.bak" "$RO/manifest.json"; [ $rc -eq 2 ] && echo "$o" | grep -q '平行' && [ "$(cnt)" = "$n0" ] && ok "restyle gen:同 id 有 15 分鐘內的 pending(平行的 gen 正在出圖)→ 結束碼 2、不送出" || bad "gen in-flight" "rc=$rc $o"
+R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-3 --redo >/dev/null && R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-3 --redo >/dev/null
+n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-3 --redo 2>&1)"; rc=$?
 [ $rc -eq 5 ] && [ "$(cnt)" = "$n0" ] && [ -s "$RO/symbol.high1-3.png" ] && [ ! -e "$RO/symbol.high1-4.png" ] && [ "$(jq_ 'j.used' < "$RB")" = 6 ] && ok "restyle gen:同 id 同雜湊已成功生成 3 張(重做 2 次)→ 結束碼 5,不送出、不記張數(失敗的嘗試不算)" || bad "gen 3 次上限" "rc=$rc $o"
-n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-4)" && echo "$o" | grep -q '"undecided":true' && [ "$(cnt)" = "$n0" ] && o2="$(R pending --plan "$PL")" && [ "$(echo "$o2" | jq_ 'j.undecided.some(u=>u.id==="symbol.high1")')" = true ] && ok "restyle gen / pending:重做後的新圖還沒判定 → 不記帳不送出、交回那張;pending 列在 undecided" || bad "gen undecided" "$o ${o2:-}"
+n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-4)" && echo "$o" | grep -q '"undecided":true' && [ "$(cnt)" = "$n0" ] && o2="$(R pending --plan "$PL")" && [ "$(echo "$o2" | jq_ 'j.undecided.some(u=>u.id==="symbol.high1")')" = true ] && ok "restyle gen / pending:重做後的新圖還沒判定 → 不記帳不送出、交回那張;pending 列在 undecided" || bad "gen undecided" "$o ${o2:-}"
 pmod 'p.items[0].subject="a red paper lamp with cotton tassels"' "$RW/pnew.json"; cp "$RW/pnew.json" "$PL"
-o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-3)" && [ -s "$RO/symbol.high1-4.png" ] && ok "restyle gen:改了 subject(雜湊不同)→ 重畫(計數重新算)" || bad "gen 改題材" "$o"
+o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-3)" && [ -s "$RO/symbol.high1-4.png" ] && ok "restyle gen:改了 subject(雜湊不同)→ 重畫(計數重新算)" || bad "gen 改題材" "$o"
 o="$(R pick --plan "$PL" --trial "$RO/trial-2.png" 2>&1)"; rc=$?
 [ $rc -eq 2 ] && echo "$o" | grep -q '"affected":\["symbol.high1"\],"count":1' && [ "$(jq_ 'j.trial' < "$RA/restyle/style.json")" = 1 ] && ok "restyle pick:已選定 1、要換 2 沒加 --repick → 結束碼 2,列出受影響的 id 與張數" || bad "pick 換選" "rc=$rc $o"
 o="$(R pick --plan "$PL" --trial "$RO/trial-1.png")" && echo "$o" | grep -q '"reused":true' && ok "restyle pick:同一張 → 沿用" || bad "pick 沿用" "$o"
-o="$(FAKE_CODEX_MODE=violation R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-4 2>&1)"; rc=$?
+o="$(FAKE_CODEX_MODE=violation R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-4 2>&1)"; rc=$?
 [ $rc -eq 7 ] && ! echo "$o" | grep -q 'sk_FAKELEAK0123456789' && [ ! -e "$RO/symbol.wild-1.png" ] && [ "$(jq_ '(e=>e.status.startsWith("不符合")+":"+e.file+":"+e.n)(j.items.at(-1))' < "$RO/manifest.json")" = "true:null:null" ] \
   && ok "restyle gen:Codex 用了白名單以外的工具 → 結束碼 7、不採用、manifest 同一筆更新成不符合" || bad "gen violation" "rc=$rc $o"
-o="$(FAKE_CODEX_MODE=noimage R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-4 2>&1)"; rc=$?
+o="$(FAKE_CODEX_MODE=noimage R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-4 2>&1)"; rc=$?
 [ $rc -eq 3 ] && echo "$o" | grep -q '"quota":true' && ok "restyle gen:沒出圖(額度上限)→ 結束碼 3、quota:true" || bad "gen noimage" "rc=$rc $o"
-o="$(FAKE_CODEX_MODE=slow R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-4 --timeout 2 2>&1)"; rc=$?; sleep 1
+o="$(FAKE_CODEX_MODE=slow R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-4 --timeout 2 2>&1)"; rc=$?; sleep 1
 [ $rc -eq 4 ] && ! pgrep -f 'fake-codex.mjs exec' >/dev/null && [ "$(jq_ 'j.items.at(-1).status' < "$RO/manifest.json")" = "逾時" ] && ok "restyle gen:逾時 → 結束碼 4、殺程序群組" || bad "gen 逾時" "rc=$rc $o"
-( FAKE_CODEX_MODE=slow R gen --plan "$PL" --item symbol.low-a --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-sig >/dev/null 2>&1 ) & PS=$!; sleep 2; pkill -TERM -f 'restyle.mjs gen .*--run r-sig'; wait $PS 2>/dev/null; sleep 1
+( FAKE_CODEX_MODE=slow R gen --plan "$PL" --item symbol.low-a --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-sig >/dev/null 2>&1 ) & PS=$!; sleep 2; pkill -TERM -f 'restyle.mjs gen .*--run r-sig'; wait $PS 2>/dev/null; sleep 1
 [ ! -e "$RO/symbol.low-a-1.png" ] && ! ls -A "$RO" | grep -q '\.part$' && ! pgrep -f 'fake-codex.mjs exec' >/dev/null && [ "$(jq_ 'j.items.at(-1).status' < "$RO/manifest.json")" = "被中止" ] \
   && ok "restyle gen:被 SIGTERM 中止 → 不留佔位檔、codex 一起結束、manifest 同一筆改成被中止" || bad "gen SIGTERM" "$(ls -A "$RO") $(jq_ 'j.items.at(-1)' < "$RO/manifest.json")"
-n0=$(cnt); o="$(FAKE_CODEX_LOGIN=apikey R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-5 2>&1)"; rc=$?
+n0=$(cnt); o="$(FAKE_CODEX_LOGIN=apikey R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-5 2>&1)"; rc=$?
 u0="$(jq_ 'j.used' < "$RB")"; [ $rc -eq 2 ] && echo "$o" | grep -q ChatGPT && [ "$(cnt)" = "$n0" ] && ok "restyle gen:不是 ChatGPT 登入 → 結束碼 2,不送出、不記張數" || bad "gen apikey" "rc=$rc $o"
-o="$(R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit "$u0" --run r-5 2>&1)"; rc=$?
-[ $rc -eq 6 ] && [ "$(cnt)" = "$n0" ] && [ "$(jq_ 'j.used' < "$RB")" = "$u0" ] && ok "restyle gen:超過 M 張 → 結束碼 6,不送出、manifest 不加筆" || bad "gen 上限" "rc=$rc $o"
+o="$(R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 3 --run r-5 2>&1)"; rc=$?
+[ $rc -eq 2 ] && echo "$o" | grep -q '已取消' && [ "$(cnt)" = "$n0" ] && [ "$(jq_ 'j.used' < "$RB")" = "$u0" ] && ok "restyle gen:帶舊的 --limit → 結束碼 2(上限已取消),不送出、不記張數" || bad "gen --limit 已取消" "rc=$rc $o"
 
 # budget 核對
-o="$(R budget --art "$RA" --limit 12)" && [ "$(echo "$o" | jq_ 'j.used+":"+j.consistent+":"+j.diff+":"+j.remaining')" = "$u0:true:0:$((12 - u0))" ] && ok "restyle budget:累計 = 所有 *-restyle manifest 的 trial|item 筆數(consistent)" || bad "budget 一致" "$o"
+o="$(R budget --art "$RA")" && [ "$(echo "$o" | jq_ 'j.used+":"+j.consistent+":"+j.diff+":"+("limit" in j)')" = "$u0:true:0:false" ] && ok "restyle budget:累計 = 所有 *-restyle manifest 的 trial|item 筆數(consistent)" || bad "budget 一致" "$o"
 node -e 'const fs=require("fs"),f=process.argv[1],b=JSON.parse(fs.readFileSync(f));b.used+=2;fs.writeFileSync(f,JSON.stringify(b))' "$RB"
-o="$(R budget --art "$RA" --limit 12)" && [ "$(echo "$o" | jq_ 'j.used+":"+j.consistent+":"+j.diff')" = "$((u0 + 2)):false:2" ] && ok "restyle budget:累計檔比 manifest 多(程序被強制終止)→ consistent:false、差額、取較大者" || bad "budget 不一致" "$o"
+o="$(R budget --art "$RA")" && [ "$(echo "$o" | jq_ 'j.used+":"+j.consistent+":"+j.diff')" = "$((u0 + 2)):false:2" ] && ok "restyle budget:累計檔比 manifest 多(程序被強制終止)→ consistent:false、差額、取較大者" || bad "budget 不一致" "$o"
 mkdir -p "$RA/out/20261202-restyle"; node -e 'const fs=require("fs");fs.writeFileSync(process.argv[1],JSON.stringify({items:[1,2,3,4].map(i=>({kind:"item",id:"symbol.wild",n:null,status:"pending"}))}))' "$RA/out/20261202-restyle/manifest.json"
-o="$(R budget --art "$RA" --limit 12)" && [ "$(echo "$o" | jq_ 'j.used+":"+j.consistent+":"+j.diff')" = "$((u0 + 4)):false:-2" ] && ok "restyle budget:跨日期目錄加總;manifest 比累計檔多 → 取 manifest 筆數" || bad "budget 跨日期" "$o"
-o="$(R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit $((u0 + 4)) --run r-6 2>&1)"; [ $? -eq 6 ] && ok "restyle gen:送出前用較大的已用張數檢查上限" || bad "gen 用較大者" "$o"
+o="$(R budget --art "$RA")" && [ "$(echo "$o" | jq_ 'j.used+":"+j.consistent+":"+j.diff')" = "$((u0 + 4)):false:-2" ] && ok "restyle budget:跨日期目錄加總;manifest 比累計檔多 → 取 manifest 筆數" || bad "budget 跨日期" "$o"
+o="$(R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-6 2>&1)"; [ $? -eq 0 ] && [ "$(jq_ 'j.used' < "$RB")" = $((u0 + 5)) ] && [ "$(jq_ '"limit" in j' < "$RB")" = false ] && ok "restyle gen:沒有張數上限照常送出;記帳從較大的已用張數 +1、累計檔不寫 limit" || bad "gen 無上限記帳" "$o $(cat "$RB")"
 rm -rf "$RA/out/20261202-restyle"
 # 端到端:面板 gen → clean → fit --margin 0 → check --full-bleed → slices;背景 gen → cover → check --opaque
-o="$(R gen --plan "$PL" --item ui.panel --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 30 --run r-7)" && PF="$(echo "$o" | jq_ 'j.file')" && d="$(S density --width 300 --height 200)" \
+o="$(R gen --plan "$PL" --item ui.panel --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-7)" && PF="$(echo "$o" | jq_ 'j.file')" && d="$(S density --width 300 --height 200)" \
   && DW="$(echo "$d" | jq_ 'j.width')" && DH="$(echo "$d" | jq_ 'j.height')" && DD="$(echo "$d" | jq_ 'j.density')" && [ "$(node "$K/scripts/comfy.mjs" pngsize "$PF")" = '{"width":144,"height":96}' ] \
   && o1="$(S clean "$PF" --out "$RO/stage/ui/ui.panel.clean.png")" && o2="$(S fit "$RO/stage/ui/ui.panel.clean.png" --out "$RO/stage/ui/ui.panel.png" --width "$DW" --height "$DH" --margin 0)" \
   && o3="$(S check "$RO/stage/ui/ui.panel.png" --width "$DW" --height "$DH" --full-bleed)" && o4="$(S slices "$RO/stage/ui/ui.panel.png" --density "$DD" --out "$RO/stage/ui/ui.panel-slices.png")" \
   && [ "$(echo "$o4" | jq_ 'j.nineSlice.every(v=>v>=18&&v<=24)')" = true ] \
   && ok "端到端 nineSlice:gen 面板(橫圖、邊框等寬、中段素色)→ clean → fit --margin 0 → check --full-bleed → slices 通過 $(echo "$o4" | jq_ 'JSON.stringify(j.nineSlice)')" || bad "端到端 nineSlice" "$o | $o1 | $o2 | $o3 | $o4"
-o="$(R gen --plan "$PL" --item bg.main --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 30 --run r-7)" && BF="$(echo "$o" | jq_ 'j.file')" \
+o="$(R gen --plan "$PL" --item bg.main --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --run r-7)" && BF="$(echo "$o" | jq_ 'j.file')" \
   && o1="$(S cover "$BF" --out "$RO/stage/bg/bg.main.png" --width 2048 --height 1152)" && o2="$(S check "$RO/stage/bg/bg.main.png" --width 2048 --height 1152 --opaque)" \
   && ok "端到端背景:gen(不透明滿版橫圖)→ cover → check --opaque 通過" || bad "端到端背景" "$o | ${o1:-} | ${o2:-}"
 
@@ -793,7 +798,60 @@ GAKROOT="$(node -e 'console.log(require("os").tmpdir())')/game-art-kit"; [ -d "$
 mkdir -p "$TT/projx"; o="$(R cleanup --tmp "$TT" 2>&1)"; [ $? -eq 2 ] && [ -d "$TT/projx" ] && ok "restyle cleanup:--tmp 是 <name> 那層(不是派工 id)→ 結束碼 2、不刪" || bad "cleanup tmp 層級" "$o"; rm -rf "$TT/projx"
 mkdir -p "$RW/pixi/scripts/schemas"; cp "$K/schemas/validate.mjs" "$K/schemas/assets.schema.json" "$K/schemas/needs.schema.json" "$RW/pixi/scripts/schemas/"; echo '{"version":1,"design":{"width":1280,"height":720},"needs":[{"id":"ui.panel","type":"ui","group":"ui","purpose":"p","width":300,"height":100}]}' > "$RW/pixi/n.json"; o="$(node "$RW/pixi/scripts/schemas/validate.mjs" needs "$RW/pixi/n.json" 2>&1)" && ok "validate.mjs 只複製到遊戲專案(沒有 stems.mjs)時 needs 驗證照常可用" || bad "validate 單獨複製" "$o"
 mkdir -p "$RW/other/art/out/20261101-restyle/stage/x"; o="$(R cleanup --art "$RA" --stage "$RW/other/art/out/20261101-restyle/stage" 2>&1)"; [ $? -eq 2 ] && [ -d "$RW/other/art/out/20261101-restyle/stage/x" ] && ok "restyle cleanup:別的專案的 stage(不在 --art 的 out/ 底下)→ 結束碼 2、不刪" || bad "cleanup 跨專案" "$o"
-echo '{broken' > "$RW/bb.json"; mkdir -p "$RW/bbart/restyle"; cp "$RW/bb.json" "$RW/bbart/restyle/budget.json"; o="$(R budget --art "$RW/bbart" --limit 5 2>&1)"; rc=$?; [ $rc -eq 2 ] && ok "restyle budget:累計檔壞掉 → 結束碼 2(不是 6)" || bad "budget 壞檔" "rc=$rc $o"
+echo '{broken' > "$RW/bb.json"; mkdir -p "$RW/bbart/restyle"; cp "$RW/bb.json" "$RW/bbart/restyle/budget.json"; o="$(R budget --art "$RW/bbart" 2>&1)"; rc=$?; [ $rc -eq 2 ] && ok "restyle budget:累計檔壞掉 → 結束碼 2" || bad "budget 壞檔" "rc=$rc $o"
+# 玩法規格(gameplay.md)
+GPF="$RA/restyle/gameplay.md"; cp "$K/templates/gameplay.md" "$GPF"
+o="$(R gameplay --plan "$PL" 2>&1)"; rc=$?; [ $rc -eq 1 ] && echo "$o" | grep -q '「盤面」是空的' && echo "$o" | grep -q '少了 plan 裡的符號' && ok "restyle gameplay:沒填的範本 → 結束碼 1,列出空的節與缺的符號" || bad "gameplay 範本" "rc=$rc $o"
+gp() { cat > "$GPF" <<GP
+# 玩法規格
+
+## 盤面
+
+5 軸 × 3 列,沒有連鎖消除。
+
+## 中獎計算
+
+20 條固定線,從左到右,最少 3 連。
+
+## 符號與賠率
+
+| item id | 角色 | 3 連 | 4 連 | 5 連 |
+|---|---|---|---|---|
+| symbol.high1 | 高分 | 10 | 50 | 200 |
+| symbol.wild | Wild | 20 | 100 | 500 |
+| ${1:-symbol.low-a} | 低分 | 2 | 5 | 20 |
+
+## 特殊符號
+
+symbol.wild 代替所有一般符號。
+
+## 特殊玩法
+
+${2:-無}
+
+## 押注
+
+每線 1–10,共 10 級。
+
+## 流程
+
+押注 → 轉動 → 由左到右停輪 → 中獎線閃爍並顯示金額。
+
+## 無法從畫面判定
+
+實際機率 / RTP 在對方伺服器,看不到;試玩版用自己的權重模擬。
+GP
+}
+gp; o="$(R gameplay --plan "$PL")" && [ "$(echo "$o" | jq_ 'j.ok+":"+j.symbols')" = "true:3" ] && ok "restyle gameplay:填好的玩法規格通過(符號表 = plan 的 symbol-* id)" || bad "gameplay 通過" "$o"
+gp symbol.cherry; o="$(R gameplay --plan "$PL" 2>&1)"; rc=$?; [ $rc -eq 1 ] && echo "$o" | grep -q 'symbol.low-a' && echo "$o" | grep -q 'plan.json 沒有的 id:symbol.cherry' && ok "restyle gameplay:符號表用了 plan 沒有的 id、漏了 symbol.low-a → 結束碼 1" || bad "gameplay 符號表" "rc=$rc $o"
+gp symbol.low-a "免費遊戲 10 次,詳見 https://example.test/help;觸發時有 dragon 動畫"; o="$(R gameplay --plan "$PL" 2>&1)"; rc=$?; [ $rc -eq 1 ] && echo "$o" | grep -q '不寫網址' && echo "$o" | grep -q 'dragon' && ok "restyle gameplay:寫了網址與原檔名的詞 → 結束碼 1" || bad "gameplay 網址 / stems" "rc=$rc $o"
+gp; sed -i.bak 's/^## 押注$/## 下注/' "$GPF"; o="$(R gameplay --plan "$PL" 2>&1)"; rc=$?; [ $rc -eq 1 ] && echo "$o" | grep -q '節標題要剛好是' && ok "restyle gameplay:改了節標題 → 結束碼 1" || bad "gameplay 標題" "rc=$rc $o"
+gp; sed -i.bak 's#^實際機率 / RTP.*#全部看得到。#' "$GPF"; o="$(R gameplay --plan "$PL" 2>&1)"; rc=$?; [ $rc -eq 1 ] && echo "$o" | grep -q 'RTP' && ok "restyle gameplay:沒寫機率 / RTP 看不到 → 結束碼 1" || bad "gameplay RTP" "rc=$rc $o"
+gp; o="$(R gameplay --plan "$PL" --deny 'Lucky Koi' --deny '金龍' --deny 'Wild' 2>&1)"; rc=$?; o2="$(R gameplay --plan "$PL" --deny 'lucky koi' --deny 'high' 2>&1)"; rc2=$?
+[ $rc -eq 1 ] && echo "$o" | grep -q '第 3 個' && ! echo "$o" | grep -qi 'wild' && [ $rc2 -eq 0 ] && ok "restyle gameplay --deny:說明頁看到的原名稱出現在文中 → 結束碼 1,只寫第幾個、不回顯;整詞比對(high 不撞 high1)" || bad "gameplay --deny" "rc=$rc $o / rc2=$rc2 $o2"
+sed -i.bak 's/^5 軸 × 3 列,沒有連鎖消除。$/5 軸 × 3 列,金龍寶藏的盤面。/' "$GPF"; o="$(R gameplay --plan "$PL" --deny '金龍' 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '第 1 個' && ok "restyle gameplay --deny:中文原名稱用子字串比對" || bad "gameplay --deny 中文" "$o"
+rm -f "$GPF" "$GPF.bak"
+o="$(R budget --art "$RA" --limit 5 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '已取消' && ok "restyle budget:帶舊的 --limit → 結束碼 2(上限已取消)" || bad "budget --limit" "$o"
 o="$(R cleanup --art "$RA" --stage "$ST" --tmp "$TT/run1")" && [ ! -e "$ST" ] && [ ! -e "$TT/run1" ] && ok "restyle cleanup:stage 整個與 \$TMPDIR/game-art-kit/ 底下的 tmp 刪除" || bad "cleanup 整個" "$o"
 rm -rf "$TT"; [ "$GAKROOT_EXISTED" = 0 ] && rmdir "$GAKROOT" 2>/dev/null # 只刪這次建立的上層目錄
 

@@ -4,12 +4,12 @@
 //   art/restyle/plan.json(schema/restyle-plan.schema.json)、style.json、anchor.png、budget.json(專案層級張數累計)、assets.needs.json;
 //   art/out/<日期>-restyle/(過程目錄,後續派工沿用):trial-<n>.png、<id>-<n>.png、manifest.json、stage/(後處理暫存)。
 // 用法:
-//   node restyle.mjs plan-sources --inventory <inventory.json>            → 印 {source_fingerprints, source_stems}(貼進 plan.json;不含原檔名)
+//   node restyle.mjs plan-sources --inventory <inventory.json> [--inventory <說明頁那幾次的 inventory.json>]... → 合併後印 {source_fingerprints, source_stems}(貼進 plan.json;不含原檔名)
 //   node restyle.mjs needs   --plan <plan.json> [--out <assets.needs.json>]  → plan → assets.needs.json(預設 art/restyle/assets.needs.json,並通過 needs 驗證)
 //   node restyle.mjs prompt  --plan <plan.json> (--item <id> | --trial <n>) → 印送給 Codex 的提示詞(不含任務前言)
-//   node restyle.mjs trial   --plan <plan.json> --n <1..3> --out-dir art/out/<日期>-restyle --budget art/restyle/budget.json --limit <M> --run <派工 id> [--timeout 540] [--redo]
+//   node restyle.mjs trial   --plan <plan.json> --n <1..3> --out-dir art/out/<日期>-restyle --budget art/restyle/budget.json --run <派工 id> [--timeout 540] [--redo]
 //        風格試作(不附任何圖):高分符號 1、Wild、低分符號並排,依 plan.trials[n].interpretation → trial-<n>.png(已存在要加 --redo)
-//   node restyle.mjs gen     --plan <plan.json> --item <id> --ref art/restyle/anchor.png --out-dir … --budget … --limit <M> --run <派工 id> [--timeout 540] [--redo]
+//   node restyle.mjs gen     --plan <plan.json> --item <id> --ref art/restyle/anchor.png --out-dir … --budget … --run <派工 id> [--timeout 540] [--redo]
 //        整套出圖(只附 anchor.png,只代表畫風)→ <id>-<n>.png(n 往上編號)。先跳過:該 id 最新一筆 verdict: accepted、anchor_sha 與 subject_sha
 //        都等於現在的值、沒加 --redo → 不送出,印 {"skipped":true,"file":…}。同 id 同雜湊成功生成的張數(跨派工、跨日期)已有 3 張 → 結束碼 5。
 //   node restyle.mjs pending --plan <plan.json> [--art art] [--redo <id>]...
@@ -18,24 +18,27 @@
 //   node restyle.mjs pick    --plan <plan.json> --trial art/out/<日期>-restyle/trial-<n>.png [--repick]
 //        trial 要是 manifest 裡 Codex 產生的那張(雜湊比對)→ 複製成 art/restyle/anchor.png,style.json 的 trial = n(其他欄位保留,沒有就建空白骨架);
 //        已有 anchor:n 相同 → 沿用(reused: true);不同且沒加 --repick → 結束碼 2,印受影響要重畫的 id 與張數。
-//   node restyle.mjs budget  --art art --limit <M>        → 已用張數 = max(budget.json 的 used, 所有 art/out/*-restyle/manifest.json 的 kind: trial|item 筆數);
+//   node restyle.mjs budget  --art art                    → 已用張數 = max(budget.json 的 used, 所有 art/out/*-restyle/manifest.json 的 kind: trial|item 筆數);
 //        不一致印 consistent: false 與 diff(照常結束碼 0)
 //   node restyle.mjs audit   --art art --plan <plan.json> → art/ 下每張 png / jpg / jpeg / webp / gif 的檔案雜湊(PNG 另算像素雜湊)前 16 碼不在 source_fingerprints;命中結束碼 1
 //        (art/ 不存在:加 --allow-missing 才通過,印 missing: true;沒加 → 結束碼 2)
+//   node restyle.mjs gameplay --plan <plan.json> [--file art/restyle/gameplay.md] [--deny <說明頁看到的原名稱>]... → 玩法規格(templates/gameplay.md)檢查:標題與順序固定、每節有內容、
+//        符號表第一欄 = plan 每個 symbol-* 的 item id(不多不少)、寫明 RTP / 機率看不到、不含網址、原檔名詞幹與 --deny 的詞(錯誤只寫第幾個,不回顯);不通過結束碼 1
 //   node restyle.mjs cleanup [--stage art/out/<日期>-restyle/stage [--item <id>]] [--tmp $TMPDIR/game-art-kit/<name>/<派工 id>]
 //        只刪 art/out/*-restyle/stage 底下與 $TMPDIR/game-art-kit/ 底下的路徑,其他拒絕(結束碼 2);--item 只刪該項的輸出(檔名 = <id>.<副檔名>、<id>.clean.<副檔名>、<id>-slices.<副檔名>;其他 item 的 id 不刪)
-// trial / gen 的張數:--budget 必須是 art/restyle/budget.json;送出前在鎖內讀累計(和 manifest 筆數取大者)、檢查 +1 ≤ M、先記 1 張(送出失敗也算),
-//   manifest 先寫一筆 status: pending,出圖後更新同一筆(ok / 沒出圖 / 逾時 / 不符合…)。上限 M 可以在後續派工改大(使用者提高),每次記在 runs。
+// trial / gen 的張數:不設上限(使用者 2026-12-02 取消),只記帳供回報:--budget 必須是 art/restyle/budget.json;送出前在鎖內讀累計
+//   (和 manifest 筆數取大者)、先記 1 張(送出失敗也算),manifest 先寫一筆 status: pending,出圖後更新同一筆(ok / 沒出圖 / 逾時 / 不符合…)。
+//   --limit 已取消:有給就結束碼 2(提醒照新版說明)。
 // Codex 執行與保護同 actions.mjs(codex.mjs:ChatGPT 登入檢查、唯讀沙箱、空暫存工作目錄、事件白名單、環境白名單、thread 目錄清除、中止處理)。
 // manifest 不記本機絕對路徑(refs 只會是 [] 或 ["restyle/anchor.png"])。
 // 結束碼:0 成功;1 驗證 / audit 不通過;2 用法 / 設定錯誤 / 不是 ChatGPT 登入 / pick 需要 --repick;3 Codex 沒出圖("quota":true = 額度上限,要停止);
-//        4 逾時;5 同 id 同雜湊已生成 3 次;6 超過張數上限(沒送出);7 Codex 用了白名單以外的工具(不採用、停止剩下的)。
+//        4 逾時;5 同 id 同雜湊已生成 3 次;7 Codex 用了白名單以外的工具(不採用、停止剩下的)。
 import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, statSync, lstatSync, copyFileSync, renameSync, realpathSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, basename, relative, sep, extname } from 'node:path';
 import { tmpdir } from 'node:os';
-import { BudgetError, LockError, appendJsonItem, updateJsonItems, withLock } from './budget.mjs';
+import { LockError, appendJsonItem, updateJsonItems, withLock } from './budget.mjs';
 import { codexImage, loginMode, CodexMissing, NOT_CHATGPT } from './codex.mjs';
 import { decodePng } from './sprite.mjs';
 import { planSources, pixelHash, ROLES_FILE, stemHits } from './stems.mjs';
@@ -112,15 +115,51 @@ export function itemPrompt(plan, style, item) {
   return fill(T.item, { role_text: role, subject: item.subject, style: style.style, palette: style.palette || '-', line: style.line || '-', avoid: style.avoid || '-', aspect: T.aspects[item.gen_aspect] });
 }
 
+// ---------- 玩法規格(art/restyle/gameplay.md,給試玩版照做)----------
+export const GAMEPLAY_SECTIONS = ['盤面', '中獎計算', '符號與賠率', '特殊符號', '特殊玩法', '押注', '流程', '無法從畫面判定'];
+export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
+  const plan = loadPlan(planPath), art = artOf(planPath, artArg);
+  const f = resolve(file ?? join(art, 'restyle', 'gameplay.md'));
+  if (!existsSync(f)) die(`沒有 ${f}:從 game-art-kit/templates/gameplay.md 複製後填寫`);
+  const raw = readFileSync(f, 'utf8'), errs = [];
+  const text = raw.replace(/<!--[\s\S]*?-->/g, ''); // 範本的註解不算內容
+  if (!/^# 玩法規格\s*$/m.test(text)) errs.push('第一行標題要是「# 玩法規格」');
+  // 依序切出各節(## 標題),標題與順序固定
+  const heads = [...text.matchAll(/^## (.+?)\s*$/gm)].map(m => ({ name: m[1], at: m.index, end: m.index + m[0].length }));
+  const names = heads.map(h => h.name);
+  if (JSON.stringify(names) !== JSON.stringify(GAMEPLAY_SECTIONS)) errs.push(`節標題要剛好是(依序):${GAMEPLAY_SECTIONS.join('、')};目前是:${names.join('、') || '(沒有)'}`);
+  const body = {};
+  heads.forEach((h, i) => { body[h.name] = text.slice(h.end, i + 1 < heads.length ? heads[i + 1].at : text.length).trim(); });
+  for (const n of GAMEPLAY_SECTIONS) if (n in body && !body[n].replace(/[|\-\s]/g, '').replace(/itemid角色3連4連5連/, '')) errs.push(`「${n}」是空的:看不到就寫「見無法從畫面判定」並在最後一節說明`);
+  if (body['無法從畫面判定'] != null && !/RTP|機率/.test(body['無法從畫面判定'])) errs.push('「無法從畫面判定」要寫明實際機率 / RTP 看不到、試玩版用自己的權重模擬');
+  // 符號表:第一欄是 plan 的 item id;每個 symbol-* 都要列,不能有 plan 沒有的 id
+  if (body['符號與賠率'] != null) {
+    const rows = body['符號與賠率'].split('\n').filter(l => /^\s*\|/.test(l)).map(l => l.split('|').slice(1, -1).map(c => c.trim()));
+    const ids = rows.slice(2).map(r => r[0]?.replace(/`/g, '')).filter(Boolean);
+    const want = plan.items.filter(i => i.role.startsWith('symbol-')).map(i => i.id);
+    const miss = want.filter(id => !ids.includes(id)), extra = ids.filter(id => !plan.items.some(i => i.id === id));
+    if (rows.length < 3) errs.push('「符號與賠率」要有表格,第一欄是 item id');
+    if (miss.length) errs.push(`符號表少了 plan 裡的符號:${miss.join(', ')}`);
+    if (extra.length) errs.push(`符號表有 plan.json 沒有的 id:${extra.join(', ')}(符號一律用 plan 的 item id,不用原遊戲的符號名)`);
+  }
+  if (/https?:\/\//i.test(text)) errs.push('不寫網址(來源記在 plan.json 的 source_url)');
+  const hits = stemHits(text, new Set(plan.source_stems ?? []), plan.allowed_stems ?? []);
+  if (hits.length) errs.push(`用了原素材檔名裡的詞 ${hits.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems)`);
+  // 原名稱詞(說明頁上看到的遊戲名、符號名):不分大小寫;英數詞整詞比對,含中日韓等非 ASCII 字的直接找子字串;錯誤訊息只寫第幾個詞,不回顯原名稱
+  const low = text.toLowerCase(), denied = deny.map((w, i) => ({ i: i + 1, w: String(w).toLowerCase().trim() })).filter(({ w }) => w && (/[^\x00-\x7f]/.test(w) ? low.includes(w) : new RegExp(`(^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(low)));
+  if (denied.length) errs.push(`用了 --deny 列的原名稱(第 ${denied.map(d => d.i).join('、')} 個):改用 item id 或新題材`);
+  if (errs.length) die(`gameplay.md 不通過:${errs.join(';')}`, 1, { ok: false, file: f, errors: errs });
+  return { ok: true, file: f, sections: GAMEPLAY_SECTIONS.length, symbols: plan.items.filter(i => i.role.startsWith('symbol-')).length };
+}
+
 // ---------- 專案層級張數累計 ----------
-function projectBudget(art, file, limit) {
+function projectBudget(art, file) {
   if (!file) die('缺 --budget art/restyle/budget.json');
-  if (!(Number.isInteger(limit) && limit > 0)) die('缺 --limit <M>(正整數,照簡報的同意旗標)');
   const want = join(art, 'restyle', 'budget.json');
   if (resolve(file) !== want) die(`--budget 要是專案層級的 art/restyle/budget.json(收到 ${file})`);
   const read = () => {
-    if (!existsSync(want)) return { used: 0, limit, runs: [] };
-    // 壞檔是要人修的錯誤(結束碼 2),不是張數用完(結束碼 6)
+    if (!existsSync(want)) return { used: 0, runs: [] };
+    // 壞檔是要人修的錯誤(結束碼 2)
     let b; try { b = JSON.parse(readFileSync(want, 'utf8')); } catch { die(`累計檔 ${want} 壞了(不是 JSON);不要猜,請檢查`); }
     if (!Number.isInteger(b.used) || !Array.isArray(b.runs)) die(`累計檔 ${want} 格式不對(要有 used、runs)`);
     return b;
@@ -131,8 +170,7 @@ function projectBudget(art, file, limit) {
       return withLock(want, () => {
         precheck?.(); // 在鎖內重新檢查(同 id 3 張上限、試作檔已存在):平行的 gen / trial 不會一起越過
         const b = read(), m = countGenerated(art), used = Math.max(b.used, m);
-        if (used + 1 > limit) throw new BudgetError(`${what} 需要 1 張,已用 ${used} / 上限 ${limit}:不送出`);
-        b.used = used + 1; b.limit = limit; b.runs.push({ run, what, at: new Date().toISOString(), used: b.used, limit });
+        b.used = used + 1; delete b.limit; b.runs.push({ run, what, at: new Date().toISOString(), used: b.used });
         const t = `${want}.${process.pid}.tmp`; writeFileSync(t, JSON.stringify(b, null, 1) + '\n'); renameSync(t, want);
         afterReserve?.(b.used); // 仍在鎖內:佔檔名、寫 pending 那筆 manifest,平行的 precheck 一定看得到
         return b.used;
@@ -140,18 +178,18 @@ function projectBudget(art, file, limit) {
     },
   };
 }
-export function budgetStatus(art, limit) {
+export function budgetStatus(art) {
   const f = join(art, 'restyle', 'budget.json');
   let fileUsed = 0;
   if (existsSync(f)) { const b = readJson(f, 'budget.json'); if (!Number.isInteger(b.used)) die(`${f} 的 used 不是整數`); fileUsed = b.used; }
   const manifestCount = countGenerated(art), used = Math.max(fileUsed, manifestCount);
-  return { used, limit: limit ?? null, remaining: limit != null ? Math.max(0, limit - used) : null, budget_used: fileUsed, manifest_count: manifestCount, consistent: fileUsed === manifestCount, diff: fileUsed - manifestCount, over_limit: limit != null ? used > limit : undefined };
+  return { used, budget_used: fileUsed, manifest_count: manifestCount, consistent: fileUsed === manifestCount, diff: fileUsed - manifestCount };
 }
 
 // ---------- 出圖(trial / gen 共用)----------
-async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n, file, text, task, ref, refs, anchor_sha, subject_sha, reserveName, precheck }) {
+async function generate({ art, outDir, budget, run, timeout, kind, id, n, file, text, task, ref, refs, anchor_sha, subject_sha, reserveName, precheck }) {
   if (!run) die('缺 --run <派工 id>');
-  const b = projectBudget(art, budget, limit);
+  const b = projectBudget(art, budget);
   let mode; try { mode = loginMode(); } catch (e) { if (e instanceof CodexMissing) die(e.message); throw e; }
   if (mode !== 'chatgpt') die(NOT_CHATGPT(mode));
   mkdirSync(outDir, { recursive: true });
@@ -163,18 +201,18 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   const releaseEarly = () => { for (const s of SIGS) process.removeListener(s, earlyAbort); };
   let used, reservedOk = false; // reservedOk:已經記了 1 張(之後的錯誤都要說明)
   try {
-    // 送出前先記(超過上限丟 BudgetError,結束碼 6);佔檔名與 pending 那筆在同一把累計檔的鎖內寫
+    // 送出前先記;佔檔名與 pending 那筆在同一把累計檔的鎖內寫
     used = b.reserve(run, `codex ${kind} ${id}${kind === 'trial' ? ' ' + n : ''}`, precheck, (u) => {
       reservedOk = true;
       if (reserveName) { ({ n, file } = reserveName()); early.placeholder = join(outDir, file); } // 佔好檔名(wx),平行時不撞號
-      appendJsonItem(manifest, { uid, run, at: new Date().toISOString(), kind, id, n, file, prompt: text, refs, anchor_sha, subject_sha, status: 'pending', verdict: null, budget_used: u, budget_limit: limit });
+      appendJsonItem(manifest, { uid, run, at: new Date().toISOString(), kind, id, n, file, prompt: text, refs, anchor_sha, subject_sha, status: 'pending', verdict: null, budget_used: u });
       early.appended = true;
     });
   } catch (e) {
     releaseEarly();
     if (!early.appended && early.placeholder) { try { if (statSync(early.placeholder).size === 0) rmSync(early.placeholder); } catch { /* */ } }
-    // precheck 的拒絕(Fail)與張數超過(BudgetError)照原樣丟;記帳之後(佔檔名、寫 manifest,包括 manifest 的殘留鎖)失敗要說清楚已記 1 張
-    if (!reservedOk && (e instanceof Fail || e instanceof BudgetError)) throw e;
+    // precheck 的拒絕(Fail)照原樣丟;記帳之後(佔檔名、寫 manifest,包括 manifest 的殘留鎖)失敗要說清楚已記 1 張
+    if (!reservedOk && e instanceof Fail) throw e;
     die(`佔檔名或寫 manifest 失敗(沒有送出 Codex,但累計檔可能已記 1 張):${e.message}`);
   }
   const update = (patch) => updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, patch); return 1; });
@@ -200,23 +238,23 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   let manifest_warning;
   try { update(patch); } catch (e) { manifest_warning = `manifest 沒更新:${e.message}`; }
   for (const s2 of SIGS) process.removeListener(s2, lateAbort);
-  const res = { ok: r.code === 0, kind, id, n: r.code === 0 || kind === 'trial' ? n : null, status: patch.status, file: r.code === 0 ? join(outDir, file) : null, sha256: patch.sha256, thread: r.thread, thread_cleaned: r.cleaned, violations: r.violations, errors: patch.errors, quota: r.quota, budget: { used, limit }, manifest_warning, ...(r.orphans.length ? { unclaimed_codex_dirs: r.orphans } : {}) };
+  const res = { ok: r.code === 0, kind, id, n: r.code === 0 || kind === 'trial' ? n : null, status: patch.status, file: r.code === 0 ? join(outDir, file) : null, sha256: patch.sha256, thread: r.thread, thread_cleaned: r.cleaned, violations: r.violations, errors: patch.errors, quota: r.quota, budget: { used }, manifest_warning, ...(r.orphans.length ? { unclaimed_codex_dirs: r.orphans } : {}) };
   if (r.code) die(`${patch.status}${r.errors.length ? ':' + r.errors.join(' / ') : ''}`, r.code, res);
   // 出圖成功但 manifest 沒更新(例如殘留的鎖):那筆會永遠 pending,verdict / 3 張上限都看不到它 → 當成錯誤停下,請人修 manifest
   if (manifest_warning) die(`圖已存到 ${res.file},但 ${manifest_warning}:先修好 manifest(這筆改成 status ok)再繼續,不要重出`, 2, res);
   return res;
 }
 
-export async function trial(planPath, { n, outDir, budget, limit, run, art: artArg, timeout = 540, redo = false }) {
+export async function trial(planPath, { n, outDir, budget, run, art: artArg, timeout = 540, redo = false }) {
   const plan = loadPlan(planPath), art = artOf(planPath, artArg), o = checkOutDir(art, outDir);
   if (![1, 2, 3].includes(n)) die('--n 要是 1、2 或 3');
   const file = `trial-${n}.png`;
   if (existsSync(join(o, file)) && !redo) die(`${file} 已存在:要重做加 --redo(會再用 1 張)`);
-  return generate({ art, outDir: o, budget, limit, run, timeout, kind: 'trial', id: 'trial', n, file, text: trialPrompt(plan, n), task: T.task_trial, ref: null, refs: [], anchor_sha: null, subject_sha: null,
+  return generate({ art, outDir: o, budget, run, timeout, kind: 'trial', id: 'trial', n, file, text: trialPrompt(plan, n), task: T.task_trial, ref: null, refs: [], anchor_sha: null, subject_sha: null,
     precheck: () => { const all = allEntries(art); if (inFlight(all, e => e.kind === 'trial' && e.n === n)) die(`試作 ${n} 有平行的 trial 正在出圖:這次不送出,等它結束再跑`, 2); if (!redo && all.some(({ e }) => e.kind === 'trial' && e.n === n && e.status === 'ok' && e.file)) die(`試作 ${n} 之前已經做過(可能在別的日期的過程目錄):要重做加 --redo(會再用 1 張)`); if (existsSync(join(o, file)) && !redo) die(`${file} 已存在(平行的另一個 trial 剛完成):要重做加 --redo`); } });
 }
 
-export async function gen(planPath, { item: id, ref, outDir, budget, limit, run, art: artArg, timeout = 540, redo = false }) {
+export async function gen(planPath, { item: id, ref, outDir, budget, run, art: artArg, timeout = 540, redo = false }) {
   const plan = loadPlan(planPath), art = artOf(planPath, artArg), o = checkOutDir(art, outDir);
   const item = itemOf(plan, id), style = loadStyle(art);
   // style.json 的文字也會進每個提示詞:同樣不得用原檔名的詞(plan 的 source_stems / allowed_stems)
@@ -237,7 +275,7 @@ export async function gen(planPath, { item: id, ref, outDir, budget, limit, run,
   const reserveName = () => {
     for (let k = 1; ; k++) { const f = `${id}-${k}.png`; try { writeFileSync(join(o, f), '', { flag: 'wx' }); return { n: k, file: f }; } catch (e) { if (e.code !== 'EEXIST') throw e; } }
   };
-  return generate({ art, outDir: o, budget, limit, run, timeout, kind: 'item', id, n: null, file: null, text, task: T.task_ref, ref: anchor, refs: ['restyle/anchor.png'], anchor_sha, subject_sha, reserveName,
+  return generate({ art, outDir: o, budget, run, timeout, kind: 'item', id, n: null, file: null, text, task: T.task_ref, ref: anchor, refs: ['restyle/anchor.png'], anchor_sha, subject_sha, reserveName,
     precheck: () => { const s2 = itemState(allEntries(art), item, anchor_sha, redo, style, plan); if (s2.generated >= 3) die(`${id} 在相同的 anchor 與 subject 下已生成 ${s2.generated} 次:不再送出,記失敗`, 5, { ok: false, id, generated: s2.generated }); if (inFlight(allEntries(art), e => e.kind === 'item' && e.id === id && e.anchor_sha === anchor_sha && e.subject_sha === subject_sha)) die(`${id} 有平行的 gen 正在出圖(manifest 有 15 分鐘內的 pending):這次不送出,等它結束再跑`, 2); if (!redo && (s2.undecided || s2.skip)) die(`${id} 剛被平行的另一個 gen 處理過(${s2.reason}):這次不送出,重跑一次 gen 看結果`, 2); } });
 }
 
@@ -425,29 +463,40 @@ if (isMain) {
     const maxTimeout = (t) => { if (t > 840) die('--timeout 最多 840 秒(15 分鐘內的 pending 才算正在出圖)'); return t; };
     const int = (k, def) => { const v = f[k] ?? def; if (v == null) die(`缺 --${k}`); if (!/^\d+$/.test(String(v)) || Number(v) < 1) die(`--${k} 要是正整數`); return Number(v); };
     const plan = () => f.plan ?? die('缺 --plan <art/restyle/plan.json>');
+    if (f.limit != null) die('--limit 已取消:素材改風格不設張數上限(使用者 2026-12-02 決定),照新版說明不要帶');
     let r;
     if (cmd === 'pending') {
       // --redo 可給多次:重新解析一次(f 只留最後一個值)
       const redo = []; for (let i = 0; i < rest.length; i++) if (rest[i] === '--redo') { const v = rest[i + 1]; if (!v || v.startsWith('--')) die('pending 的 --redo 要接 item id'); redo.push(v); }
       r = pendingItems(plan(), { art: f.art, redo });
-    } else if (cmd === 'plan-sources') r = planSources(readJson(f.inventory ?? die('缺 --inventory <inventory.json>'), 'inventory'));
+    } else if (cmd === 'plan-sources') {
+      // --inventory 可給多次(盤點 + 說明頁那幾次):圖片、圖集與網址合併後一起算
+      const invs = []; for (let i = 0; i < rest.length; i++) if (rest[i] === '--inventory') invs.push(readJson(rest[i + 1] ?? die('--inventory 缺值'), 'inventory'));
+      if (!invs.length) die('缺 --inventory <inventory.json>');
+      r = planSources({ url: invs[0].url, final_url: invs[0].final_url, images: invs.flatMap(v => v.images ?? []), atlases: invs.flatMap(v => v.atlases ?? []), extra_urls: invs.slice(1).flatMap(v => [v.url, v.final_url]) });
+    }
     else if (cmd === 'needs') r = needs(plan(), { out: f.out, art: f.art });
     else if (cmd === 'prompt') {
       const p = loadPlan(plan()), art = artOf(plan(), f.art);
       if (f.trial != null) r = { task: 'task_trial', prompt: trialPrompt(p, int('trial')) };
       else r = { task: 'task_ref', prompt: itemPrompt(p, loadStyle(art), itemOf(p, f.item ?? die('缺 --item <id> 或 --trial <n>'))) };
-    } else if (cmd === 'trial') r = await trial(plan(), { n: int('n'), outDir: f['out-dir'] ?? die('缺 --out-dir'), budget: f.budget, limit: f.limit != null ? int('limit') : undefined, run: f.run, art: f.art, timeout: maxTimeout(int('timeout', 540)), redo: !!f.redo });
-    else if (cmd === 'gen') r = await gen(plan(), { item: f.item ?? die('缺 --item'), ref: f.ref, outDir: f['out-dir'] ?? die('缺 --out-dir'), budget: f.budget, limit: f.limit != null ? int('limit') : undefined, run: f.run, art: f.art, timeout: maxTimeout(int('timeout', 540)), redo: !!f.redo });
+    } else if (cmd === 'trial') r = await trial(plan(), { n: int('n'), outDir: f['out-dir'] ?? die('缺 --out-dir'), budget: f.budget, run: f.run, art: f.art, timeout: maxTimeout(int('timeout', 540)), redo: !!f.redo });
+    else if (cmd === 'gen') r = await gen(plan(), { item: f.item ?? die('缺 --item'), ref: f.ref, outDir: f['out-dir'] ?? die('缺 --out-dir'), budget: f.budget, run: f.run, art: f.art, timeout: maxTimeout(int('timeout', 540)), redo: !!f.redo });
     else if (cmd === 'verdict') r = verdict({ art: f.art, outDir: f['out-dir'] ?? die('缺 --out-dir'), item: f.item ?? die('缺 --item'), n: int('n'), value: pos[0] ?? die('缺 accepted|rejected') });
     else if (cmd === 'pick') r = pick(plan(), { trial: f.trial, repick: !!f.repick, art: f.art });
-    else if (cmd === 'budget') r = budgetStatus(resolve(f.art ?? die('缺 --art')), f.limit != null ? int('limit') : undefined);
+    else if (cmd === 'budget') r = budgetStatus(resolve(f.art ?? die('缺 --art')));
     else if (cmd === 'audit') r = audit({ art: f.art, plan: f.plan, allowMissing: f['allow-missing'] === true });
+    else if (cmd === 'gameplay') {
+      // --deny 可給多次:說明頁上看到的原遊戲名稱 / 原符號名(只在指令列,不寫進任何檔案)
+      const deny = []; for (let i = 0; i < rest.length; i++) if (rest[i] === '--deny') { const v = rest[i + 1]; if (!v || v.startsWith('--')) die('--deny 要接一個詞'); deny.push(v); }
+      r = gameplayCheck(plan(), { file: f.file, art: f.art, deny });
+    }
     else if (cmd === 'cleanup') r = cleanup({ stage: f.stage, item: f.item, tmp: f.tmp, art: f.art });
-    else die('用法:restyle.mjs pending | plan-sources | needs | prompt | trial | gen | verdict | pick | budget | audit | cleanup(見檔頭)');
+    else die('用法:restyle.mjs pending | plan-sources | needs | prompt | trial | gen | verdict | pick | budget | audit | gameplay | cleanup(見檔頭)');
     console.log(JSON.stringify(r));
   } catch (e) {
     if (e instanceof Fail && e.extra) console.log(JSON.stringify(e.extra));
-    console.error(`錯誤:${e instanceof Fail || e instanceof BudgetError ? e.message : e?.stack || e}`);
-    process.exit(e instanceof LockError ? 2 : e instanceof Fail || e instanceof BudgetError ? e.code : 2); // 殘留的鎖不是張數用完
+    console.error(`錯誤:${e instanceof Fail ? e.message : e?.stack || e}`);
+    process.exit(e instanceof LockError ? 2 : e instanceof Fail ? e.code : 2); // 殘留的鎖:結束碼 2
   }
 }

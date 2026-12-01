@@ -4,7 +4,7 @@
 //                 背景 bg_dragon_palace.png(帶 ?v=3 query,滿版)、TexturePacker JSON(frames 為 hash)symbols.json + 圖集 symbols.png
 //                 (dragon_gold.png 紅、sym_PearlHigh.png 藍,各畫兩次當滾輪上的符號)、Spine hero.atlas + hero.png(region tiger_claw;
 //                 phoenixFeather 是 rotate: true)、lantern.jpg(只有 JPEG 檔頭,fetch 讀完 body,不畫)、spark.gif(1×1)、
-//                 兩個按鈕 ui_spin_btn.png(圓形,右下)與 ui_turbo.png(方形,左下)、/slot/assets/sym?id=a 與 ?id=b(同路徑、query 不同的兩張 8×8)、橫長面板 ui_panel.png(300×100,邊框 8 px、中段素色,原尺寸畫在下方中央;九宮格項目);背景與符號是放大顯示(scale < 0.75 的情況);點擊 (100,100) 後才載入並畫 after_click.png(--click 測試)
+//                 兩個按鈕 ui_spin_btn.png(圓形,右下)與 ui_turbo.png(方形,左下)、/slot/assets/sym?id=a 與 ?id=b(同路徑、query 不同的兩張 8×8)、橫長面板 ui_panel.png(300×100,邊框 8 px、中段素色,原尺寸畫在下方中央;九宮格項目);背景與符號是放大顯示(scale < 0.75 的情況);點擊 (100,100) 後才載入並畫 after_click.png(--click 測試);右上 (1230,40) 的「i」打開說明頁(賠率表 1/2、規則 2/2,再點一次換頁;只畫文字,給玩法規格的情境測試)
 //   /adaptive/    canvas 屬性 = 視窗 × DPR(自適應),TexturePacker JSON(frames 為 array)ui.json + reel.png
 //   /poll/        同 /slot/,另外每 150 ms 輪詢一次 JSON
 //   /redirect     302 → http://localhost:<port>/slot/(主機名不同 = 別的主網域)
@@ -52,9 +52,14 @@ const load = (u) => new Promise(r => { const i = new Image(); i.onload = () => r
   const spin = await load('assets/ui_spin_btn.png'); if (spin) g.drawImage(spin, 1120, 560, 128, 128);
   const turbo = await load('assets/ui_turbo.png'); if (turbo) g.drawImage(turbo, 40, 600, 96, 96);
   const panel = await load('assets/ui_panel.png'); if (panel) g.drawImage(panel, 490, 600);
-  await load('assets/sym?id=a'); await load('assets/sym?id=b'); await (await fetch('assets/sym_avif.avif')).arrayBuffer(); // 假 AVIF 只有檔頭,用 fetch 讀(瀏覽器解碼失敗會丟掉 Image 的回應) // 同路徑、query 不同的兩張圖
+  await load('assets/sym?id=a'); await load('assets/sym?id=b'); await (await fetch('assets/sym_avif.avif')).arrayBuffer(); drawInfo(); // 假 AVIF 只有檔頭,用 fetch 讀(瀏覽器解碼失敗會丟掉 Image 的回應) // 同路徑、query 不同的兩張圖
 })();
 let clicked = false; c.addEventListener('click', async (e) => { if (!clicked && Math.abs(e.clientX - 100) < 5 && Math.abs(e.clientY - 100) < 5) { clicked = true; const i = await load('assets/after_click.png'); if (i) g.drawImage(i, 80, 80, 40, 40); } });
+// 說明頁(玩法規格用):右上 (1230,40) 畫一個「i」;點它開第 1 頁賠率表,再點換第 2 頁(只畫文字,不載入圖)
+function drawInfo() { g.fillStyle = '#fff'; g.beginPath(); g.arc(1230, 40, 22, 0, 7); g.fill(); g.fillStyle = '#123'; g.font = 'bold 28px sans-serif'; g.fillText('i', 1224, 50); } // 背景畫完後才畫(見上方載入流程最後)
+const PAGES = [['PAYTABLE 1/2', '5 reels x 3 rows, 20 fixed lines, pays left to right, 3+ in a row', 'Dragon Gold   3: 10   4: 50   5: 200', 'Pearl         3: 5    4: 20   5: 100', 'Tiger Claw    3: 2    4: 5    5: 20', 'Payouts are multiples of the line bet'],
+               ['RULES 2/2', 'WILD substitutes all symbols except SCATTER', '3 or more SCATTER anywhere = 10 free spins, all wins x2, can retrigger', 'Line bet 1-10, 10 levels; AUTO and TURBO available', 'Reels stop left to right; winning lines flash with the amount']];
+let page = -1; c.addEventListener('click', (e) => { if (Math.hypot(e.clientX * 1280 / innerWidth - 1230, e.clientY * 720 / innerHeight - 40) > 24) return; page = (page + 1) % PAGES.length; g.fillStyle = '#000'; g.fillRect(140, 90, 1000, 540); g.fillStyle = '#fff'; g.font = '22px monospace'; PAGES[page].forEach((t, k) => g.fillText(t, 170, 150 + k * 60)); });
 </script>`);
 const adaptive = page(`<canvas id="c" style="width:100vw;height:100vh;display:block"></canvas><script>
 const c = document.getElementById('c'); c.width = innerWidth * devicePixelRatio; c.height = innerHeight * devicePixelRatio;
