@@ -1,6 +1,6 @@
 ---
 name: game-art-kit
-description: 遊戲示意圖、分鏡與遊戲素材用的 ComfyUI 固定腳本:位址解析(本機設定,不進 git)、check(模型、模型家族、可用的角色一致性方法、本機去背、音訊模型)、上傳參考圖到 temp、送 workflow 並輪詢下載圖片與音訊(含逾時、刪 history、不在伺服器留檔、拒絕雲端 API 節點)、workflow 技術骨架(Qwen-Image、Qwen-Image-Edit 1–3 張參考圖、Flux、Flux Kontext、Z-Image、ControlNet canny、同 workflow 去背的透明 sprite、Stable Audio 音效、ACE-Step 配樂、Qwen3-TTS 旁白(預設聲音 / 台灣口音聲音設計)、LTX-2.3 / Wan 2.2 圖生影片(逐格輸出))、角色動作圖(actions.mjs:Codex 以預設圖出表情 / 姿勢候選,ChatGPT 方案額度,事件白名單、張數累計;8 種動作提示詞範本)、角色語音(voice.mjs:ElevenLabs 設計 / 選定 / 台詞雜湊增量、字元累計、金鑰掃描)、拼分鏡表、sprite.mjs(純 Node PNG 裁切 / 對齊 / 拼 sheet / 檢查 / 清理 / 頭像)、audio.mjs(ffmpeg 響度 / 循環 / ogg + m4a / 檢查)、遊戲素材介面 schema(needs / assets)、產出不含位址檢查。game-concept-artist 出圖與做遊戲素材時使用;game-frontend-owner 用 schema 寫素材需求;short-video-maker 生成短影音的 AI 插圖、動態鏡頭、配樂、音效、旁白時也使用;任何要用區網 ComfyUI 批次出圖、出影片或出音效的情境也可用。
+description: 遊戲示意圖、分鏡與遊戲素材用的 ComfyUI 固定腳本:位址解析(本機設定,不進 git)、check(模型、模型家族、可用的角色一致性方法、本機去背、音訊模型)、上傳參考圖到 temp、送 workflow 並輪詢下載圖片與音訊(含逾時、刪 history、不在伺服器留檔、拒絕雲端 API 節點)、workflow 技術骨架(Qwen-Image、Qwen-Image-Edit 1–3 張參考圖、Flux、Flux Kontext、Z-Image、ControlNet canny、同 workflow 去背的透明 sprite、Stable Audio 音效、ACE-Step 配樂、Qwen3-TTS 旁白(預設聲音 / 台灣口音聲音設計)、LTX-2.3 / Wan 2.2 圖生影片(逐格輸出))、角色動作圖(actions.mjs:Codex 以預設圖出表情 / 姿勢候選,ChatGPT 方案額度,事件白名單、張數累計;8 種動作提示詞範本)、角色語音(voice.mjs:ElevenLabs 設計 / 選定 / 台詞雜湊增量、字元累計、金鑰掃描)、素材改風格(inventory.mjs 用本機 Chrome 盤點別人遊戲網址的素材清單與尺寸,原圖只在記憶體;restyle.mjs 用 Codex 依新風格試作 / 選定 / 整套重畫,專案層級張數累計、原檔名詞幹與原圖雜湊稽核、暫存清理)、拼分鏡表、sprite.mjs(純 Node PNG 裁切 / 對齊 / 拼 sheet / 檢查 / 清理 / 頭像 / 九宮格量測)、audio.mjs(ffmpeg 響度 / 循環 / ogg + m4a / 檢查)、遊戲素材介面 schema(needs / assets)、產出不含位址檢查。game-concept-artist 出圖、做遊戲素材與素材改風格時使用;game-frontend-owner 用 schema 寫素材需求;short-video-maker 生成短影音的 AI 插圖、動態鏡頭、配樂、音效、旁白時也使用;任何要用區網 ComfyUI 批次出圖、出影片或出音效的情境也可用。
 ---
 
 # game-art-kit
@@ -32,7 +32,7 @@ node <kit>/scripts/comfy.mjs run <kit>/workflows/<骨架>.json --out <目錄> --
 #     印 {"status":"ok","seconds":…,"files":[{file,width,height,channels} 或 {file,kind:"audio",bytes}]}
 #   逾時印 {"status":"timeout","reason":"run|queue|total","seconds":<設定的上限>,"elapsed":<實際秒數>}
 node <kit>/scripts/comfy.mjs pngsize <圖>              # {"width":…,"height":…}
-node <kit>/scripts/comfy.mjs scrub-check <目錄> [--paths]   # 產出含 ComfyUI 位址 / 私有 IP / :8188 → 結束碼 1;--paths 另查 $HOME、/Users/、/home/、generated_images(角色動作 / 語音用)
+node <kit>/scripts/comfy.mjs scrub-check <目錄> [--paths]   # 產出含 ComfyUI 位址 / 私有 IP / :8188 → 結束碼 1;--paths 另查 $HOME、/Users/、/home/、generated_images(角色動作 / 語音用);目錄不存在 → missing: true、hits=0、結束碼 0
 node <kit>/scripts/sheet.mjs <spec.json> <輸出.png>    # 拼分鏡表 / 標註表(格式見檔頭)
 node <kit>/scripts/sprite.mjs density --width <顯示寬> --height <顯示高> [--frames N] [--density d]   # 整數 1x 尺寸 + 實際 density(單格與 sheet 都 ≤ 2048)
 node <kit>/scripts/sprite.mjs fit <去背後.png>... --out <id>.png --width <1x 寬> --height <1x 高> [--align bottom|center] [--margin 0] [--foot px]
@@ -47,7 +47,11 @@ node <kit>/scripts/sprite.mjs clean <透明圖> --out <out.png> [--key-white]
 #   角色動作圖清理:alpha 依 16..250 拉開(人物調實、背景霧清掉)→ 只留跟中間直帶連在一起的塊 → 離實心處 > 4 px 的淡線透明;--key-white 只給白底不透明圖。
 #   印 {ok,errors,coverage,border,touches};碰邊(touches)或覆蓋率不對 → 結束碼 1
 node <kit>/scripts/sprite.mjs headshot <透明圖> --anchor x,y,h --out <avatar.png> [--size 256] [--zoom 1.15] [--pad l,t,r,b]   # 依頭中心 / 頭高(0–1)裁方形頭像
+node <kit>/scripts/sprite.mjs slices <png> --density <d> --out <預覽.png>
+#   九宮格量測:中間 20% 要素色(或全透明),從中段往四邊掃出實際邊框厚度 → 建議 nineSlice(顯示座標)= ceil(厚度 ÷ density) + 2、nineSlice1x;輸出疊洋紅切線的預覽;中段不是素色 / 放不下 → 結束碼 1
 node <kit>/scripts/actions.mjs prompt|gen|masks|sheet …   # 角色動作(Codex,見下方「角色動作」)
+node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv …   # 素材改風格的盤點(Chrome,見下方「素材改風格」)
+node <kit>/scripts/restyle.mjs pending|plan-sources|needs|prompt|trial|gen|verdict|pick|budget|audit|cleanup …   # 素材改風格(Codex,見下方)
 node <kit>/scripts/voice.mjs design|pick|plan|lines|status|scan …   # 角色語音(ElevenLabs,見下方「角色語音」)
 node <kit>/scripts/audio.mjs process <下載的音訊> --type sfx|bgm|voice --duration <秒> --out <目錄> --name <id> [--loop]
 #   sfx:去頭尾靜音、裁到 ≤ duration、−16 LUFS(短於 0.4 秒改峰值正規化,輸出 normalized: peak,check 要加 --peak);bgm:裁到 duration(--loop 頭尾 0.5 秒交叉淡化,輸入要 ≥ duration + 0.5)、−18 LUFS;
@@ -55,7 +59,8 @@ node <kit>/scripts/audio.mjs process <下載的音訊> --type sfx|bgm|voice --du
 node <kit>/scripts/audio.mjs check <id>.ogg <id>.m4a --type sfx|bgm|voice --duration <秒> [--loop [--approx]] [--peak]
 #   長度、非靜音(RMS > −50 dBFS)、true peak ≤ −1 dBTP、響度(sfx −20~−12、bgm −20~−16 LUFS)、接縫 RMS 差 ≤ 6 dB(--loop)
 node <kit>/schemas/validate.mjs needs|assets <檔案.json> [--root <art/assets>]   # 遊戲素材介面 schema 驗證(--root 檢查檔案存在)
-bash <kit>/tests/run.sh                                # 離線自我測試(假 ComfyUI)
+node <kit>/schemas/validate.mjs plan art/restyle/plan.json [--inventory <inventory.json>]   # 素材改風格 plan:格式、語意、原檔名詞幹(見下方)
+bash <kit>/tests/run.sh                                # 離線自我測試(假 ComfyUI、假 codex、假老虎機頁 tests/fake-slot.mjs;inventory / sheet 用本機 Chrome)
 bash <kit>/tests/run.sh --live                         # 實機:check + 1 張 512×512 4 步小圖
 ```
 
@@ -137,10 +142,50 @@ node <kit>/scripts/voice.mjs scan   --art art          # 金鑰完全比對(只�
 - 結束碼:1 有句子不合格;3 HTTP 錯誤(429 / 409 / 5xx 已退避重試,最多 5 次嘗試 = 4 次重試);4 額度用完(402 / 401 quota);5 金鑰錯誤或找不到;6 超過字元上限(沒送出);8 帳號 voice 名額已滿。
 - 測試:`ELEVENLABS_API_URL` 只接受 `http://127.0.0.1:<埠>`,有設時用假金鑰、不讀真的。尚未以真實帳號實測(使用者買了 ElevenLabs 之後補)。
 
+## 素材改風格(`inventory.mjs` + `restyle.mjs`,Codex)
+
+參考的老虎機是**別人的**:原圖只用來知道「有哪些素材、各是什麼角色、多大、要不要透明」;原圖與截圖不寫進 `art/`、不送 Codex / ComfyUI、不當參考圖(截圖只在 `<tmp>`)。每個素材只沿用遊戲功能角色與尺寸,畫什麼由新風格決定。Codex 用使用者 ChatGPT 方案額度,保護同角色動作(`codex.mjs` 共用:ChatGPT 登入檢查、唯讀沙箱、空暫存工作目錄、事件白名單、環境白名單、thread 目錄清除、逾時 / 中止殺程序群組)。
+
+```bash
+# 1. 盤點(本機 Chrome headless、拋棄式 profile <out>/chrome + --disk-cache-size=1,結束(含錯誤 / SIGINT / SIGTERM)關 Chrome、刪 profile)
+node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv [--wait 15] [--click x,y]... [--mobile] [--load-timeout 30]
+#   桌面 1280×720 + 1920×1080(--mobile:390×844 + 430×932,DPR 3)各載入一次;第一個視窗在 5 秒、wait/2、wait 截 shot-<n>.png
+#   (--click 在第一次截圖後依序點,剩下的截圖從點完起算);記主 canvas(面積最大)屬性寬高、clientWidth/Height、DPR,兩視窗屬性不同 → adaptive_canvas
+#   圖片回應:網址去 query、MIME、bytes、寬高(PNG / JPEG / WebP / GIF 檔頭)、sha256、PNG 另有 pixel_sha256;
+#   圖集:TexturePacker / Pixi JSON(hash / array / textures[])、Spine .atlas(size / bounds、orig / offsets),frame 有像素雜湊(rotated 除外)
+#   → <out>/inventory.json。結束碼:0;2 用法 / 沒有 Chrome;3 打不開(主文件非 200、轉到別的主網域(去 www. 後主機名不同)、逾時);4 沒抓到點陣圖
+node <kit>/scripts/restyle.mjs plan-sources --inventory <tmp>/inv/inventory.json   # → source_fingerprints、source_stems(只有雜湊前 16 碼,不含檔名),貼進 plan.json
+node <kit>/schemas/validate.mjs plan art/restyle/plan.json [--inventory <tmp>/inv/inventory.json]
+node <kit>/scripts/restyle.mjs needs --plan art/restyle/plan.json                  # → art/restyle/assets.needs.json(通過 needs 驗證)
+node <kit>/scripts/restyle.mjs prompt --plan … --trial <n> | --item <id>           # 看提示詞
+# 2. 試作(不附任何圖)與選定
+node <kit>/scripts/restyle.mjs trial --plan … --n <1..3> --out-dir art/out/<日期>-restyle --budget art/restyle/budget.json --limit <M> --run <派工 id> [--redo]
+node <kit>/scripts/restyle.mjs pick  --plan … --trial art/out/<日期>-restyle/trial-<n>.png [--repick]   # → art/restyle/anchor.png、style.json 的 trial
+# 3. 整套(只附 anchor.png,前言寫明它只代表畫風)
+node <kit>/scripts/restyle.mjs gen   --plan … --item <id> --ref art/restyle/anchor.png --out-dir art/out/<日期>-restyle --budget art/restyle/budget.json --limit <M> --run <派工 id> [--redo] [--timeout 540]
+node <kit>/scripts/restyle.mjs pending --plan art/restyle/plan.json --art art [--redo <id>]...   # 第二次派工第 0 步預估:這次要生成的 items / count、skipped、blocked(已 3 張);和 gen 的跳過判斷同一段程式,不送出
+node <kit>/scripts/restyle.mjs verdict --out-dir art/out/<日期>-restyle --item <id> --n <n> accepted|rejected
+node <kit>/scripts/restyle.mjs budget --art art --limit <M>
+node <kit>/scripts/restyle.mjs audit  --art art --plan art/restyle/plan.json
+node <kit>/scripts/restyle.mjs cleanup --stage art/out/<日期>-restyle/stage [--item <id>] [--tmp $TMPDIR/game-art-kit/<name>/<派工 id>]
+```
+
+- **檔案**:`art/restyle/plan.json`(`schemas/restyle-plan.schema.json`:`version`、`source_url`(本機 / 區網位址(localhost、`*.local`、127 / 10 / 192.168 / 172.16–31 / 169.254 / 100.64–127)一律寫固定字串 `"<local>"`,否則 `validate.mjs plan` 不通過:環境值不進 git,`scrub-check` 也會命中)、`captured_at`、`title`(選填,logo 的新遊戲名稱)、`design`、`scale`(1 / 2)、`scale_estimated`、`trials`(3 個 `{n, interpretation}`)、`items`(`{id, group, role, type, width, height, opaque?, nineSlice?, stretch_to?, subject, gen_aspect, estimated?}`)、`skipped`、`source_fingerprints`、`source_stems`、`allowed_stems`);`style.json`(`style`、`palette`、`line`、`avoid`、`source`、`trial`;`pick` 只寫 `trial`,其他欄位 agent 寫,`gen` 要求 `style` 不是空的);`anchor.png`;`budget.json`(`{used, limit, runs}`,kit 寫);過程目錄 `art/out/<日期>-restyle/`(後續派工沿用):`trial-<n>.png`、`<id>-<n>.png`、`manifest.json`(每張 `{uid, run, kind: trial|item, id, n, file, prompt, refs, anchor_sha, subject_sha, thread, reply, usage, violations, status, verdict, budget_used, budget_limit}`,不記本機絕對路徑)、`stage/`。
+- **提示詞**:`templates/restyle-roles.json`:`task_trial`(不附圖)/ `task_ref`(附 anchor,只代表畫風、不照抄內容)+ `trial` 或各 role 範本 + `style.json` + subject + 生成比例(Codex 只出 1:1 / 2:3 / 3:2);`generic_words` 是拆詞幹時排除的通用詞(role 名稱拆出的詞自動加入;`gold`、`coin`、`star` 這類描述詞不在裡面,要用 `allowed_stems` 放行)。
+- **原檔名詞幹**:原圖 / 圖集網址的主機名與路徑、frame 名、頁面網址 → 非英數字切開、camelCase 與字母數字交界切開、小寫、長度 ≥ 4、非純數字、去通用詞 → sha256 前 16 碼(另加單數形)。`validate.mjs plan` 把 `subject` / `skipped.what` / `trials.interpretation` 的詞同樣處理後比對,命中列出詞;`allowed_stems` 放行。`--inventory` 另檢查 plan 的指紋 / 詞幹沒有漏。
+- **張數(專案層級)**:`trial` / `gen` 的 `--budget` 必須是 `art/restyle/budget.json`;送出前在鎖內讀累計(和所有 `art/out/*-restyle/manifest.json` 的 trial|item 筆數取大者)、檢查 +1 ≤ M、先記 1 張(送出失敗也算);manifest 先寫 `status: pending`,出圖後更新同一筆。M 可在後續派工改大(使用者提高),每次記在 `runs`。`budget` 核對兩者,不一致印 `consistent: false` 與 `diff`(結束碼 0)。
+- **gen 的保護**:`--ref` 只能是 `art/restyle/anchor.png`;`pick` 只接受 manifest 裡 Codex 產生的試作(雜湊比對),原圖不可能變成 anchor;已有 anchor 換選要 `--repick`(否則結束碼 2,列受影響的 id 與張數)。該 id 最新一筆 `verdict: accepted` 且 `anchor_sha` / `subject_sha` 沒變、沒加 `--redo` → 跳過不送出。同 id 同雜湊已成功生成 3 張 → 結束碼 5。
+- **audit**:`art/` 不存在(第一次派工就 BLOCKED)→ 通過(`missing: true`)。`art/` 下每張 png / jpg / jpeg / webp 的檔案雜湊(PNG 另算像素雜湊,重新編碼的複本與從圖集裁出的 frame 也認得)前 16 碼在 `source_fingerprints` → 結束碼 1。
+- **cleanup**:只刪 `art/out/*-restyle/stage` 底下(`--item` 只刪檔名 `<id>.*` / `<id>-*`)與 `$TMPDIR/game-art-kit/` 底下,其他(含 `..` 跳出)結束碼 2;不用 `rm`。
+- **結束碼(restyle.mjs)**:0 成功;1 驗證 / audit 不通過;2 用法 / 設定 / 不是 ChatGPT 登入 / pick 需要 `--repick`;3 Codex 沒出圖(`"quota":true` = 額度上限,停止);4 逾時;5 同 id 同雜湊已 3 張;6 超過 M 張(沒送出);7 Codex 用了白名單以外的工具(不採用、停止)。
+- **已知限制**:盤點只看得到頁面實際載入的檔案(加密包、WebGL 壓縮貼圖、跨網域 Worker 載入的抓不到 → 依截圖推定);rotated 的圖集 frame 沒有像素雜湊;`audit` 只防直接複製原檔或原像素(縮放、裁切過的不認得),截圖不進 `art/` 靠流程保證;沒消費 body 的 fetch 回應 Chrome 不會給內容(遊戲正常載入都會消費)。
+
+- **離線測試的假件**:`tests/fake-slot.mjs`(只聽 127.0.0.1)是假老虎機頁:`/slot/` 把背景、TexturePacker 圖集 frame、Spine 圖集 region、兩個按鈕真的 drawImage 到 1280×720 canvas(截圖看得到),點 (100,100) 後才載入另一張;`/adaptive/` 自適應 canvas;`/redirect` 轉到別的主網域;`/noimg/` 沒有圖;`/missing` 404(內容見檔頭)。`tests/fake-codex.mjs` 依提示詞的 `Canvas:` 行出方 / 橫 / 直圖:背景不透明滿版、面板(nine-slice)邊框等寬中段素色、框(hollow)中段透明、其他是透明底實心塊,所以面板的 clean → fit --margin 0 → check --full-bleed → slices 能離線走通。
+
 ## 付費用量累計(`budget.mjs`)
 
-角色動作的張數(M)與角色語音的字元(N)都記在本次派工專屬的累計檔(`$TMPDIR/game-art-kit/<name>/<派工 id>/budget.json`);每次送出前檢查「累計 + 本次 ≤ 上限」,超過不送(結束碼 6)。manifest 每筆記派工 id 與當時累計值。
+角色動作的張數(M)與角色語音的字元(N)都記在本次派工專屬的累計檔(`$TMPDIR/game-art-kit/<name>/<派工 id>/budget.json`;素材改風格例外,是專案層級的 `art/restyle/budget.json`,見上);每次送出前檢查「累計 + 本次 ≤ 上限」,超過不送(結束碼 6)。manifest 每筆記派工 id 與當時累計值。
 
 ## 遊戲素材介面(`schemas/`)
 
-`needs.schema.json`(遊戲端寫 `assets.needs.json`)與 `assets.schema.json`(美術寫 `art/assets/assets.json`)。重點:`width` / `height` 是設計座標的**顯示尺寸**;1x 檔案 = 顯示 × `density`(預設 2,但單張與 frames 整張 sheet 都要 ≤ 2048,超過時 density 往下調;以 `sprite.mjs density` 的輸出為準);`frames` 的尺寸是單格;音訊只有 `durationSec` / `loop`;`nineSlice1x` = `nineSlice` × density 四捨五入;`review` 一律先寫 `pending`。機器可驗證的定義以本 kit 的 schema、`validate.mjs` 與 `sprite.mjs density` 為準(輸出 `lowered: true` 表示 density 被調低);`agent-specs/game-frontend-owner.md`「尺寸定義與素材介面」是文字說明。
+`needs.schema.json`(遊戲端寫 `assets.needs.json`)與 `assets.schema.json`(美術寫 `art/assets/assets.json`)。重點:`width` / `height` 是設計座標的**顯示尺寸**;1x 檔案 = 顯示 × `density`(預設 2,但單張與 frames 整張 sheet 都要 ≤ 2048,超過時 density 往下調;以 `sprite.mjs density` 的輸出為準);`frames` 的尺寸是單格;音訊只有 `durationSec` / `loop`;`nineSlice1x` = `nineSlice` × density 四捨五入;`stretchTo`(選填,[寬, 高] 顯示尺寸,要有 `nineSlice`)= 遊戲端用 nineSlice 把圖拉到的尺寸(素材改風格的長條 UI 交小版本);`review` 一律先寫 `pending`。機器可驗證的定義以本 kit 的 schema、`validate.mjs` 與 `sprite.mjs density` 為準(輸出 `lowered: true` 表示 density 被調低);`agent-specs/game-frontend-owner.md`「尺寸定義與素材介面」是文字說明。

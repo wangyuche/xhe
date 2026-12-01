@@ -10,7 +10,7 @@ import { dirname } from 'node:path';
 export class BudgetError extends Error { constructor(m) { super(m); this.code = 6; } }
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-function withLock(file, fn) {
+export function withLock(file, fn) {
   const lock = `${file}.lock`, token = `${process.pid}-${randomUUID()}`;
   mkdirSync(dirname(file), { recursive: true });
   for (let i = 0; ; i++) {
@@ -68,5 +68,16 @@ export function appendJsonItem(file, item) {
     if (existsSync(file)) { try { m = JSON.parse(readFileSync(file, 'utf8')); if (!Array.isArray(m.items)) throw new Error('no items'); } catch { renameSync(file, `${file}.broken-${Date.now()}`); m = { items: [] }; } }
     m.items.push(item);
     const t = `${file}.${process.pid}.tmp`; writeFileSync(t, JSON.stringify(m, null, 1) + '\n'); renameSync(t, file);
+  });
+}
+
+// manifest 就地更新(素材改風格:先寫 pending,出圖後更新同一筆):fn(items) 回傳被改的筆數;manifest 不存在或壞了丟錯
+export function updateJsonItems(file, fn) {
+  return withLock(file, () => {
+    const m = JSON.parse(readFileSync(file, 'utf8'));
+    if (!Array.isArray(m.items)) throw new Error(`${file} 沒有 items`);
+    const n = fn(m.items);
+    if (n) { const t = `${file}.${process.pid}.tmp`; writeFileSync(t, JSON.stringify(m, null, 1) + '\n'); renameSync(t, file); }
+    return n;
   });
 }

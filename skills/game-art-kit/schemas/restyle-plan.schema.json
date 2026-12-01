@@ -1,0 +1,60 @@
+{
+  "$comment": "素材改風格的 art/restyle/plan.json(game-concept-artist 寫;restyle.mjs needs / trial / gen 讀)。width/height 是交付的顯示尺寸;stretch_to 是原顯示尺寸(遊戲端用 nineSlice 拉到這個尺寸)。source_fingerprints / source_stems 由 restyle.mjs plan-sources 產生,不含原檔名。source_url 是本機 / 區網位址(localhost、*.local、127/10/192.168/172.16–31/169.254/100.64–127 開頭)時改寫成固定字串 \"<local>\"(環境值不進 git)。驗證:node <kit>/schemas/validate.mjs plan <檔案> [--inventory <inventory.json>]",
+  "type": "object",
+  "required": ["version", "source_url", "captured_at", "design", "scale", "trials", "items", "skipped", "source_fingerprints", "source_stems"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "source_url": { "type": "string", "pattern": "^(https?://[^\\s]+|<local>)$" },
+    "captured_at": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}" },
+    "title": { "type": "string", "minLength": 1 },
+    "design": {
+      "type": "object", "required": ["width", "height"], "additionalProperties": false,
+      "properties": { "width": { "type": "integer", "minimum": 1 }, "height": { "type": "integer", "minimum": 1 } }
+    },
+    "scale": { "enum": [1, 2] },
+    "scale_estimated": { "type": "boolean" },
+    "trials": { "type": "array", "items": { "$ref": "#/$defs/trial" }, "minItems": 3, "maxItems": 3, "uniqueBy": "n" },
+    "items": { "type": "array", "items": { "$ref": "#/$defs/item" }, "uniqueBy": "id" },
+    "skipped": { "type": "array", "items": { "$ref": "#/$defs/skip" } },
+    "source_fingerprints": { "type": "array", "items": { "$ref": "#/$defs/fingerprint" } },
+    "source_stems": { "type": "array", "items": { "type": "string", "pattern": "^[0-9a-f]{16}$" } },
+    "allowed_stems": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9]+$" } }
+  },
+  "$defs": {
+    "trial": {
+      "type": "object", "required": ["n", "interpretation"], "additionalProperties": false,
+      "properties": { "n": { "enum": [1, 2, 3] }, "interpretation": { "type": "string", "minLength": 1 } }
+    },
+    "item": {
+      "type": "object",
+      "required": ["id", "group", "role", "type", "width", "height", "subject", "gen_aspect"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)+$" },
+        "group": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+        "role": { "enum": ["symbol-high", "symbol-low", "symbol-wild", "symbol-scatter", "symbol-bonus", "background", "reel-frame", "panel", "button", "logo", "banner", "icon", "effect"] },
+        "type": { "enum": ["sprite", "background", "ui", "tile"] },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "opaque": { "type": "boolean" },
+        "nineSlice": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 4, "maxItems": 4 },
+        "stretch_to": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 },
+        "subject": { "type": "string", "minLength": 1 },
+        "gen_aspect": { "enum": ["square", "portrait", "landscape"] },
+        "estimated": { "type": "boolean" }
+      },
+      "allOf": [
+        { "if": { "required": ["stretch_to"] }, "then": { "required": ["nineSlice"] } }
+      ]
+    },
+    "skip": {
+      "type": "object", "required": ["what", "reason"], "additionalProperties": false,
+      "properties": { "what": { "type": "string", "minLength": 1 }, "reason": { "type": "string", "minLength": 1 } }
+    },
+    "fingerprint": {
+      "type": "object", "required": ["sha256", "width", "height"], "additionalProperties": false,
+      "properties": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{16}$" }, "width": { "type": "integer", "minimum": 1 }, "height": { "type": "integer", "minimum": 1 } }
+    }
+  }
+}

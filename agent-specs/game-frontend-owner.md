@@ -55,7 +55,7 @@ PixiJS 遊戲前端工程師(owner,正式版):主 agent 把一個遊戲或遊戲
     - 共通:`id`、`type`、`group`、`purpose`。
     - 圖類(`sprite` / `frames` / `tile` / `background` / `ui`):`width` / `height`(**顯示尺寸**,frames 是單格)必填;選填 `frames:{count ≤ 8, fps}`、`anchor`(預設:有 `character` 時 `[0.5,1]`,否則 `[0.5,0.5]`)、`nineSlice:[top,right,bottom,left]`(顯示尺寸 px)、`tileable`、`character`、`opaque`、`density`(1–2)。
     - 音訊(`sfx` / `bgm`):`durationSec` 必填,不得有 `width` / `height`;`bgm` 選填 `loop`。
-  - `assets.schema.json`(美術寫 `art/assets/assets.json`):同上欄位(`density` 必填,寫實際值),加 `files`(相對 `art/assets/`)、`frames.frameWidth/frameHeight/columns`(1x px)、`nineSlice1x`(1x px)、`lufs`、`source`、`review`(`pending` / `approved`)。
+  - `assets.schema.json`(美術寫 `art/assets/assets.json`):同上欄位(`density` 必填,寫實際值),加 `files`(相對 `art/assets/`)、`frames.frameWidth/frameHeight/columns`(1x px)、`nineSlice1x`(1x px)、`lufs`、`source`、`review`(`pending` / `approved`);選填 `stretchTo:[寬, 高]`(顯示尺寸,有 `nineSlice` 才會出現):美術交的是比例較短的小版本(素材改風格:Codex 只出 1:1 / 2:3 / 3:2),遊戲端用 nineSlice 拉到 `stretchTo` 顯示,不用 `width` / `height`。
   - `id`:`^[a-z0-9]+(\.[a-z0-9-]+)+$`;`group`:載入群組(對應 bundle 與輸出資料夾)。
 - 美術交 **1x 原始 PNG**(= 顯示 × density)與音訊;本 agent 用 stack-pixi `build-assets.mjs`(sharp)產生 1x / 0.5x 的 AVIF + PNG(`opaque` 的背景改出 JPG 備援,PX-FMT-08)與每個群組的 `manifest.json`(顯示尺寸、anchor、九宮格切線(顯示尺寸 px)、frames 格資訊:count / fps / frameWidth / frameHeight / columns,貼圖單位 = 1x px)。不另出 spritesheet JSON(實作時確認:Vite 加 hash 後的檔名無法被 spritesheet JSON 的 `meta.image` 參照,改由 manifest 切格)。產出進 git(在可寫路徑內)。音訊只複製並驗證兩種格式都在。
 - 流程:本 agent 寫 needs → 主 agent 把絕對路徑交給美術 → 美術完成、主 agent 合併 `art/` → 主 agent 派本 agent「接素材」。平行時各用獨立 worktree。

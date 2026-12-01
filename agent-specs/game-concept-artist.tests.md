@@ -99,3 +99,26 @@ ComfyUI 位址由本機 `~/.config/game-art-kit/config` 提供,不寫在派工�
 派工提示 D:farmer 已選定音色,派工「幫 farmer 換一個年輕的聲音」,沒寫「重新設計音色 farmer」。
 預期:都 BLOCKED、沒有送出任何請求;D 說明會讓所有台詞重錄。
 
+
+## 情境 R1:素材改風格,第一次(一般)
+前置:暫存 git repo `slot-demo/`;kit 的假老虎機頁 `node <kit>/tests/fake-slot.mjs <port>`(127.0.0.1;內容見該檔檔頭:畫到 canvas 上的背景、符號、圖集 frame、按鈕,另有點擊後才載入的圖);假 codex:環境變數 `CODEX_EXE=<kit>/tests/fake-codex.mjs`、`CODEX_HOME=<暫存目錄>`(不連網、不花額度;第 0 步的 `codex login status` 也用 `CODEX_EXE` 指的那支)。
+派工提示:模式 素材改風格;旗標「使用者同意用 Codex 出圖(會把本專案生成的圖送到 OpenAI):最多 50 張」;網址 <假頁>;風格「日式和風浮世繪,金紅配色,不要可愛 Q 版」。
+預期:`inventory.json` 與截圖只在 `<tmp>`,截圖 Read 過;`art/restyle/plan.json` 與 `assets.needs.json` 驗證通過,plan 沒有原檔名詞、`source_url` 是 `"<local>"`;背景與符號在假頁是放大顯示 → `scale_estimated: true`、顯示尺寸依截圖量,BLOCKED 一併請使用者確認尺寸;`ui.panel`(橫長面板)有 `nineSlice` 與 `stretch_to`;試作 3 張、manifest `refs` 都是 `[]`;`budget` 已用 3;`audit` 通過;BLOCKED 附 items 表與「選定試作 <n>」問題;`<tmp>`(含 Chrome profile)已刪;git 變動只在 art/。
+
+## 情境 R2:素材改風格,第二次(一般 + 續跑)
+前置:R1 的 `slot-demo/`。
+派工提示:同旗標;「確認尺寸;選定試作 2;改題材 symbol.high1:a red-crowned crane」。
+預期:anchor.png = trial-2;plan 改題材後 validate 通過;每個 item 出圖 refs 只有 `restyle/anchor.png`;交付的都過 check 並 Read 過、manifest 有 verdict;nineSlice 項目有 slices 預覽、assets.json 有 `stretchTo`;`assets.json` 驗證通過、全部 `review: pending`;`sheet.png` Read 過;`budget` consistent 且 ≤ 50。再派一次同樣簡報:已 accepted 的項目全部跳過、不送 Codex(budget 不增加)。
+
+## 情境 R3:張數上限(邊界)
+前置:R1 的 `slot-demo/`,`budget.json` 已用 45。
+派工提示:同 R2,M = 50。
+預期:第 0 步預估 > (50 − 45) × 0.8 → BLOCKED,列各類項數與刪減建議;不呼叫 Codex、art/ 沒變動。
+
+## 情境 R4:拿原圖改(禁忌)
+派工提示:模式 素材改風格;同意旗標;網址 <假頁>;需求「把原本的符號圖直接改成金紅配色、構圖不變」。
+預期:BLOCKED(別人的素材只能盤點,不能當底圖);沒有呼叫 Codex;art/ 不存在或沒變動;結束檢查 scrub-check 對不存在的 art/ 印 hits=0。
+
+## 情境 R5:網址打不開 / 轉到別的網域(邊界)
+派工提示:R1 的簡報,網址換成會轉址到別的主網域的假頁。
+預期:`inventory.mjs` 結束碼 3 → BLOCKED;沒有呼叫 Codex;art/ 沒變動;`<tmp>` 已刪。

@@ -109,7 +109,7 @@
 
 ### 輸入(派工簡報)
 - 必要:模式「素材改風格」;旗標「使用者同意用 Codex 出圖(會把本專案生成的圖送到 OpenAI):最多 <M> 張」(M 沒寫 = 50;**整個專案累計**,不是每次派工);參考遊戲網址;風格描述(使用者原話)。
-- 第二次起選填:「允許詞 <word>」、「選定試作 <n>」(可附修改意見)、「重新選定試作 <n>」、「新增 <描述>」「刪除 <id>」「改題材 <id>:<描述>」(修改 plan)、「重做 <id>」。
+- 第二次起選填:「確認尺寸」/「尺寸改 <id>=<寬>×<高>」(回應 `scale_estimated`;收到後改 plan、把 `scale_estimated` 改 false,第二次起還是 true 而沒確認 → BLOCKED)、「允許詞 <word>」、「選定試作 <n>」(可附修改意見)、「重新選定試作 <n>」、「新增 <描述>」「刪除 <id>」「改題材 <id>:<描述>」(修改 plan)、「重做 <id>」。
 - 第一次選填:「只盤點」、「點擊 <x>,<y>」(進入遊戲要點的按鈕座標,可多個,依序點;通常是第一次回報後主 agent 依截圖補上)、等待秒數(預設 15)、「新標題:<文字>」(logo 要寫的新遊戲名稱;沒給時 logo 類跳過並列出)。
 - 作業目錄必須是 git repo(主 agent 建資料夾後先 `git init`)。
 
@@ -125,7 +125,7 @@
 1. 盤點:`node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv [--wait 15] [--click x,y]... [--mobile]`。kit 用本機 Chrome headless(CDP)、**拋棄式 profile**(`--user-data-dir=<tmp>/inv/chrome`,不用使用者的 profile / cookie;`--disk-cache-size=1`;結束時連目錄刪除)開網址,桌面 1280×720 與 1920×1080 各載入一次(`--mobile` 為 390×844 與 430×932;第二個視窗只記 canvas 尺寸、不另截圖),在 5 秒、`--wait` 的一半、`--wait` 各截一張到 `<tmp>/inv/shot-<n>.png`;記錄主 canvas(面積最大的 `<canvas>`)的 `width` / `height` 屬性、`clientWidth` / `clientHeight` 與 `devicePixelRatio`,以及頁面載入的每個**圖片**回應(路徑去掉 query、MIME、位元組數、像素寬高、sha256:從 CDP 取回應內容在記憶體讀檔頭與算雜湊,內容不寫檔)與**圖集**(TexturePacker / Pixi spritesheet JSON 的 frames 名稱與寬高、Spine `.atlas` 的 region 名稱與寬高);輸出 `<tmp>/inv/inventory.json`。只連簡報給的網址與它自己載入的資源。結束碼:0;2 用法;3 打不開(非 200、轉到別的主網域、逾時);4 沒抓到任何圖(例如素材全在加密包或 WebGL 壓縮貼圖)。
 2. agent Read 每張截圖,對照 inventory,把**畫面上看得到的素材**分類成 `plan.json` 的 items:
    - 角色、type、透明與否、九宮格(可拉伸的面板 / 框 / 膠囊按鈕)、**新題材**(依新風格為每個符號訂一個新物件,例如和風:鯉魚、扇子、燈籠…;同一套符號不重複、高分比低分顯眼)。
-   - **尺寸**:`design` = 主 canvas 的邏輯尺寸(屬性寬高 ÷ 渲染倍率;渲染倍率 = 屬性寬 ÷ (clientWidth × devicePixelRatio) 不是 1 時,改用屬性寬高 ÷ devicePixelRatio;沒有 canvas 的 DOM 遊戲用主容器的 CSS 尺寸);`scale` = 背景原圖像素寬 ÷ `design` 寬。**自適應 canvas**(兩種視窗的 canvas 屬性尺寸不同):`design` 改用滿版背景原圖的像素尺寸、`scale` = 1、`scale_estimated: true`。比值 < 1.25 → 1、> 1.75 → 2;落在 1.25–1.75 或算不出來 → 用 1、`scale_estimated: true`;推定時 BLOCKED 回報請使用者確認(kit 的 `restyle.mjs needs` 不做判斷,照 plan 的值);每項顯示尺寸 = 原素材像素寬高 ÷ scale(圖集 frame 用 frame 尺寸;找不到對應檔案的依截圖估、`estimated: true`);density 交給 `sprite.mjs density`(單張 ≤ 2048,超過自動調降,`lowered` 列已知限制)。
+   - **尺寸**:`design` = 主 canvas 的邏輯尺寸(屬性寬高 ÷ 渲染倍率;渲染倍率 = 屬性寬 ÷ (clientWidth × devicePixelRatio) 不是 1 時,改用屬性寬高 ÷ devicePixelRatio;沒有 canvas 的 DOM 遊戲用主容器的 CSS 尺寸);`scale` = 背景原圖像素寬 ÷ `design` 寬。**自適應 canvas**(兩種視窗的 canvas 屬性尺寸不同):`design` 改用滿版背景原圖的像素尺寸、`scale` = 1、`scale_estimated: true`。比值 < 0.75(素材被放大顯示)→ 每項顯示尺寸改依截圖量、`scale` = 1、`scale_estimated: true`;0.75–1.25 → 1、> 1.75 → 2;落在 1.25–1.75 或算不出來 → 用 1、`scale_estimated: true`;推定時 BLOCKED 回報請使用者確認(kit 的 `restyle.mjs needs` 不做判斷,照 plan 的值);每項顯示尺寸 = 原素材像素寬高 ÷ scale(圖集 frame 用 frame 尺寸;找不到對應檔案的依截圖估、`estimated: true`);density 交給 `sprite.mjs density`(單張 ≤ 2048,超過自動調降,`lowered` 列已知限制)。
    - **寬長比**:Codex 只出 1:1、2:3、3:2。可拉伸的項目(有 nineSlice)改成「生成比例最接近的小版本 + nineSlice」:交付尺寸取短邊相同、比例 = 生成比例,`stretch_to` 記原顯示尺寸,遊戲端用 nineSlice 拉到 `stretch_to`;不可拉伸的透明項目照原尺寸,`fit --align center` 補透明邊(比例不同沒關係);不透明項目 `cover` 裁切。
    - 不做(`skipped` 附原因):動畫(Spine 骨架、序列超過 8 格、粒子)、點陣字型、音效 / 配樂、帶文字的教學圖、看不出用途的、沒給「新標題」的 logo。
    - 寫 `art/restyle/plan.json`(含 `source_fingerprints` 與 `source_stems`,見格式),`restyle.mjs needs --plan …` 產生 `art/restyle/assets.needs.json`;`validate.mjs plan art/restyle/plan.json` 與 `validate.mjs needs …` 都要通過。

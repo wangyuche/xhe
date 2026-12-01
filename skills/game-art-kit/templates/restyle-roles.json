@@ -1,0 +1,41 @@
+{
+ "comment": "素材改風格(restyle.mjs trial / gen / prompt)的提示詞範本與通用詞清單。task_trial = 試作的任務前言(不附任何圖);task_ref = 整套出圖的任務前言(只附 art/restyle/anchor.png,它只代表畫風)。roles 是各遊戲功能角色的範本;{subject} = plan item 的 subject(新題材,英文),{aspect} = 生成比例,{style}/{palette}/{line}/{avoid} 取自 art/restyle/style.json。不寫原遊戲名稱、廠商、原檔名。generic_words = 拆原檔名詞幹時排除的通用詞(role 名稱拆出的詞會自動加入)。",
+ "task_trial": "Generate exactly one image with your built-in image generation tool. Do not draw it with code.\nDo not run any commands, do not read, save, copy or change any file, do not search the web: just generate the image, then reply with only the word \"done\".\nNo image is attached. This is an original style test for a new slot game: invent everything from the description below; do not imitate any existing game, brand or logo.\n\n---\n\n",
+ "task_ref": "Generate exactly one image with your built-in image generation tool. Do not draw it with code and do not edit the attached image with scripts.\nDo not run any commands, do not read, save, copy or change any file, do not search the web: just generate the image, then reply with only the word \"done\".\nThe attached image ONLY shows the target ART STYLE (line weight, rendering, shading, colors, materials). Do NOT copy its content: no object, character, symbol, layout or composition from the attached image may appear unless the instructions below ask for it. Do not imitate any existing game, brand or logo.\n\n---\n\n",
+ "trial": "A style test sheet for a new slot game: exactly three slot symbols side by side in one row, evenly spaced, each fully visible, on a transparent background (true transparency):\n1. high-value symbol: {high}\n2. wild symbol: {wild}\n3. low-value symbol: {low}\nArt style: {interpretation}\nThe high-value symbol is the most eye-catching, the low-value symbol is the simplest. No text, no numbers, no watermark (the low-value symbol may be a playing-card letter if its description says so). No frame, no background scene.\nCanvas: {aspect}.",
+ "fallback": {
+  "high": "a precious treasure object that matches the style",
+  "wild": "a striking special emblem that matches the style",
+  "low": "the playing-card letter A decorated in the style"
+ },
+ "item": "{role_text}\n\nSubject: {subject}\nArt style: {style}\nPalette: {palette}\nLine and shading: {line}\nAvoid: {avoid}\nCanvas: {aspect}.",
+ "roles": {
+  "symbol-high": "A single high-value slot symbol: one icon, centered, fully visible with a small transparent margin, transparent background (true transparency). Rich detail, the most eye-catching symbols of the set. No text, no numbers, no frame, no watermark.",
+  "symbol-low": "A single low-value slot symbol: one icon, centered, fully visible with a small transparent margin, transparent background (true transparency). Simpler and less shiny than the high-value symbols. No text except a playing-card letter or number if the subject says so (draw that letter in the art style). No frame, no watermark.",
+  "symbol-wild": "A single WILD slot symbol: one striking special icon, centered, fully visible with a small transparent margin, transparent background (true transparency). It must stand out from all other symbols. No text, no frame, no watermark.",
+  "symbol-scatter": "A single SCATTER slot symbol: one special icon, centered, fully visible with a small transparent margin, transparent background (true transparency). Clearly different from the wild symbol. No text, no frame, no watermark.",
+  "symbol-bonus": "A single BONUS slot symbol: one special icon, centered, fully visible with a small transparent margin, transparent background (true transparency). No text, no frame, no watermark.",
+  "background": "A full-bleed slot game background scene filling the whole canvas edge to edge, opaque (no transparency). Keep the central area calm and low-contrast because the reels will cover it; interest goes to the edges and corners. No characters in the center, no text, no logo, no user interface, no watermark.",
+  "reel-frame": "A slot machine reel frame: a decorative border around a hollow rectangular center. The border has the same thickness on all four sides, ornaments only on the border and corners, and the center is empty and fully transparent. Transparent outside the border. Front view, no perspective. No symbols, no text, no watermark.",
+  "panel": "A user-interface panel: a decorative border of equal thickness on all four sides, ornaments only on the border and corners, and a plain flat single-color center with no pattern (it will be stretched with nine-slice scaling). Transparent outside the panel. Front view, no perspective. No text, no icons, no watermark.",
+  "button": "A single game button seen from the front, with a clear 3D look (bevel, highlight, soft shadow), only the icon described in the subject on it, centered, transparent background (true transparency). If it is a long capsule button: border of equal thickness, plain flat center. No text, no letters, no watermark.",
+  "logo": "A game title logo with exactly this text: \"{title}\". Decorative lettering in the art style, centered, transparent background (true transparency). No other text, no watermark.",
+  "banner": "A win banner / ribbon for a slot game: decorative, centered, transparent background (true transparency), with an empty plain area in the middle for text that the game will draw. No text, no numbers, no watermark.",
+  "icon": "A single small user-interface icon, simple and readable at small size, centered, transparent background (true transparency). No text, no watermark.",
+  "effect": "A single glow / sparkle effect element for a slot game, centered, soft edges fading to full transparency, transparent background (true transparency). No text, no watermark."
+ },
+ "aspects": {
+  "square": "square 1:1, 1024x1024",
+  "portrait": "vertical 2:3, 1024x1536",
+  "landscape": "horizontal 3:2, 1536x1024"
+ },
+ "generic_words": [
+  "symbol", "symbols", "sym", "button", "buttons", "frame", "frames", "main", "background", "backgrounds", "wild", "wilds", "scatter", "bonus", "spin", "spins", "panel", "panels", "icon", "icons", "reel", "reels", "atlas", "image",
+  "images", "sprite", "sprites", "spritesheet", "sheet", "texture", "textures", "high", "logo", "banner", "effect", "effects", "game", "games", "slot", "slots", "machine", "asset", "assets", "static", "public", "resource", "resources", "media",
+  "dist", "build", "version", "release", "index", "html", "json", "skel", "spine", "anim", "animation", "idle", "normal", "default", "hover", "over", "down", "press", "pressed", "disabled", "active", "inactive", "light", "dark",
+  "small", "large", "medium", "left", "right", "center", "middle", "bottom", "title", "popup", "text", "font", "fonts", "number", "numbers", "digit", "digits", "line", "lines", "paytable", "menu", "setting", "settings", "sound",
+  "music", "auto", "stop", "play", "start", "close", "open", "back", "next", "prev", "plus", "minus", "info", "help", "loading", "load", "preload", "preloader", "mobile", "desktop", "portrait", "landscape", "base", "free",
+  "feature", "features", "win", "wins", "bigwin", "big", "mega", "super", "epic", "total", "bet", "balance", "credit", "credits", "glow", "shine", "particle", "particles", "blur", "shadow", "mask", "border", "corner", "edge",
+  "fill", "full", "half", "part", "item", "items", "layer", "layers", "copy", "final", "test", "temp", "common", "shared", "global", "ui", "hud", "mainui"
+ ]
+}
