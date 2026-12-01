@@ -32,7 +32,7 @@ node <kit>/scripts/comfy.mjs run <kit>/workflows/<骨架>.json --out <目錄> --
 #     印 {"status":"ok","seconds":…,"files":[{file,width,height,channels} 或 {file,kind:"audio",bytes}]}
 #   逾時印 {"status":"timeout","reason":"run|queue|total","seconds":<設定的上限>,"elapsed":<實際秒數>}
 node <kit>/scripts/comfy.mjs pngsize <圖>              # {"width":…,"height":…}
-node <kit>/scripts/comfy.mjs scrub-check <目錄> [--paths]   # 產出含 ComfyUI 位址 / 私有 IP / :8188 → 結束碼 1;--paths 另查 $HOME、/Users/、/home/、generated_images(角色動作 / 語音用);目錄不存在 → missing: true、hits=0、結束碼 0
+node <kit>/scripts/comfy.mjs scrub-check <目錄> [--paths] [--allow-missing]   # 產出含 ComfyUI 位址 / 私有 IP / :8188 → 結束碼 1;--paths 另查 $HOME、/Users/、/home/、generated_images(角色動作 / 語音用);目錄不存在 → missing: true、hits=0、結束碼 0
 node <kit>/scripts/sheet.mjs <spec.json> <輸出.png>    # 拼分鏡表 / 標註表(格式見檔頭)
 node <kit>/scripts/sprite.mjs density --width <顯示寬> --height <顯示高> [--frames N] [--density d]   # 整數 1x 尺寸 + 實際 density(單格與 sheet 都 ≤ 2048)
 node <kit>/scripts/sprite.mjs fit <去背後.png>... --out <id>.png --width <1x 寬> --height <1x 高> [--align bottom|center] [--margin 0] [--foot px]
@@ -175,12 +175,12 @@ node <kit>/scripts/restyle.mjs cleanup --stage art/out/<日期>-restyle/stage [-
 - **原檔名詞幹**:原圖 / 圖集網址的主機名與路徑、frame 名、頁面網址 → 非英數字切開、camelCase 與字母數字交界切開、小寫、長度 ≥ 4、非純數字、去通用詞 → sha256 前 16 碼(另加單數形)。`validate.mjs plan` 把 `subject` / `skipped.what` / `trials.interpretation` 的詞同樣處理後比對,命中列出詞;`allowed_stems` 放行。`--inventory` 另檢查 plan 的指紋 / 詞幹沒有漏。
 - **張數(專案層級)**:`trial` / `gen` 的 `--budget` 必須是 `art/restyle/budget.json`;送出前在鎖內讀累計(和所有 `art/out/*-restyle/manifest.json` 的 trial|item 筆數取大者)、檢查 +1 ≤ M、先記 1 張(送出失敗也算);manifest 先寫 `status: pending`,出圖後更新同一筆。M 可在後續派工改大(使用者提高),每次記在 `runs`。`budget` 核對兩者,不一致印 `consistent: false` 與 `diff`(結束碼 0)。
 - **gen 的保護**:`--ref` 只能是 `art/restyle/anchor.png`;`pick` 只接受 manifest 裡 Codex 產生的試作(雜湊比對),原圖不可能變成 anchor;已有 anchor 換選要 `--repick`(否則結束碼 2,列受影響的 id 與張數)。該 id 最新一筆 `verdict: accepted` 且 `anchor_sha` / `subject_sha` 沒變、沒加 `--redo` → 跳過不送出。同 id 同雜湊已成功生成 3 張 → 結束碼 5。
-- **audit**:`art/` 不存在(第一次派工就 BLOCKED)→ 通過(`missing: true`)。`art/` 下每張 png / jpg / jpeg / webp 的檔案雜湊(PNG 另算像素雜湊,重新編碼的複本與從圖集裁出的 frame 也認得)前 16 碼在 `source_fingerprints` → 結束碼 1。
+- **audit** / **scrub-check**:目錄不存在時結束碼 2;只有加 `--allow-missing`(第一次派工就 BLOCKED、`art/` 還沒建立)才通過(`missing: true`)。`art/` 下每張 png / jpg / jpeg / webp 的檔案雜湊(PNG 另算像素雜湊,重新編碼的複本與從圖集裁出的 frame 也認得)前 16 碼在 `source_fingerprints` → 結束碼 1。
 - **cleanup**:只刪 `art/out/*-restyle/stage` 底下(`--item` 只刪檔名 `<id>.*` / `<id>-*`)與 `$TMPDIR/game-art-kit/` 底下,其他(含 `..` 跳出)結束碼 2;不用 `rm`。
 - **結束碼(restyle.mjs)**:0 成功;1 驗證 / audit 不通過;2 用法 / 設定 / 不是 ChatGPT 登入 / pick 需要 `--repick`;3 Codex 沒出圖(`"quota":true` = 額度上限,停止);4 逾時;5 同 id 同雜湊已 3 張;6 超過 M 張(沒送出);7 Codex 用了白名單以外的工具(不採用、停止)。
 - **已知限制**:盤點只看得到頁面實際載入的檔案(加密包、WebGL 壓縮貼圖、跨網域 Worker 載入的抓不到 → 依截圖推定);rotated 的圖集 frame 沒有像素雜湊;`audit` 只防直接複製原檔或原像素(縮放、裁切過的不認得),截圖不進 `art/` 靠流程保證;沒消費 body 的 fetch 回應 Chrome 不會給內容(遊戲正常載入都會消費)。
 
-- **離線測試的假件**:`tests/fake-slot.mjs`(只聽 127.0.0.1)是假老虎機頁:`/slot/` 把背景、TexturePacker 圖集 frame、Spine 圖集 region、兩個按鈕真的 drawImage 到 1280×720 canvas(截圖看得到),點 (100,100) 後才載入另一張;`/adaptive/` 自適應 canvas;`/redirect` 轉到別的主網域;`/noimg/` 沒有圖;`/missing` 404(內容見檔頭)。`tests/fake-codex.mjs` 依提示詞的 `Canvas:` 行出方 / 橫 / 直圖:背景不透明滿版、面板(nine-slice)邊框等寬中段素色、框(hollow)中段透明、其他是透明底實心塊,所以面板的 clean → fit --margin 0 → check --full-bleed → slices 能離線走通。
+- **離線測試的假件**:`tests/fake-slot.mjs`(只聽 127.0.0.1)是假老虎機頁:`/slot/` 把背景、TexturePacker 圖集 frame、Spine 圖集 region、兩個按鈕、橫長面板 ui_panel.png 真的 drawImage 到 1280×720 canvas(截圖看得到),點 (100,100) 後才載入另一張;`/adaptive/` 自適應 canvas;`/redirect` 轉到別的主網域;`/noimg/` 沒有圖;`/missing` 404(內容見檔頭)。`tests/fake-codex.mjs` 依提示詞的 `Canvas:` 行出方 / 橫 / 直圖:背景不透明滿版、面板(nine-slice)邊框等寬中段素色、框(hollow)中段透明、其他是透明底實心塊,所以面板的 clean → fit --margin 0 → check --full-bleed → slices 能離線走通。
 
 ## 付費用量累計(`budget.mjs`)
 

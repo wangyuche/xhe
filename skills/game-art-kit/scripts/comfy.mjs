@@ -32,6 +32,7 @@ const pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === '--set') flags.set.push(argv[++i] ?? die('--set 缺值', 2));
+  else if (a === '--allow-missing') flags['allow-missing'] = true;
   else if (a === '--paths') flags.paths = true; // scrub-check:另查本機絕對路徑(角色動作 / 角色語音)
   else if (a.startsWith('--')) flags[a.slice(2)] = argv[++i] ?? die(`${a} 缺值`, 2);
   else pos.push(a);
@@ -559,7 +560,8 @@ async function run() {
 function scrub() {
   const dir = pos[0] ?? die('用法:scrub-check <目錄>', 2);
   // 目錄不存在(例如第一次派工就 BLOCKED,art/ 還沒建立)= 沒有產出 = 沒有位址:通過
-  if (!existsSync(dir)) { console.log('missing: true'); console.log('hits=0'); process.exit(0); }
+  // 只有呼叫端明確加 --allow-missing 時才放行(打錯路徑 / 目錄不對不能算乾淨)
+  if (!existsSync(dir)) { if (!flags['allow-missing']) die(`找不到 ${dir}(第一次派工就 BLOCKED、art/ 還不存在時加 --allow-missing)`, 2); console.log('missing: true'); console.log('hits=0'); process.exit(0); }
   // 位址:和 run 一樣的優先序(--url > 環境變數 > 設定檔);沒有設定時只查通用樣式
   let hostRe = null;
   const u = resolveUrl(false);

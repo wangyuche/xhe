@@ -21,7 +21,7 @@
 //   node restyle.mjs budget  --art art --limit <M>        → 已用張數 = max(budget.json 的 used, 所有 art/out/*-restyle/manifest.json 的 kind: trial|item 筆數);
 //        不一致印 consistent: false 與 diff(照常結束碼 0)
 //   node restyle.mjs audit   --art art --plan <plan.json> → art/ 下每張 png / jpg / jpeg / webp 的檔案雜湊(PNG 另算像素雜湊)前 16 碼不在 source_fingerprints;命中結束碼 1
-//        (art/ 不存在 → 通過,印 missing: true)
+//        (art/ 不存在:加 --allow-missing 才通過,印 missing: true;沒加 → 結束碼 2)
 //   node restyle.mjs cleanup [--stage art/out/<日期>-restyle/stage [--item <id>]] [--tmp $TMPDIR/game-art-kit/<name>/<派工 id>]
 //        只刪 art/out/*-restyle/stage 底下與 $TMPDIR/game-art-kit/ 底下的路徑,其他拒絕(結束碼 2);--item 只刪該項的輸出(檔名 = <id>.* 或 <id>-*)
 // trial / gen 的張數:--budget 必須是 art/restyle/budget.json;送出前在鎖內讀累計(和 manifest 筆數取大者)、檢查 +1 ≤ M、先記 1 張(送出失敗也算),
@@ -260,7 +260,8 @@ export function pick(planPath, { trial: trialPath, repick = false, art: artArg }
     if (!repick) {
       const latest = new Map(); for (const { e } of allEntries(art)) if (e.kind === 'item') latest.set(e.id, e);
       const affected = [...latest.values()].filter(e => e.status === 'ok' && e.anchor_sha === cur).map(e => e.id).sort();
-      die(`已選定試作 ${style.trial ?? '?'},這次要 ${n}:要換請在簡報寫「重新選定試作 ${n}」並加 --repick(受影響要重畫 ${affected.length} 張)`, 2, { ok: false, current_trial: style.trial ?? null, requested: n, affected, count: affected.length });
+      const why = style.trial === n ? `試作 ${n} 在選定後重出過(圖和目前的 anchor 不同)` : `已選定試作 ${style.trial ?? '?'},這次要 ${n}`;
+      die(`${why}:要換成這張請在簡報寫「重新選定試作 ${n}」並加 --repick(受影響要重畫 ${affected.length} 張)`, 2, { ok: false, current_trial: style.trial ?? null, requested: n, affected, count: affected.length });
     }
   }
   mkdirSync(dirname(anchor), { recursive: true });
@@ -271,7 +272,7 @@ export function pick(planPath, { trial: trialPath, repick = false, art: artArg }
 }
 
 const IMG_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp']);
-export function audit({ art: artArg, plan: planPath }) {
+export function audit({ art: artArg, plan: planPath, allowMissing = false }) {
   const art = resolve(artArg ?? die('缺 --art'));
   const plan = readJson(planPath ?? die('缺 --plan'), 'plan');
   const fps = new Set((plan.source_fingerprints ?? []).map(f => f?.sha256).filter(Boolean));
@@ -288,7 +289,7 @@ export function audit({ art: artArg, plan: planPath }) {
       if (extname(name).toLowerCase() === '.png') { try { if (fps.has(pixelHash(decodePng(buf)).slice(0, 16))) hits.push({ file: posix(relative(art, p)), match: 'pixels' }); } catch { /* 不是能解的 PNG */ } }
     }
   };
-  if (!existsSync(art)) return { ok: true, missing: true, scanned: 0, fingerprints: fps.size, hits }; // 第一次派工就 BLOCKED 時 art/ 可能還不存在
+  if (!existsSync(art)) { if (!allowMissing) die(`找不到 ${art}(art/ 還不存在時加 --allow-missing)`); return { ok: true, missing: true, scanned: 0, fingerprints: fps.size, hits }; } // 第一次派工就 BLOCKED 時 art/ 可能還不存在
   walk(art);
   const res = { ok: hits.length === 0, scanned, fingerprints: fps.size, hits };
   if (hits.length) die(`art/ 裡有 ${hits.length} 個檔案和原遊戲素材相同(原圖不能進 art/):${hits.map(h => h.file).join(', ')}`, 1, res);
@@ -327,7 +328,7 @@ if (isMain) {
   try {
     const [cmd, ...rest] = process.argv.slice(2);
     const f = {}, pos = [];
-    for (let i = 0; i < rest.length; i++) { const a = rest[i]; if ((a === '--redo' && cmd !== 'pending') || a === '--repick') f[a.slice(2)] = true; else if (a.startsWith('--')) f[a.slice(2)] = rest[++i] ?? die(`${a} 缺值`); else pos.push(a); }
+    for (let i = 0; i < rest.length; i++) { const a = rest[i]; if ((a === '--redo' && cmd !== 'pending') || a === '--repick' || a === '--allow-missing') f[a.slice(2)] = true; else if (a.startsWith('--')) f[a.slice(2)] = rest[++i] ?? die(`${a} 缺值`); else pos.push(a); }
     const int = (k, def) => { const v = f[k] ?? def; if (v == null) die(`缺 --${k}`); if (!/^\d+$/.test(String(v)) || Number(v) < 1) die(`--${k} 要是正整數`); return Number(v); };
     const plan = () => f.plan ?? die('缺 --plan <art/restyle/plan.json>');
     let r;
@@ -346,7 +347,7 @@ if (isMain) {
     else if (cmd === 'verdict') r = verdict({ outDir: f['out-dir'] ?? die('缺 --out-dir'), item: f.item ?? die('缺 --item'), n: int('n'), value: pos[0] ?? die('缺 accepted|rejected') });
     else if (cmd === 'pick') r = pick(plan(), { trial: f.trial, repick: !!f.repick, art: f.art });
     else if (cmd === 'budget') r = budgetStatus(resolve(f.art ?? die('缺 --art')), f.limit != null ? int('limit') : undefined);
-    else if (cmd === 'audit') r = audit({ art: f.art, plan: f.plan });
+    else if (cmd === 'audit') r = audit({ art: f.art, plan: f.plan, allowMissing: f['allow-missing'] === true });
     else if (cmd === 'cleanup') r = cleanup({ stage: f.stage, item: f.item, tmp: f.tmp });
     else die('用法:restyle.mjs pending | plan-sources | needs | prompt | trial | gen | verdict | pick | budget | audit | cleanup(見檔頭)');
     console.log(JSON.stringify(r));

@@ -124,7 +124,7 @@ skills:
 參考遊戲是**別人的**:只盤點素材的遊戲功能角色與尺寸,畫的內容全部依新風格重訂。`<D>` = `art/out/<日期>-restyle/`(已存在就沿用,manifest 追加);`<R>` = `art/restyle/`;`<B>` = `art/restyle/budget.json`(專案層級累計,不在 `<tmp>`;不用「角色動作」的 M=24 與派工層級累計檔)。所有 `restyle.mjs trial|gen` 都帶 `--budget <B> --limit <M> --run <run>`,每張一次 Bash(逾時 600000)。不需要 `art/STYLE.md`,風格在 `<R>/style.json`。
 
 **第一次(盤點 + 風格試作)**
-1. 盤點:`node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv [--wait <秒>] [--click x,y]...`(Bash 逾時 = (wait × 2 + 150) × 1000 毫秒,最多 600000)。結束碼 3 → BLOCKED(打不開 / 轉到別的主網域);Read 每張 `<tmp>/inv/shot-<n>.png`:**不論結束碼 0 或 4**,截圖都是載入中、空白、黑畫面或「點擊開始」畫面 → BLOCKED 提議「點擊 <x>,<y>」(依截圖估座標)或加長等待,不要只靠 inventory 推定素材;結束碼 4 但截圖看得到素材 → 依截圖推定繼續(全部 `estimated: true`)。
+1. 盤點:`node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv [--wait <秒>] [--click x,y]...`(Bash 逾時 = (wait × 2 + 2 × load-timeout(預設 30)+ 點擊數 × 1.5 + 90) × 1000 毫秒,最多 600000;超過 600000 就減少等待或點擊)。結束碼 3 → BLOCKED(打不開 / 轉到別的主網域);Read 每張 `<tmp>/inv/shot-<n>.png`:**不論結束碼 0 或 4**,截圖都是載入中、空白、黑畫面或「點擊開始」畫面 → BLOCKED 提議「點擊 <x>,<y>」(依截圖估座標)或加長等待,不要只靠 inventory 推定素材;結束碼 4 但截圖看得到素材 → 依截圖推定繼續(全部 `estimated: true`)。
 2. 分類成 `<R>/plan.json`(格式見 `<kit>/schemas/restyle-plan.schema.json`):
    - 每個畫面上看得到的素材一項:`role`(列舉)、`type`、`opaque`、`subject`(**新題材**的英文描述:依新風格為每個符號訂新物件,同一套符號不重複、高分比低分顯眼;撲克字母保留字母、字型與裝飾依新風格)、`gen_aspect`。id = `<group>.<名稱>`,例如 `symbol.high1`、`symbol.wild`、`ui.spin`、`bg.main`。
    - 尺寸:`design` = inventory 主 canvas 的邏輯尺寸(屬性寬高 ÷ 渲染倍率;兩種視窗 canvas 屬性不同 = 自適應 canvas → `design` 用滿版背景原圖像素尺寸、`scale` = 1、`scale_estimated: true`);`scale` = 背景原圖像素寬 ÷ `design` 寬(< 0.75:素材被放大顯示(原圖比畫面小)→ 每項顯示尺寸改依截圖量畫面上的大小、`scale` = 1、`scale_estimated: true`;0.75–1.25 → 1;> 1.75 → 2;1.25–1.75 或算不出來 → 1 並 `scale_estimated: true`);其他情況每項顯示尺寸 = 原素材像素寬高 ÷ scale(找不到對應檔案的依截圖估、`estimated: true`)。`scale_estimated: true` 時第 5 步的 BLOCKED 要請使用者確認尺寸。
@@ -154,7 +154,7 @@ skills:
 14. 停止(張數用完、額度、違規)時也先交付已 accepted 的項目再收尾。收尾:`restyle.mjs cleanup --stage <D>/stage`;`node <kit>/scripts/restyle.mjs audit --art art --plan <R>/plan.json` 必須通過(有命中 → ISSUES,列檔名);`restyle.mjs budget --art art --limit <M>` 的已用張數寫進回報。
 
 ### 結束(每個模式都要;完成條件:三項都通過)
-1. `node <kit>/scripts/comfy.mjs scrub-check art/`(簡報有「ComfyUI:<位址>」覆寫時,加同一個 `--url`;付費模式加 `--paths`)→ `hits=0`;素材改風格另跑 `restyle.mjs audit --art art --plan art/restyle/plan.json`(有 plan 時)→ 通過;付費模式另跑 `node <kit>/scripts/voice.mjs scan --art art` → `found: false`(找到 → ISSUES,列檔名,不要打開檔案看內容)。
+1. `node <kit>/scripts/comfy.mjs scrub-check art/`(簡報有「ComfyUI:<位址>」覆寫時,加同一個 `--url`;付費模式加 `--paths`;**只有** `test -d art` 不成立(第一次派工就 BLOCKED、art/ 還沒建立)時才加 `--allow-missing`,否則打錯路徑會被當成乾淨)→ `hits=0`;素材改風格另跑 `restyle.mjs audit --art art --plan art/restyle/plan.json`(有 plan 時;art/ 不存在同樣才加 `--allow-missing`)→ 通過;付費模式另跑 `node <kit>/scripts/voice.mjs scan --art art` → `found: false`(找到 → ISSUES,列檔名,不要打開檔案看內容)。
 2. `git status --porcelain` 與 `<tmp>/git.base` 比對:新增或改變的路徑都在 `art/` 下。
 3. `rm -rf <tmp>`(付費模式的 `<tmp>` 是派工 id 子目錄,先讀 `<budget>` 的 `used` 寫進回報再刪;素材改風格改用 `restyle.mjs cleanup --tmp <tmp>`(含 Chrome profile 與截圖),張數用 `restyle.mjs budget`);遊戲素材模式另外確認 `art/out/<本次產出目錄名>/stage` 已刪除(見遊戲素材第 1 點)。
 

@@ -143,7 +143,13 @@ function semanticItem(kind, a, i, root, errs) {
 
 export function isLocalUrl(u) {
   let h; try { h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return false; }
-  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '0.0.0.0' || h === '::1' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
+  if (h === 'localhost' || h === '0.0.0.0' || h === '::1' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
+  // 內網常見的網域尾碼與單段主機名(例如 http://nas:8080/)
+  if (/\.(localhost|local|lan|internal|intranet|corp|home|home\.arpa|localdomain|private)$/.test(h)) return true;
+  if (!h.includes('.') && !h.includes(':')) return true;
+  // IPv4-mapped IPv6(::ffff:c0a8:105 / ::ffff:192.168.1.5)轉回 IPv4 再判斷
+  const mapped = /^::ffff:(?:(\d{1,3}(?:\.\d{1,3}){3})|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(h);
+  if (mapped) h = mapped[1] ?? [parseInt(mapped[2], 16) >> 8, parseInt(mapped[2], 16) & 255, parseInt(mapped[3], 16) >> 8, parseInt(mapped[3], 16) & 255].join('.');
   const m = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h); if (!m) return false;
   const [a, b] = [+m[1], +m[2]];
   return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
@@ -174,7 +180,7 @@ function planSemantic(obj, inventory, errs) {
   const stems = new Set(Array.isArray(obj.source_stems) ? obj.source_stems : []);
   if (inventory) {
     const src = planSources(inventory);
-    const missF = src.source_fingerprints.filter(f => !(obj.source_fingerprints ?? []).some(g => g?.sha256 === f.sha256)).length;
+    const missF = src.source_fingerprints.filter(f => !(Array.isArray(obj.source_fingerprints) ? obj.source_fingerprints : []).some(g => g?.sha256 === f.sha256)).length;
     const missS = src.source_stems.filter(h => !stems.has(h)).length;
     if (missF) errs.push(`source_fingerprints 少了 ${missF} 筆(和盤點結果不符):用 restyle.mjs plan-sources --inventory 重產`);
     if (missS) errs.push(`source_stems 少了 ${missS} 筆(和盤點結果不符):用 restyle.mjs plan-sources --inventory 重產`);

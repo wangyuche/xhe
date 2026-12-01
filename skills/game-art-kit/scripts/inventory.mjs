@@ -84,8 +84,10 @@ async function shutdown() {
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => { killChromeSync(); removeProfileSync(); process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143); });
 
-async function finish(code) {
-  if (finished) return; finished = true;
+let finishing = null;
+function finish(code) { if (!finishing) finishing = doFinish(code); return finishing; }
+async function doFinish(code) {
+  finished = true;
   clearTimeout(hard);
   await shutdown();
   result.exit = code;
@@ -95,7 +97,7 @@ async function finish(code) {
   process.exit(code);
 }
 class Exit extends Error { constructor(code, m) { super(m); this.exitCode = code; } }
-const hard = setTimeout(() => { result.errors.push('timeout: 整體逾時'); finish(3); }, (wait * 2 + loadTimeout * 2 + 60) * 1000);
+const hard = setTimeout(() => { result.errors.push('timeout: 整體逾時'); finish(3); }, (wait * 2 + loadTimeout * 2 + 60 + Math.ceil(clicks.length * 1.5)) * 1000);
 
 // ---------- 圖檔頭 ----------
 function imageInfo(b) {
@@ -341,7 +343,8 @@ try {
   if (!result.images.length) { result.errors.push('images: 沒抓到任何點陣圖(PNG / JPEG / WebP / GIF)'); await finish(4); }
   await finish(0);
 } catch (e) {
-  if (finished) process.exit(result.exit ?? 3);
+  // 整體逾時已開始收尾(關 Chrome、刪 profile、寫 inventory.json):等它做完(它會自己結束程序),不要提早 exit
+  if (finished) { await finishing; process.exit(result.exit ?? 3); }
   await Promise.allSettled(bodyJobs);
   try { collect(); } catch { /* */ }
   result.errors.push(e instanceof Exit ? e.message : `inventory: ${e?.message ?? e}`);
