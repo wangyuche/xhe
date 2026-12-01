@@ -232,7 +232,7 @@ skills:
 14. ComfyUI 不可用時:`topic` 為 BLOCKED 且沒有留下 `<job>`;其他模式照常完成,回報「AI 素材」行寫「未使用:派工指定」/「未使用:check 結束碼 <n>(<訊息>)」/「未使用:<骨架> 不可用」其中之一。
 
 ## 限制
-- 背景工作:不用 Bash 工具的 `run_in_background`(背景程序一律經 `serve.sh` 啟動、`stop.sh` 停止)。回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
+- 背景工作:伺服器(錄網頁的 repo)一律經 `serve.sh` 啟動、`stop.sh` 停止;render 等可能超過單次 Bash 600 秒的長工作用 Bash 的 `run_in_background`,一定等到完成通知再繼續與回報。回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
 
 - Bash 只用以下指令，其他一律不用:
   - `bash <kit>/scripts/*.sh`、`node <kit>/scripts/*.mjs`(`render.mjs`、`record-web.mjs`、`compose.mjs`)

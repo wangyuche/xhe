@@ -481,10 +481,10 @@ case $cmd in
     # 以下只是清理:合併已完成,任何失敗只在 stderr 警告,不改變結束碼
     if [[ $rm_src == true ]]; then
       sq=$(jq -rn --arg b "$src" '$b|@uri') code=000
-      for _ in 1 2 3 4 5; do   # GitLab 合併後非同步刪分支,最多等約 8 秒
+      for i in 1 2 3 4 5; do   # GitLab 合併後非同步刪分支,最多等約 8 秒
         code=$(printf 'PRIVATE-TOKEN: %s\n' "$TOKEN" | curl -q -sS --connect-timeout 10 --max-time 20 -o /dev/null -w '%{http_code}' -H @- \
           "$API/projects/$PID_ENC/repository/branches/$sq" 2>/dev/null) || code=000
-        [[ $code == 2* ]] || break
+        [[ $code == 2* && $i -lt 5 ]] || break
         sleep 2
       done
       case $code in

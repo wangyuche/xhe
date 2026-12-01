@@ -28,12 +28,19 @@ REPO=$(cd "$(dirname "$0")/.." && pwd -P)
 DEST=${CLAUDE_HOME:-$HOME/.claude}
 created=0 ok=0 bad=0 pruned=0
 
+# rp <路徑>:實體路徑(沒有 realpath 指令的舊 macOS 用 cd -P 退回);失敗印空字串
+rp() {
+  if command -v realpath >/dev/null 2>&1; then realpath "$1" 2>/dev/null || true; return; fi
+  if [[ -d $1 ]]; then (cd -P "$1" 2>/dev/null && pwd -P) || true
+  else (cd -P "$(dirname "$1")" 2>/dev/null && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")") || true; fi
+}
+
 # into_repo <連結>:斷掉的連結的目標是否在這個 repo 裡(目標不存在,用上層目錄轉實體路徑判斷)
 into_repo() {
   local t tp td
   t=$(readlink "$1")
   [[ $t == /* ]] && tp=$t || tp=$(dirname "$1")/$t
-  td=$(realpath "$(dirname "$tp")" 2>/dev/null || true)
+  td=$(rp "$(dirname "$tp")")
   [[ -n $td && $td/ == "$REPO"/* ]]
 }
 
@@ -45,7 +52,9 @@ link() {
     if [[ ! -e $dst ]] && into_repo "$dst"; then return; fi
     cur=$(readlink "$dst")
     # 比對實體路徑:經 symlink 路徑或相對路徑建立、但指向同一處的連結都算正確
-    if [[ $cur == "$src" || ( -e $dst && "$(realpath "$dst")" == "$(realpath "$src")" ) ]]; then ok=$((ok + 1)); return; fi
+    local a="" b=""
+    if [[ -e $dst ]]; then a=$(rp "$dst"); b=$(rp "$src"); fi
+    if [[ $cur == "$src" || ( -n $a && $a == "$b" ) ]]; then ok=$((ok + 1)); return; fi
     if [[ $dst == "$DEST/CLAUDE.md" ]]; then
       echo "提醒:$dst 連到 $cur(你自己管理的版本),沒有連到 xhe;要改用 xhe 的版本,先把內容合併進 $src,再移走 $dst 並重跑" >&2
       return
@@ -70,7 +79,7 @@ link() {
 
 shopt -s nullglob
 # 先處理指向這個 repo 但目標已不存在的連結(例如 agent 改名或刪除後留下的);--prune 刪掉後,下面會重新建立正確的連結
-for l in "$DEST"/agents/* "$DEST"/skills/*; do
+for l in "$DEST"/agents/* "$DEST"/skills/* "$DEST/CLAUDE.md"; do
   [[ -L $l && ! -e $l ]] || continue
   if into_repo "$l"; then
     if [[ $PRUNE -eq 1 && $CHECK -eq 0 ]]; then rm -- "$l"; echo "已刪除斷掉的連結:$l"; pruned=$((pruned + 1))
