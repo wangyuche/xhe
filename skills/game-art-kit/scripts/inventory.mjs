@@ -101,7 +101,7 @@ async function doFinish(code) {
   process.exit(code);
 }
 class Exit extends Error { constructor(code, m) { super(m); this.exitCode = code; } }
-const hard = setTimeout(() => { result.errors.push('timeout: 整體逾時'); finish(3); }, (wait * 2 + loadTimeout * 2 + 60 + Math.ceil(clicks.length * 1.5)) * 1000);
+const hard = setTimeout(async () => { result.errors.push('timeout: 整體逾時'); if (finished) return; await Promise.race([Promise.allSettled(bodyJobs), new Promise(r => setTimeout(r, 5000))]); try { collect(); } catch { /* */ } finish(3); }, (wait * 2 + loadTimeout * 2 + 60 + Math.ceil(clicks.length * 1.5)) * 1000);
 
 // ---------- 圖檔頭 ----------
 function imageInfo(b) {
@@ -266,7 +266,9 @@ async function click([x, y]) {
 }
 
 // 把收集到的回應整理成 images / atlases(回應內容只在記憶體)
+let collected = false; // 整體逾時與主流程都可能呼叫:只整理一次
 function collect() {
+  if (collected) return; collected = true;
   const seen = new Set();
   for (const [u, b] of bodies) {
     if (b.kind !== 'image') continue;

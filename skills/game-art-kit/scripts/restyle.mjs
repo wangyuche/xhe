@@ -84,6 +84,8 @@ function restyleDirs(art) {
 const readManifest = (dir) => { const f = join(dir, 'manifest.json'); if (!existsSync(f)) return []; let m; try { m = JSON.parse(readFileSync(f, 'utf8')); } catch (e) { die(`${f} 壞了(不是 JSON:${e.message}):不要猜,請檢查或從 .broken-* / git 還原`); } if (!Array.isArray(m?.items)) die(`${f} 格式不對(要有 items 陣列)`); return m.items; };
 // 依時間順序(目錄名 = 日期開頭,同目錄依追加順序)
 const allEntries = (art) => restyleDirs(art).flatMap(dir => readManifest(dir).map(e => ({ dir, e })));
+// 正在出圖的紀錄:status pending 且 15 分鐘內(Codex 單張上限 540 秒;更舊的 pending 是被 SIGKILL 留下的,不擋)
+const inFlight = (entries, pred) => entries.some(({ e }) => e.status === 'pending' && pred(e) && e.at && Date.now() - Date.parse(e.at) < 15 * 60 * 1000);
 const countGenerated = (art) => allEntries(art).filter(({ e }) => e.kind === 'trial' || e.kind === 'item').length;
 
 // ---------- 提示詞 ----------
@@ -149,7 +151,7 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   const releaseEarly = () => { for (const s of SIGS) process.removeListener(s, earlyAbort); };
   try { if (reserveName) { ({ n, file } = reserveName()); early.placeholder = join(outDir, file); } } // 佔好檔名(wx),平行時不撞號
   catch (e) { releaseEarly(); die(`佔檔名失敗(沒有送出 Codex,但累計檔已記 1 張):${e.message}`); }
-  const base = { uid, run, kind, id, n, file, prompt: text, refs, anchor_sha, subject_sha, status: 'pending', verdict: null, budget_used: used, budget_limit: limit };
+  const base = { uid, run, at: new Date().toISOString(), kind, id, n, file, prompt: text, refs, anchor_sha, subject_sha, status: 'pending', verdict: null, budget_used: used, budget_limit: limit };
   try { appendJsonItem(manifest, base); early.appended = true; }
   catch (e) { // 寫不進 manifest(例如殘留的鎖):刪佔位檔再停;這 1 張已記在累計檔(送出前先記),回報要寫明
     releaseEarly();
@@ -177,6 +179,8 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   try { update(patch); } catch (e) { manifest_warning = `manifest 沒更新:${e.message}`; }
   const res = { ok: r.code === 0, kind, id, n: r.code === 0 || kind === 'trial' ? n : null, status: patch.status, file: r.code === 0 ? join(outDir, file) : null, sha256: patch.sha256, thread: r.thread, thread_cleaned: r.cleaned, violations: r.violations, errors: patch.errors, quota: r.quota, budget: { used, limit }, manifest_warning, ...(r.orphans.length ? { unclaimed_codex_dirs: r.orphans } : {}) };
   if (r.code) die(`${patch.status}${r.errors.length ? ':' + r.errors.join(' / ') : ''}`, r.code, res);
+  // 出圖成功但 manifest 沒更新(例如殘留的鎖):那筆會永遠 pending,verdict / 3 張上限都看不到它 → 當成錯誤停下,請人修 manifest
+  if (manifest_warning) die(`圖已存到 ${res.file},但 ${manifest_warning}:先修好 manifest(這筆改成 status ok)再繼續,不要重出`, 2, res);
   return res;
 }
 
@@ -186,7 +190,7 @@ export async function trial(planPath, { n, outDir, budget, limit, run, art: artA
   const file = `trial-${n}.png`;
   if (existsSync(join(o, file)) && !redo) die(`${file} 已存在:要重做加 --redo(會再用 1 張)`);
   return generate({ art, outDir: o, budget, limit, run, timeout, kind: 'trial', id: 'trial', n, file, text: trialPrompt(plan, n), task: T.task_trial, ref: null, refs: [], anchor_sha: null, subject_sha: null,
-    precheck: () => { if (existsSync(join(o, file)) && !redo) die(`${file} 已存在(平行的另一個 trial 剛完成):要重做加 --redo`); } });
+    precheck: () => { if (inFlight(allEntries(art), e => e.kind === 'trial' && e.n === n)) die(`試作 ${n} 有平行的 trial 正在出圖:這次不送出,等它結束再跑`, 2); if (existsSync(join(o, file)) && !redo) die(`${file} 已存在(平行的另一個 trial 剛完成):要重做加 --redo`); } });
 }
 
 export async function gen(planPath, { item: id, ref, outDir, budget, limit, run, art: artArg, timeout = 540, redo = false }) {
@@ -202,15 +206,16 @@ export async function gen(planPath, { item: id, ref, outDir, budget, limit, run,
   const anchor_sha = fileSha16(anchor), subject_sha = contentSha(item, style, plan);
   const st = itemState(allEntries(art), item, anchor_sha, redo, style, plan);
   // 有還沒判定的新圖:不記帳、不送出,交回那張讓 agent 先看圖寫 verdict
-  if (st.undecided) return { ok: true, undecided: true, reason: st.reason, id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file) };
-  if (st.skip) return { ok: true, skipped: true, reason: st.reason, id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file) };
+  // out_dir:那張圖所在的過程目錄(可能是較早日期的),verdict / stage / source 都要用它,不是這次的 <D>
+  if (st.undecided) return { ok: true, undecided: true, reason: st.reason, id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file), out_dir: st.latest.dir };
+  if (st.skip) return { ok: true, skipped: true, reason: st.reason, id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file), out_dir: st.latest.dir };
   const same = st.generated;
   if (same >= 3) die(`${id} 在相同的 anchor 與 subject 下已生成 ${same} 次(首次 + 重出 2 次):不再送出,記失敗`, 5, { ok: false, id, generated: same });
   const reserveName = () => {
     for (let k = 1; ; k++) { const f = `${id}-${k}.png`; try { writeFileSync(join(o, f), '', { flag: 'wx' }); return { n: k, file: f }; } catch (e) { if (e.code !== 'EEXIST') throw e; } }
   };
   return generate({ art, outDir: o, budget, limit, run, timeout, kind: 'item', id, n: null, file: null, text, task: T.task_ref, ref: anchor, refs: ['restyle/anchor.png'], anchor_sha, subject_sha, reserveName,
-    precheck: () => { const s2 = itemState(allEntries(art), item, anchor_sha, redo, style, plan); if (s2.generated >= 3) die(`${id} 在相同的 anchor 與 subject 下已生成 ${s2.generated} 次:不再送出,記失敗`, 5, { ok: false, id, generated: s2.generated }); if (!redo && (s2.undecided || s2.skip)) die(`${id} 剛被平行的另一個 gen 處理過(${s2.reason}):這次不送出,重跑一次 gen 看結果`, 2); } });
+    precheck: () => { const s2 = itemState(allEntries(art), item, anchor_sha, redo, style, plan); if (s2.generated >= 3) die(`${id} 在相同的 anchor 與 subject 下已生成 ${s2.generated} 次:不再送出,記失敗`, 5, { ok: false, id, generated: s2.generated }); if (inFlight(allEntries(art), e => e.kind === 'item' && e.id === id && e.anchor_sha === anchor_sha && e.subject_sha === subject_sha)) die(`${id} 有平行的 gen 正在出圖(manifest 有 15 分鐘內的 pending):這次不送出,等它結束再跑`, 2); if (!redo && (s2.undecided || s2.skip)) die(`${id} 剛被平行的另一個 gen 處理過(${s2.reason}):這次不送出,重跑一次 gen 看結果`, 2); } });
 }
 
 // gen 的跳過判斷與 pending 共用:該 id 最新一筆 verdict: accepted、anchor_sha 與 subject_sha 都等於現在的值、沒有 --redo → 跳過;
@@ -254,7 +259,7 @@ export function pendingItems(planPath, { art: artArg, redo = [] }) {
   for (const item of plan.items) {
     const st = itemState(entries, item, anchor_sha, redo.includes(item.id), style, plan);
     if (st.skip) skipped.push(item.id);
-    else if (st.undecided) undecided.push({ id: item.id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file) });
+    else if (st.undecided) undecided.push({ id: item.id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file), out_dir: st.latest.dir });
     else if (st.blocked) blocked.push({ id: item.id, generated: st.generated });
     else todo.push({ id: item.id, reason: st.reason });
   }
