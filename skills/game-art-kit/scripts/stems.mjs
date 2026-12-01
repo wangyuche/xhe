@@ -1,5 +1,5 @@
 // game-art-kit:素材改風格的「原檔名詞幹」工具(restyle.mjs plan-sources 與 validate.mjs plan 共用)。純 Node。
-// 詞幹 = 原檔名 / 圖集 frame 名 / 網址路徑拆出的詞(非字母數字切開、camelCase 與字母數字交界切開、小寫、長度 ≥ 4、不是純數字、
+// 詞幹 = 原檔名 / 圖集 frame 名 / 網址路徑拆出的詞(非字母數字切開、camelCase 與字母數字交界切開、小寫、長度 ≥ 3、不是純數字、
 // 不在通用詞清單 templates/restyle-roles.json 的 generic_words),只存 sha256 前 16 碼(plan.json 不留原檔名)。
 // 比對時另外試單數形(-s / -es / -ies → -y),兩邊都做。
 import { readFileSync } from 'node:fs';
@@ -25,8 +25,8 @@ export function words(s) {
     .replace(/(\p{L})(\p{N})/gu, '$1 $2').replace(/(\p{N})(\p{L})/gu, '$1 $2')
     .split(/[^\p{L}\p{N}]+/u).map(w => w.toLowerCase()).filter(Boolean);
 }
-const singulars = (w) => [...new Set([w, w.endsWith('ies') ? w.slice(0, -3) + 'y' : w, w.endsWith('es') ? w.slice(0, -2) : w, w.endsWith('s') ? w.slice(0, -1) : w])].filter(x => x.length >= 4);
-const usable = (w, generic) => w.length >= 4 && !/^\p{N}+$/u.test(w) && !generic.has(w);
+const singulars = (w) => [...new Set([w, w.endsWith('ies') ? w.slice(0, -3) + 'y' : w, w.endsWith('es') ? w.slice(0, -2) : w, w.endsWith('s') ? w.slice(0, -1) : w])].filter(x => x.length >= 3);
+const usable = (w, generic) => w.length >= 3 && !/^\p{N}+$/u.test(w) && !generic.has(w);
 
 // 名稱清單 → 排序過的雜湊清單
 export function stemHashes(names, generic = genericWords()) {

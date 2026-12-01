@@ -199,6 +199,8 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const responses = new Map(); // requestId → {url, mime, status, type}
 const bodies = new Map(); // 去 query 的網址 → {buf, mime, kind}
 const bodyJobs = [];
+// 等到沒有新的回應內容要讀(晚到的 loadingFinished 也會推進 bodyJobs):重複 allSettled 直到長度不再增加
+async function settleBodies() { let n = -1; while (n !== bodyJobs.length) { n = bodyJobs.length; await Promise.allSettled(bodyJobs); await sleep(300); } }
 let docEvents = [], loaded = false; // 主文件事件:Page.navigate 回覆前就可能到,先全收再依 loaderId 篩
 
 function onEvent(m) {
@@ -349,14 +351,15 @@ try {
   const t0 = await navigate(VIEWPORTS[0], 0);
   // 三張截圖:等待夠長時在 5 秒、一半、最後;等待 ≤ 10 秒時平均分成三等分(才不會因為重複時間點只剩兩張)
   const times = wait > 10 ? [5, wait / 2, wait] : [wait / 3, (2 * wait) / 3, wait];
-  let offset = 0, n = 0;
+  // 點擊之後的截圖:從點完那一刻起,照原本和第一張的間隔(例如 5 / 7.5 / 15 秒 → 點完後 2.5 / 10 秒)
+  let base = t0, shift = 0, n = 0;
   for (const t of times) {
-    const due = t0 + (t + offset) * 1000; while (Date.now() < due) await sleep(Math.min(200, due - Date.now()));
+    const due = base + (t - shift) * 1000; while (Date.now() < due) await sleep(Math.min(200, due - Date.now()));
     await shot(++n); result.shots.at(-1).at_ms = Date.now() - t0;
     if (n === 1 && clicks.length) {
       const c0 = Date.now();
       for (const c of clicks) { await click(c); await sleep(1000); }
-      offset = (Date.now() - c0) / 1000 + 1; // 點完後剩下的截圖時間從點完起算
+      base = Date.now(); shift = times[0]; void c0; // 點完後剩下的截圖時間從點完起算
     }
   }
   await measure(VIEWPORTS[0]);
@@ -367,14 +370,14 @@ try {
   const [c1, c2] = result.viewports.map(v => v.canvas);
   // 任一個視窗量不到 canvas → 無法判定(null),agent 走依截圖估算 + scale_estimated
   result.adaptive_canvas = c1 && c2 ? (c1.width !== c2.width || c1.height !== c2.height) : null;
-  await Promise.allSettled(bodyJobs);
+  await settleBodies();
   collect();
   if (!result.images.length) { result.errors.push('images: 沒抓到任何點陣圖(PNG / JPEG / WebP / GIF)'); await finish(4); }
   await finish(0);
 } catch (e) {
   // 整體逾時已開始收尾(關 Chrome、刪 profile、寫 inventory.json):等它做完(它會自己結束程序),不要提早 exit
   if (finished) { await finishing; process.exit(result.exit ?? 3); }
-  await Promise.allSettled(bodyJobs);
+  await settleBodies();
   try { collect(); } catch { /* */ }
   result.errors.push(e instanceof Exit ? e.message : `inventory: ${e?.message ?? e}`);
   await finish(e instanceof Exit ? e.exitCode : 3);

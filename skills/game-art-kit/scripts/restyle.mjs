@@ -338,7 +338,10 @@ export function pick(planPath, { trial: trialPath, repick = false, art: artArg }
     }
   }
   mkdirSync(dirname(anchor), { recursive: true });
+  const changed = existsSync(anchor) && fileSha16(anchor) !== tsha;
   copyFileSync(t, anchor);
+  // 換成不同的試作:舊的英文風格描述屬於上一張,清掉(source 原話保留),gen 會因 style 空白而拒絕,直到依新試作重寫
+  if (changed && style.trial !== n) { for (const k of ['style', 'palette', 'line', 'avoid']) style[k] = ''; }
   style.trial = n;
   writeFileSync(styleFile, JSON.stringify(style, null, 1) + '\n');
   return { ok: true, reused: false, trial: n, anchor, anchor_sha: tsha, style_file: styleFile, style_needs_text: !style.style };
