@@ -28,12 +28,20 @@ PRS = {
     23: ("0" * 40, "clean", "open"),  # base 分支的 commit 有外部 CI status(只在 main 跑的 CI)
     31: (A, "clean", "open"),         # fork 來的 PR → 不刪遠端分支
     32: (A, "clean", "open"),         # 刪除遠端分支回 500 → 只警告
-    33: (A, "clean", "open"),         # 遠端分支已被刪(422)→ 當成已刪除
+    33: (A, "clean", "open"),         # 遠端分支已不存在(查分支 404)→ 不呼叫 DELETE
+    34: (A, "clean", "open"),         # head 是 develop(release PR)→ 長期分支不刪
+    35: (A, "clean", "open"),         # head 是 release/x → 不刪
+    36: (A, "clean", "open"),         # 分支受保護(protected: true)→ 不刪
+    37: (A, "clean", "open"),         # 規則擋刪除:DELETE 422、分支仍在 → 警告
+    38: (A, "clean", "open"),         # 查分支 500 → 不刪
+    39: (A, "clean", "open"),         # DELETE 422,但再查已 404(同時被刪)→ 已不存在
 }
 # 合併後刪分支情境:PR 號碼 → head ref(沒列的用 feat/pr<n>);head repo(沒列的同 base repo)
-HEAD_REFS = {32: "feat/fail", 33: "feat/gone"}
+HEAD_REFS = {32: "feat/fail", 33: "feat/gone", 34: "develop", 35: "release/x", 36: "feat/prot",
+             37: "feat/rule", 38: "feat/qerr", 39: "feat/race"}
 HEAD_REPOS = {31: "someone/r"}
-MERGEABLE = (7, 11, 19, 30, 31, 32, 33)
+MERGEABLE = (7, 11, 19, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39)
+DELETED = set()
 STATE = sys.argv[2] if len(sys.argv) > 2 else None
 
 
@@ -148,6 +156,13 @@ class H(BaseHTTPRequestHandler):
                                        "head": {"sha": sha, "ref": HEAD_REFS.get(n, f"feat/pr{n}"),
                                                 "repo": {"full_name": HEAD_REPOS.get(n, "o/r")}},
                                        "base": {"ref": BASES.get(n, "develop"), "repo": {"full_name": "o/r"}}})
+        if p.startswith("/repos/o/r/branches/") and self.authed():
+            ref = p[len("/repos/o/r/branches/"):]
+            if ref == "feat/qerr":
+                return self.send(500, {"message": "Server Error"})
+            if ref == "feat/gone" or ref in DELETED:
+                return self.send(404, {"message": "Branch not found"})
+            return self.send(200, {"name": ref, "protected": ref == "feat/prot"})
         if p == "/repos/o/nodef" and self.authed():
             return self.send(200, {})
         if p == "/repos/o/moved":
@@ -191,8 +206,12 @@ class H(BaseHTTPRequestHandler):
             ref = p[len("/repos/o/r/git/refs/heads/"):]
             if ref == "feat/fail":
                 return self.send(500, {"message": "Server Error"})
-            if ref == "feat/gone":
+            if ref == "feat/rule":
+                return self.send(422, {"message": "Cannot delete this protected branch"})
+            if ref == "feat/race":
+                DELETED.add(ref)
                 return self.send(422, {"message": "Reference does not exist"})
+            DELETED.discard(ref)
             self.send_response(204); self.send_header("Content-Length", "0"); self.end_headers()
             return
         self.send(401, {"message": "bad request " + p})

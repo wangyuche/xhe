@@ -60,8 +60,11 @@ bash $BOT tag v1.2.3 --sha <預設分支上的完整 SHA> [-m 訊息]   # 發版
    - CI 失敗時看原因:`bash $BOT jobs <pipeline id>`(job 與狀態)、`bash $BOT log <job id> [行數]`(log 最後幾行,去色碼)。
      確定是和這次變更無關的不穩定測試才 `bash $BOT retry <pipeline id>` 重跑,並回報是哪個測試、要另外修。
    - **合併後刪除來源分支**(預設;`--keep-branch` 完全不刪,遠端送 `should_remove_source_branch:false`):
-     - 遠端:MR 來源專案等於目標專案(不是 fork)且來源分支不是預設分支時,合併請求帶 `should_remove_source_branch:true`,
-       之後查分支確認是否已刪(GitLab 非同步刪,最多等約 8 秒);fork MR、來源是預設分支時送 `false`。
+     - 長期分支絕不自動刪(遠端送 `false`、本機不刪):預設分支、`main`、`master`、`develop`、`development`、`dev`、
+       `staging`、`stage`、`production`、`prod`、`release`、`release/*`、`release-*`。
+     - 遠端:MR 來源專案等於目標專案(不是 fork)、不是長期分支,且合併前查來源分支 `protected` 為 `false` 時,
+       合併請求帶 `should_remove_source_branch:true`,之後查分支確認是否已刪(GitLab 非同步刪,最多等約 8 秒);
+       fork MR、受保護分支、查不到保護狀態時送 `false` 並印原因。
      - 本機:目前 repo 有同名分支且 tip 等於 `--sha` 才處理:沒被任何 worktree checkout → `git branch -D`;
        正被目前 worktree checkout、工作目錄乾淨(含未追蹤檔)、本機有預設分支 → `git switch <預設分支>` 後刪除,並提醒本機預設分支
        可能落後遠端(`bash $BOT fetch` 或 `git pull`);其他情況(tip 不同、有未 commit 修改、被其他 worktree checkout)不刪並印原因。
@@ -76,7 +79,7 @@ bash skills/gitlab-bot/tests/run.sh
 ```
 
 離線執行(只需 bash、python3、jq、git、curl):`tests/mock_api.py` 是只聽 127.0.0.1 的假 GitLab API,push 推到暫存的本機 bare repo。
-涵蓋 identity / project 的 scope 檢查、push 拒絕規則(含 pushurl、worktree / include 設定)、helper 綁主機、不遞迴 submodule 與 token 不落地、mr 建立與沿用、merge 的各種情況(沒有 CI、晚登記的 CI、缺欄位、查詢失敗;有 CI 時 pipeline 通過 / 失敗 / 還在跑後等到通過、舊失敗重跑成功、外部 commit status 失敗、舊 head 的 pipeline、merged results;合併後刪除來源分支:預設 / `--keep-branch` / fork / 預設分支的 `should_remove_source_branch`、遠端沒刪只警告、本機分支刪除 / tip 不符 / 目前分支切回預設分支 / 有未 commit 修改 / 被其他 worktree checkout),以及兩個真實踩過的 bug:
+涵蓋 identity / project 的 scope 檢查、push 拒絕規則(含 pushurl、worktree / include 設定)、helper 綁主機、不遞迴 submodule 與 token 不落地、mr 建立與沿用、merge 的各種情況(沒有 CI、晚登記的 CI、缺欄位、查詢失敗;有 CI 時 pipeline 通過 / 失敗 / 還在跑後等到通過、舊失敗重跑成功、外部 commit status 失敗、舊 head 的 pipeline、merged results;合併後刪除來源分支:預設 / `--keep-branch` / fork / 預設分支 / 長期分支(develop、release/x)/ 受保護 / 查分支失敗的 `should_remove_source_branch`、遠端沒刪只警告、本機分支刪除 / tip 不符 / 目前分支切回預設分支 / 有未 commit 修改 / 被其他 worktree checkout),以及兩個真實踩過的 bug:
 回應 JSON 字串含未跳脫控制字元(jq 直接解析會失敗)、`detailed_merge_status` 先 `unchecked` / `checking` 才變 `mergeable`;
 並在暫存複本上拿掉對應修正做反向驗證。
 

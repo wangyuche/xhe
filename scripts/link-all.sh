@@ -33,10 +33,16 @@ link() {
   local src=$1 dst=$2 cur
   if [[ -L $dst ]]; then
     cur=$(readlink "$dst")
-    if [[ $cur == "$src" ]]; then ok=$((ok + 1)); return; fi
+    # 比對實體路徑:經 symlink 路徑或相對路徑建立、但指向同一處的連結都算正確
+    if [[ $cur == "$src" || ( -e $dst && $(realpath "$dst") == $(realpath "$src") ) ]]; then ok=$((ok + 1)); return; fi
     echo "衝突:$dst 已連到 $cur(預期 $src),不動" >&2; bad=$((bad + 1)); return
   fi
   if [[ -e $dst ]]; then
+    if [[ $dst == "$DEST/CLAUDE.md" ]]; then
+      # 使用者自己的全域規則:只提醒,不算失敗
+      echo "提醒:$dst 是你自己的實體檔案,沒有連到 xhe。要改用 xhe 的版本,先把內容合併進 $src,再移走 $dst 並重跑" >&2
+      return
+    fi
     echo "衝突:$dst 是實體檔案或目錄,不動" >&2; bad=$((bad + 1)); return
   fi
   if [[ $CHECK -eq 1 ]]; then
@@ -62,7 +68,10 @@ done
 for l in "$DEST"/agents/* "$DEST"/skills/*; do
   [[ -L $l && ! -e $l ]] || continue
   t=$(readlink "$l")
-  case $t in
+  # 目標本身不存在,用它的上層目錄轉成實體路徑判斷是否在這個 repo 裡(相對路徑以連結所在目錄為基準)
+  [[ $t == /* ]] && tp=$t || tp=$(dirname "$l")/$t
+  td=$(realpath "$(dirname "$tp")" 2>/dev/null || true)
+  case $td/ in
     "$REPO"/*)
       if [[ $PRUNE -eq 1 && $CHECK -eq 0 ]]; then rm -- "$l"; echo "已刪除斷掉的連結:$l"; pruned=$((pruned + 1))
       else echo "斷掉的連結:$l → $t(加 --prune 刪除)" >&2; bad=$((bad + 1)); fi ;;

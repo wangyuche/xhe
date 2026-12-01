@@ -144,8 +144,25 @@ check "fork PR 印說明" grep -q '來自 fork' "$TMP/m.err"
 OUT=$(bash "$BOT" --repo o/r merge 32 --sha "$A40" 2>"$TMP/m.err"); RC=$?
 check "DELETE 失敗只警告、結束碼 0" [ "$RC" -eq 0 -a "$OUT" = "$B40" ]
 check "DELETE 失敗印警告" grep -q '刪除遠端分支 feat/fail 失敗' "$TMP/m.err"
+check "DELETE 失敗警告含狀態碼與 message" grep -q 'HTTP 500 Server Error' "$TMP/m.err"
+: > "$DLOG"
 OUT=$(bash "$BOT" --repo o/r merge 33 --sha "$A40" 2>"$TMP/m.err"); RC=$?
-check "遠端分支已不存在(422)當成已刪除" bash -c "[ $RC -eq 0 ] && grep -q 'deleted remote branch: feat/gone' '$TMP/m.err' && ! grep -q 警告 '$TMP/m.err'"
+check "遠端分支已不存在(查分支 404)不呼叫 DELETE" bash -c "[ $RC -eq 0 ] && [ ! -s '$DLOG' ] && grep -q 'already gone: feat/gone' '$TMP/m.err' && ! grep -q 'deleted remote' '$TMP/m.err'"
+for n_ref in 34:develop 35:release/x; do
+  : > "$DLOG"
+  OUT=$(bash "$BOT" --repo o/r merge "${n_ref%%:*}" --sha "$A40" 2>"$TMP/m.err"); RC=$?
+  check "長期分支 ${n_ref#*:} 不刪" bash -c "[ $RC -eq 0 ] && [ '$OUT' = '$B40' ] && [ ! -s '$DLOG' ] && grep -q '長期分支' '$TMP/m.err'"
+done
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 36 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "受保護分支不刪" bash -c "[ $RC -eq 0 ] && [ ! -s '$DLOG' ] && grep -q '受保護,不刪' '$TMP/m.err'"
+OUT=$(bash "$BOT" --repo o/r merge 37 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "DELETE 422 且分支仍在 → 警告、不印 deleted、結束碼 0" bash -c "[ $RC -eq 0 ] && grep -q '警告.*HTTP 422 Cannot delete' '$TMP/m.err' && ! grep -qE 'deleted remote|already gone' '$TMP/m.err'"
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 38 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "查分支失敗不刪" bash -c "[ $RC -eq 0 ] && [ ! -s '$DLOG' ] && grep -q '查不到遠端分支 feat/qerr 的狀態(HTTP 500' '$TMP/m.err'"
+OUT=$(bash "$BOT" --repo o/r merge 39 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "DELETE 422 但再查 404 → 已不存在" bash -c "[ $RC -eq 0 ] && grep -q 'already gone: feat/race' '$TMP/m.err' && ! grep -q 警告 '$TMP/m.err'"
 
 # 本機分支:暫存 repo,PR 30 的 head SHA / ref 動態指定
 LR="$TMP/lrepo"; GE=(env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t)
@@ -189,6 +206,14 @@ S=$(newbr feat/l6); pr30 "$S" feat/l6; git -C "$LR" worktree add -q "$TMP/lwt" f
 OUT=$(lmerge "$S"); RC=$?
 check "本機:被其他 worktree checkout 不刪" bash -c "[ $RC -eq 0 ] && git -C '$LR' rev-parse -q --verify refs/heads/feat/l6 >/dev/null && grep -q '其他 worktree' '$TMP/m.err'"
 git -C "$LR" worktree remove --force "$TMP/lwt"
+
+git -C "$LR" switch -q -c release-1 2>/dev/null; git -C "$LR" switch -q develop
+pr30 "$(git -C "$LR" rev-parse release-1)" release-1; : > "$DLOG"
+OUT=$(lmerge "$(git -C "$LR" rev-parse release-1)"); RC=$?
+check "本機:長期分支 release-1 不刪(tip 等於 sha 也不刪)" bash -c "[ $RC -eq 0 ] && git -C '$LR' rev-parse -q --verify refs/heads/release-1 >/dev/null && [ ! -s '$DLOG' ]"
+pr30 "$(git -C "$LR" rev-parse develop)" develop
+OUT=$(lmerge "$(git -C "$LR" rev-parse develop)"); RC=$?
+check "本機:develop 不刪" bash -c "[ $RC -eq 0 ] && git -C '$LR' rev-parse -q --verify refs/heads/develop >/dev/null"
 
 pr30 "$A40" 'feat/a+b#1'; : > "$DLOG"
 OUT=$(lmerge "$A40"); RC=$?

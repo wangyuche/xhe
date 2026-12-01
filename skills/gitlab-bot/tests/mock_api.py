@@ -39,7 +39,11 @@ MR 情境(iid → 說明),head SHA 預設 a*40:
   來源分支刪除(MR 都帶 source_branch、source_project_id、target_project_id;預設 feat/<iid>、42、42):
   25 fork MR(source_project_id 77)→ 不應送 should_remove_source_branch:true
   26 來源分支 feat/stuck 合併後仍在(GitLab 沒刪)→ 只警告
-  27 來源分支是預設分支 develop(目標 main)→ 不應送 true
+  27 來源分支是 develop(目標 main;長期分支)→ 不應送 true
+  28 來源分支 feat/prot 受保護 → 不應送 true
+  29 查來源分支 feat/err 回 500 → 不應送 true
+  30 來源分支 release/x(長期分支)→ 不應送 true
+  來源分支(feat/*、release/*)查詢時存在且未受保護,合併時送 true 後才 404。
   合併 PUT 的 body(含 should_remove_source_branch)寫進請求紀錄;送 true 時把來源分支記為已刪除。
   情境 {"mr_override": {"<iid>": {"sha": ..., "source_branch": ...}}} 覆寫 MR 欄位(本機分支測試用真的 commit SHA)。
 tag:v1.0.0 已存在,其他 404;POST repository/tags 回 201。merge_base:2*40 在 develop / main 上,3*40(withci)不在。
@@ -99,6 +103,9 @@ MRS = {
     25: mr(25, src_pid=77),
     26: mr(26, source="feat/stuck"),
     27: mr(27, source="develop", target="main"),
+    28: mr(28, source="feat/prot"),
+    29: mr(29, source="feat/err"),
+    30: mr(30, source="release/x"),
 }
 STUCK = {"feat/stuck"}  # 合併後 GitLab 沒刪的來源分支
 DELETED = set()  # 合併時送 should_remove_source_branch:true 而被刪的分支
@@ -204,7 +211,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"id": 1, "name": "xhe-bot", "scopes": scopes, "active": True,
                                    "revoked": False, "expires_at": "2027-01-31"})
         if p in (PROJ, "/projects/42"):
-            proj = {"id": 42, "path_with_namespace": "grp/proj", "default_branch": "develop",
+            proj = {"id": 42, "path_with_namespace": "grp/proj", "default_branch": scenario().get("default_branch", "develop"),
                     "web_url": WEB, "permissions": {"project_access": {"access_level": 30}}}
             sc = scenario()
             proj.update({"ci_config_path": "", "auto_devops_enabled": False, "only_allow_merge_if_pipeline_succeeds": False})
@@ -235,8 +242,10 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, [])
         if rest.startswith("repository/branches/"):
             b = unquote(rest[len("repository/branches/"):])
-            if b in STUCK:
-                return self.send(200, {"name": b, "commit": {"id": A}})
+            if b == "feat/err":
+                return self.send(500, {"message": "500 Internal Server Error"})
+            if b in STUCK or (b.startswith(("feat/", "release/")) and b not in DELETED):
+                return self.send(200, {"name": b, "protected": b == "feat/prot", "commit": {"id": A}})
             if b not in BRANCHES or b in DELETED:
                 return self.send(404, {"message": "404 Branch Not Found"})
             return self.send(200, {"name": b, "commit": {"id": BRANCHES[b]}})

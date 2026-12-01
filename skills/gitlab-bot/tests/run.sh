@@ -247,23 +247,33 @@ bash "$BOT" merge 25 --sha "$A40" >/dev/null 2>"$TMP/err"; rc=$?
 check "fork MR 送 should_remove_source_branch:false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody 25)' >/dev/null && grep -q 'fork' '$TMP/err'"
 : > "$TMP/req.log"
 bash "$BOT" merge 27 --sha "$A40" >/dev/null 2>"$TMP/err"; rc=$?
-check "來源分支是預設分支時送 should_remove_source_branch:false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody 27)' >/dev/null && grep -q '是預設分支' '$TMP/err'"
+check "來源分支是預設分支時送 should_remove_source_branch:false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody 27)' >/dev/null && grep -q '預設 / 長期分支' '$TMP/err'"
+echo '{"default_branch": "main"}' > "$TMP/scenario.json"; : > "$TMP/req.log"
+bash "$BOT" merge 27 --sha "$A40" >/dev/null 2>"$TMP/err"; rc=$?
+check "develop(不是預設分支的長期分支)→ main:送 false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody 27)' >/dev/null && grep -q 'develop 是預設 / 長期分支' '$TMP/err'"
+echo '{}' > "$TMP/scenario.json"
+for t in "30 release/x 是預設 / 長期分支" "28 feat/prot 是受保護分支" "29 查不到來源分支 feat/err 是否受保護"; do
+  set -- $t; iid=$1; shift; msg="$*"; : > "$TMP/req.log"
+  bash "$BOT" merge "$iid" --sha "$A40" >/dev/null 2>"$TMP/err"; rc=$?
+  check "merge !$iid($msg)送 should_remove_source_branch:false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody "$iid")' >/dev/null && grep -qF '$msg' '$TMP/err'"
+done
 : > "$TMP/err"
 OUT=$(bash "$BOT" merge 26 --sha "$A40" 2>"$TMP/err"); rc=$?
 check "遠端分支沒被刪時只警告,merge 仍結束碼 0" bash -c "[ $rc -eq 0 ] && grep -q '^merged: .*/merge_requests/26$' <<<'$OUT' && grep -q '警告:遠端來源分支 feat/stuck 還在' '$TMP/err'"
 
 # 本機分支:用暫存 repo(真的 commit SHA),MR 1 的 sha / source_branch 由情境覆寫
 LB="$TMP/lb"; GC=(-c user.name=t -c user.email=t@t)
-mklb() {  # mklb:重建暫存 repo,develop 與 feat/lb 兩個分支,目前在 develop;印 feat/lb 的 SHA
+LBR=feat/lb
+mklb() {  # mklb:重建暫存 repo,develop 與 $LBR 兩個分支,目前在 develop;印 $LBR 的 SHA
   rm -rf "$LB" "$LB-wt"; git init -q -b develop "$LB"
   git -C "$LB" remote add origin https://gitlab.example.test/grp/proj.git
   git -C "$LB" "${GC[@]}" commit -q --allow-empty -m base
-  git -C "$LB" switch -q -c feat/lb; git -C "$LB" "${GC[@]}" commit -q --allow-empty -m feat
-  git -C "$LB" switch -q develop; git -C "$LB" rev-parse feat/lb
+  git -C "$LB" switch -q -c "$LBR"; git -C "$LB" "${GC[@]}" commit -q --allow-empty -m feat
+  git -C "$LB" switch -q develop; git -C "$LB" rev-parse "$LBR"
 }
 lbmerge() {  # lbmerge <sha> [參數…]:在暫存 repo 合併 MR 1(source_branch=feat/lb, sha=<sha>)
   local s=$1; shift
-  printf '{"mr_override": {"1": {"sha": "%s", "source_branch": "feat/lb"}}}' "$s" > "$TMP/scenario.json"
+  printf '{"mr_override": {"1": {"sha": "%s", "source_branch": "%s"}}}' "$s" "$LBR" > "$TMP/scenario.json"
   reset_mock; (cd "$LB" && bash "$BOT" merge 1 --sha "$s" "$@" >"$TMP/lbout" 2>"$TMP/err"); local r=$?
   echo '{}' > "$TMP/scenario.json"; return $r
 }
@@ -283,6 +293,9 @@ check "目前分支有未 commit 修改 → 不刪、不切換" bash -c "[ $rc -
 S=$(mklb); git -C "$LB" worktree add -q "$LB-wt" feat/lb 2>/dev/null
 lbmerge "$S"; rc=$?
 check "被其他 worktree checkout → 不刪" bash -c "[ $rc -eq 0 ] && git -C '$LB' show-ref -q --verify refs/heads/feat/lb && grep -q '其他 worktree' '$TMP/err'"
+LBR=release/x; S=$(mklb); lbmerge "$S"; rc=$?
+check "本機長期分支 release/x 不刪(遠端也送 false)" bash -c "[ $rc -eq 0 ] && git -C '$LB' show-ref -q --verify refs/heads/release/x && grep -q '本機分支 release/x 是預設 / 長期分支' '$TMP/err' && jq -e '.should_remove_source_branch == false' <<<\"\$(grep '^PUT .*/merge_requests/1/merge ' '$TMP/req.log' | tail -1 | sed 's/^PUT [^ ]* //')\" >/dev/null"
+LBR=feat/lb
 rm -rf "$LB" "$LB-wt"
 
 # --- jobs / log / retry ---

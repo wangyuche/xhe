@@ -9,7 +9,8 @@
 #                                           只合併沒有任何 CI 的 repo / commit;有 CI 就拒絕
 #                                           SHA 不符(review 後又有新 commit)GitHub 會拒絕
 #                                           stdout 只印 merge commit SHA;合併後預設刪除功能分支
-#                                           (遠端:非 fork、非預設 / main / master;本機:tip 等於 --sha 才刪),
+#                                           (不刪預設 / main / master / develop / staging / prod / release 等長期分支;
+#                                           遠端:非 fork、未受保護,DELETE 204 才算刪除;本機:tip 等於 --sha 才刪),
 #                                           結果印到 stderr;--keep-branch 不刪
 # 共用選項(放在子指令前):--repo owner/repo(預設取 origin)
 # 設定:~/.config/github-bot/config(或 GITHUB_BOT_CONFIG),三擇一,優先序 GH_USER > TOKEN_FILE > App:
@@ -122,7 +123,21 @@ jwt() {
 # api <METHOD> <path> <bearer> [json body]  —— token 經 stdin 給 curl,不出現在 ps;
 # 回應不落地(不寫暫存檔),中斷也不會留下含 token 的檔案
 api() {
-  local method=$1 path=$2 bearer=$3 body=${4:-} resp code
+  local method=$1 path=$2 resp code
+  resp=$(api_raw "$@") || exit 1
+  code=${resp##*$'\n'}; resp=${resp%$'\n'*}
+  if [[ $code != 2* ]]; then
+    echo "bot.sh: $method $path → HTTP $code" >&2
+    [[ $code == 301 || $code == 307 ]] && echo "bot.sh: repo 已改名或移轉,請更新 origin 或 --repo" >&2
+    jq -r '.message // empty, (.errors[]? | tostring)' <<<"$resp" >&2 2>/dev/null || printf '%s\n' "$resp" >&2
+    exit 1
+  fi
+  printf '%s\n' "$resp"
+}
+
+# api_raw:同 api 的請求,但不判斷狀態碼;印出「回應內文\nHTTP 狀態碼」(連線失敗才失敗)
+api_raw() {
+  local method=$1 path=$2 bearer=$3 body=${4:-} resp
   [[ -n $bearer ]] || die "內部錯誤:$method $path 沒有 token"
   local -a data=()
   if [[ -n $body ]]; then                        # 內文寫檔再給 curl:不出現在 ps,也不受 ARG_MAX 限制
@@ -138,13 +153,6 @@ api() {
     } | curl -q -sS --connect-timeout 10 --max-time 60 -K - -X "$method" -w '\n%{http_code}' \
           ${data[@]+"${data[@]}"} "$API$path"
   ) || die "連不到 $API$path"
-  code=${resp##*$'\n'}; resp=${resp%$'\n'*}
-  if [[ $code != 2* ]]; then
-    echo "bot.sh: $method $path → HTTP $code" >&2
-    [[ $code == 301 || $code == 307 ]] && echo "bot.sh: repo 已改名或移轉,請更新 origin 或 --repo" >&2
-    jq -r '.message // empty, (.errors[]? | tostring)' <<<"$resp" >&2 2>/dev/null || printf '%s\n' "$resp" >&2
-    exit 1
-  fi
   printf '%s\n' "$resp"
 }
 
@@ -462,6 +470,47 @@ require_no_ci() {
   done
 }
 
+# remote_branch_state <encoded 分支> <token>:印出「HTTP 狀態碼 protected message」(查詢連線失敗印 000)
+remote_branch_state() {
+  local resp code
+  resp=$( (api_raw GET "/repos/$REPO/branches/$1" "$2") 2>/dev/null) || { echo "000 ? 連不到 API"; return 0; }
+  code=${resp##*$'\n'}; resp=${resp%$'\n'*}
+  printf '%s %s %s\n' "$code" \
+    "$(jq -r 'if type=="object" and has("protected") then (.protected|tostring) else "?" end' <<<"$resp" 2>/dev/null || echo '?')" \
+    "$(jq -r 'if type=="object" then (.message // "") else "" end' <<<"$resp" 2>/dev/null | head -n 1)"
+}
+
+# 刪除遠端分支:先確認存在且未受保護;DELETE 回 204 才算刪除;否則再查一次,404 才算已不存在。
+# 任何失敗只印到 stderr,回傳 0
+delete_remote_branch() {
+  local ref=$1 t=$2 enc st code prot msg resp
+  enc=$(jq -rn --arg v "$ref" '$v | split("/") | map(@uri) | join("/")')   # 斜線原樣保留,其他特殊字元 encode
+  st=$(remote_branch_state "$enc" "$t"); code=${st%% *}; st=${st#* }; prot=${st%% *}; msg=${st#* }
+  case $code in
+    200) ;;
+    404) echo "remote branch already gone: $ref(遠端已不存在)" >&2; return 0 ;;
+    *)   echo "bot.sh: 查不到遠端分支 $ref 的狀態(HTTP $code${msg:+ $msg}),不刪遠端分支" >&2; return 0 ;;
+  esac
+  case $prot in
+    false) ;;
+    true) echo "bot.sh: 遠端分支 $ref 受保護,不刪" >&2; return 0 ;;
+    *)    echo "bot.sh: 無法判斷遠端分支 $ref 是否受保護,不刪" >&2; return 0 ;;
+  esac
+  resp=$( (api_raw DELETE "/repos/$REPO/git/refs/heads/$enc" "$t") 2>/dev/null) || resp=$'\n000'
+  code=${resp##*$'\n'}; resp=${resp%$'\n'*}
+  if [[ $code == 204 ]]; then
+    echo "deleted remote branch: $ref" >&2; return 0
+  fi
+  msg=$(jq -r 'if type=="object" then (.message // "") else "" end' <<<"$resp" 2>/dev/null | head -n 1) || msg=""
+  local after; after=$(remote_branch_state "$enc" "$t")
+  if [[ ${after%% *} == 404 ]]; then
+    echo "remote branch already gone: $ref(遠端已不存在)" >&2
+  else
+    echo "bot.sh: 警告:刪除遠端分支 $ref 失敗(HTTP $code${msg:+ $msg});合併已完成,請自行刪除" >&2
+  fi
+  return 0
+}
+
 # 合併後刪除功能分支。任何失敗都只印到 stderr、回傳 0(合併已完成,不能讓 merge 以失敗結束)。
 # delete_merged_branch <PR json> <review 過的 SHA> <token>
 delete_merged_branch() {
@@ -477,7 +526,11 @@ delete_merged_branch() {
   if [[ -z $def ]]; then
     echo "bot.sh: 查不到預設分支,不刪分支 $ref(請自行刪除)" >&2; return 0
   fi
-  case $ref in main|master|"$def") echo "bot.sh: $ref 是預設 / 主線分支,不刪" >&2; return 0 ;; esac
+  # 長期分支一律不刪(遠端與本機):預設分支與常見的主線 / 環境 / release 分支
+  case $ref in
+    "$def"|main|master|develop|development|dev|staging|stage|production|prod|release|release/*|release-*)
+      echo "bot.sh: $ref 是預設或長期分支,不刪(遠端與本機)" >&2; return 0 ;;
+  esac
 
   # 遠端:只刪同一個 repo 的分支(fork 的分支不是我們的)
   head_repo=$(jq -r '.head.repo.full_name // empty' <<<"$pr" 2>/dev/null) || head_repo=""
@@ -485,17 +538,7 @@ delete_merged_branch() {
   if [[ -z $head_repo || $head_repo != "$base_repo" ]]; then
     echo "bot.sh: PR 來自 fork(${head_repo:-已刪除的 repo}),不刪遠端分支 $ref" >&2
   else
-    local enc err="$SCRATCH/delref.err"
-    enc=$(jq -rn --arg v "$ref" '$v | split("/") | map(@uri) | join("/")')   # 斜線原樣保留,其他特殊字元 encode
-    # 放進子 shell:api 失敗時會 exit,不能讓它結束整個 merge
-    if (api DELETE "/repos/$REPO/git/refs/heads/$enc" "$t") >/dev/null 2>"$err"; then
-      echo "deleted remote branch: $ref" >&2
-    elif grep -qE '→ HTTP (404|422)$' "$err"; then
-      echo "deleted remote branch: $ref(已不存在)" >&2
-    else
-      sed 's/^/  /' "$err" >&2
-      echo "bot.sh: 警告:刪除遠端分支 $ref 失敗(合併已完成,請自行刪除)" >&2
-    fi
+    delete_remote_branch "$ref" "$t"
   fi
 
   # 本機:只刪 tip 等於 review 過的 SHA 的同名分支(確保沒有未合併的本機 commit)
