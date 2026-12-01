@@ -271,7 +271,10 @@ function collect() {
     if (b.kind !== 'image') continue;
     const info = imageInfo(b.buf); if (!info) continue;
     const sha256 = createHash('sha256').update(b.buf).digest('hex');
-    if (seen.has(sha256)) continue; seen.add(sha256);
+    // 同一張圖用不同網址載入:指紋只記一次,但每個網址都記進 aliases(原檔名詞幹要全部收)
+    const dup = result.images.find(x => x.sha256 === sha256);
+    if (dup) { const su = stripQuery(u); if (su !== dup.url && !(dup.aliases ??= []).includes(su)) dup.aliases.push(su); continue; }
+    seen.add(sha256);
     const im = { url: stripQuery(u), mime: b.mime, bytes: b.buf.length, format: info.format, width: info.width, height: info.height, sha256 };
     if (info.format === 'png') { try { im.pixel_sha256 = pixelHash(decodePng(b.buf)); } catch { /* interlace 等不支援 */ } }
     result.images.push(im);

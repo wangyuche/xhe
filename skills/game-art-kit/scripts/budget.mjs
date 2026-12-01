@@ -8,6 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 
 export class BudgetError extends Error { constructor(m) { super(m); this.code = 6; } }
+// 鎖的問題(殘留的鎖、等不到鎖):沿用 BudgetError(actions / voice 照舊結束碼 6),restyle 另外辨識成設定錯誤(結束碼 2)
+export class LockError extends BudgetError {}
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 export function withLock(file, fn) {
@@ -18,8 +20,8 @@ export function withLock(file, fn) {
     catch (e) {
       if (e.code !== 'EEXIST') throw e;
       // 鎖只在讀寫累計檔的幾毫秒內存在;超過 30 秒還在 = 之前的程序中斷留下的。不自動刪(刪除與別人新建的鎖之間有競爭,可能兩個程序一起超額),停下來請人確認後手動刪
-      try { if (Date.now() - statSync(lock).mtimeMs > 30_000) throw new BudgetError(`累計檔的鎖 ${lock} 已存在超過 30 秒(之前的程序可能中斷):確認沒有其他程序在跑之後手動刪除它`); } catch (e2) { if (e2 instanceof BudgetError) throw e2; }
-      if (i > 600) throw new BudgetError(`拿不到累計檔的鎖 ${lock}(60 秒)`);
+      try { if (Date.now() - statSync(lock).mtimeMs > 30_000) throw new LockError(`累計檔的鎖 ${lock} 已存在超過 30 秒(之前的程序可能中斷):確認沒有其他程序在跑之後手動刪除它`); } catch (e2) { if (e2 instanceof BudgetError) throw e2; }
+      if (i > 600) throw new LockError(`拿不到累計檔的鎖 ${lock}(60 秒)`);
       sleep(100);
     }
   }

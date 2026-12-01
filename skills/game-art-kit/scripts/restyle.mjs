@@ -35,7 +35,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, basename, relative, sep, extname } from 'node:path';
 import { tmpdir } from 'node:os';
-import { BudgetError, appendJsonItem, updateJsonItems, withLock } from './budget.mjs';
+import { BudgetError, LockError, appendJsonItem, updateJsonItems, withLock } from './budget.mjs';
 import { codexImage, loginMode, CodexMissing, NOT_CHATGPT } from './codex.mjs';
 import { decodePng } from './sprite.mjs';
 import { planSources, pixelHash, ROLES_FILE } from './stems.mjs';
@@ -80,7 +80,8 @@ function restyleDirs(art) {
   if (!existsSync(out)) return [];
   return readdirSync(out).filter(d => /-restyle$/.test(d) && statSync(join(out, d)).isDirectory()).sort().map(d => join(out, d));
 }
-const readManifest = (dir) => { const f = join(dir, 'manifest.json'); if (!existsSync(f)) return []; try { const m = JSON.parse(readFileSync(f, 'utf8')); return Array.isArray(m.items) ? m.items : []; } catch { return []; } };
+// manifest 存在但讀不懂 → 停(結束碼 2):當成空的會讓 3 張上限與 accepted 跳過失效、重複花額度
+const readManifest = (dir) => { const f = join(dir, 'manifest.json'); if (!existsSync(f)) return []; let m; try { m = JSON.parse(readFileSync(f, 'utf8')); } catch (e) { die(`${f} 壞了(不是 JSON:${e.message}):不要猜,請檢查或從 .broken-* / git 還原`); } if (!Array.isArray(m?.items)) die(`${f} 格式不對(要有 items 陣列)`); return m.items; };
 // 依時間順序(目錄名 = 日期開頭,同目錄依追加順序)
 const allEntries = (art) => restyleDirs(art).flatMap(dir => readManifest(dir).map(e => ({ dir, e })));
 const countGenerated = (art) => allEntries(art).filter(({ e }) => e.kind === 'trial' || e.kind === 'item').length;
@@ -182,8 +183,8 @@ export async function gen(planPath, { item: id, ref, outDir, budget, limit, run,
   if (!existsSync(anchor)) die('沒有 art/restyle/anchor.png:先 pick 選定試作');
   if (real(ref) !== real(anchor)) die('--ref 只能是 art/restyle/anchor.png(附圖只有選定的試作)');
   const text = itemPrompt(plan, style, item);
-  const anchor_sha = fileSha16(anchor), subject_sha = contentSha(item, style);
-  const st = itemState(allEntries(art), item, anchor_sha, redo, style);
+  const anchor_sha = fileSha16(anchor), subject_sha = contentSha(item, style, plan);
+  const st = itemState(allEntries(art), item, anchor_sha, redo, style, plan);
   if (st.skip) return { ok: true, skipped: true, reason: st.reason, id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file) };
   const same = st.generated;
   if (same >= 3) die(`${id} 在相同的 anchor 與 subject 下已生成 ${same} 次(首次 + 重出 2 次):不再送出,記失敗`, 5, { ok: false, id, generated: same });
@@ -196,9 +197,9 @@ export async function gen(planPath, { item: id, ref, outDir, budget, limit, run,
 // gen 的跳過判斷與 pending 共用:該 id 最新一筆 verdict: accepted、anchor_sha 與 subject_sha 都等於現在的值、沒有 --redo → 跳過;
 // generated = 相同雜湊下成功出圖的張數(≥ 3 → gen 結束碼 5)
 // subject_sha = 「這一項的內容 + 風格描述」的雜湊:subject、role、gen_aspect 與 style.json 的 style / palette / line / avoid(送給 Codex 的提示詞都由這些組成),任何一項改了都要重畫
-export const contentSha = (item, style) => sha16(JSON.stringify([item.subject, item.role, item.gen_aspect, style?.style ?? '', style?.palette ?? '', style?.line ?? '', style?.avoid ?? '']));
-export function itemState(entries, item, anchor_sha, redo = false, style = null) {
-  const subject_sha = contentSha(item, style);
+export const contentSha = (item, style, plan = null) => sha16(JSON.stringify([item.subject, item.role, item.gen_aspect, style?.style ?? '', style?.palette ?? '', style?.line ?? '', style?.avoid ?? '', item.role === 'logo' ? (plan?.title ?? '') : '']));
+export function itemState(entries, item, anchor_sha, redo = false, style = null, plan = null) {
+  const subject_sha = contentSha(item, style, plan);
   const mine = entries.filter(({ e }) => e.kind === 'item' && e.id === item.id);
   const latest = mine.at(-1);
   // 相同 anchor / subject 下最近一筆 accepted 且有檔案的(之後的 --redo 失敗不會讓它失效)
@@ -218,10 +219,11 @@ export function pendingItems(planPath, { art: artArg, redo = [] }) {
   for (const id of redo) itemOf(plan, id);
   const anchor = join(art, 'restyle', 'anchor.png');
   const anchor_sha = existsSync(anchor) ? fileSha16(anchor) : null;
-  const styleFile = join(art, 'restyle', 'style.json'); let style = null; try { style = existsSync(styleFile) ? JSON.parse(readFileSync(styleFile, 'utf8')) : null; } catch { style = null; }
+  // style.json 存在就用和 gen 相同的 loadStyle(壞掉 / style 空白一樣報錯),估算才不會和 gen 不一致
+  const styleFile = join(art, 'restyle', 'style.json'); const style = existsSync(styleFile) ? loadStyle(art) : null;
   const entries = allEntries(art), todo = [], skipped = [], blocked = [];
   for (const item of plan.items) {
-    const st = itemState(entries, item, anchor_sha, redo.includes(item.id), style);
+    const st = itemState(entries, item, anchor_sha, redo.includes(item.id), style, plan);
     if (st.skip) skipped.push(item.id);
     else if (st.blocked) blocked.push({ id: item.id, generated: st.generated });
     else todo.push({ id: item.id, reason: st.reason });
@@ -272,7 +274,8 @@ export function pick(planPath, { trial: trialPath, repick = false, art: artArg }
     const cur = fileSha16(anchor);
     if (style.trial === n && cur === tsha) return { ok: true, reused: true, trial: n, anchor: anchor, anchor_sha: cur };
     if (!repick) {
-      const latest = new Map(); for (const { e } of allEntries(art)) if (e.kind === 'item') latest.set(e.id, e);
+      // 每個 id 最近一張成功出圖的(之後的失敗紀錄不算),用目前 anchor 畫的就受影響
+      const latest = new Map(); for (const { e } of allEntries(art)) if (e.kind === 'item' && e.status === 'ok' && e.file) latest.set(e.id, e);
       const affected = [...latest.values()].filter(e => e.status === 'ok' && e.anchor_sha === cur).map(e => e.id).sort();
       const why = style.trial === n ? `試作 ${n} 在選定後重出過(圖和目前的 anchor 不同)` : `已選定試作 ${style.trial ?? '?'},這次要 ${n}`;
       die(`${why}:要換成這張請在簡報寫「重新選定試作 ${n}」並加 --repick(受影響要重畫 ${affected.length} 張)`, 2, { ok: false, current_trial: style.trial ?? null, requested: n, affected, count: affected.length });
@@ -377,6 +380,6 @@ if (isMain) {
   } catch (e) {
     if (e instanceof Fail && e.extra) console.log(JSON.stringify(e.extra));
     console.error(`錯誤:${e instanceof Fail || e instanceof BudgetError ? e.message : e?.stack || e}`);
-    process.exit(e instanceof Fail || e instanceof BudgetError ? e.code : 2);
+    process.exit(e instanceof LockError ? 2 : e instanceof Fail || e instanceof BudgetError ? e.code : 2); // 殘留的鎖不是張數用完
   }
 }

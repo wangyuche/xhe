@@ -54,7 +54,7 @@ export function planSources(inv) {
   const names = [];
   const urlWords = (u) => { try { const x = new URL(u); names.push(x.hostname, decodeURIComponent(x.pathname)); } catch { if (u) names.push(String(u)); } };
   for (const u of [inv?.url, inv?.final_url]) urlWords(u);
-  for (const im of inv?.images ?? []) { add(im.sha256, im.width, im.height); add(im.pixel_sha256, im.width, im.height); urlWords(im.url); }
+  for (const im of inv?.images ?? []) { add(im.sha256, im.width, im.height); add(im.pixel_sha256, im.width, im.height); urlWords(im.url); for (const a of im.aliases ?? []) urlWords(a); }
   for (const at of inv?.atlases ?? []) {
     urlWords(at.url); if (at.image) urlWords(at.image);
     for (const f of at.frames ?? []) { names.push(f.name); add(f.sha256, f.frame_width ?? f.width, f.frame_height ?? f.height); }
