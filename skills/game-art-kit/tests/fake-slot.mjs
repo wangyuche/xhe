@@ -28,6 +28,8 @@ const files = {
   '/slot/assets/hero.atlas': ['text/plain', '\nhero.png\nsize: 48,24\nformat: RGBA8888\nfilter: Linear,Linear\nrepeat: none\ntiger_claw\n  rotate: false\n  xy: 0, 0\n  size: 24, 24\n  orig: 24, 24\n  offset: 0, 0\n  index: -1\nphoenixFeather\n  rotate: true\n  xy: 24, 0\n  size: 24, 24\n  orig: 24, 24\n  offset: 0, 0\n  index: -1\n'],
   '/slot/assets/lantern.jpg': ['image/jpeg', Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 50, 0, 70, 1, 1, 0x11, 0, 0xff, 0xd9])],
   '/slot/assets/spark.gif': ['image/gif', Buffer.from('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64')],
+  // 最小的 AVIF 檔頭(ftyp avif + ispe 寬高 24×16);瀏覽器解不出圖沒關係,盤點只看網路回應
+  '/slot/assets/sym_avif.avif': ['image/avif', (() => { const ftyp = Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from('ftypavif'), Buffer.from([0, 0, 0, 0])]); const ispe = Buffer.concat([Buffer.from([0, 0, 0, 20]), Buffer.from('ispe'), Buffer.from([0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 16])]); return Buffer.concat([ftyp, ispe]); })()],
   '/slot/assets/after_click.png': ['image/png', png(20, 20, [250, 250, 0])],
   '/slot/assets/ui_spin_btn.png': ['image/png', (() => { const w = 64, d = Buffer.alloc(w * w * 4); for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) { const o = (y * w + x) * 4, r = Math.hypot(x - 31.5, y - 31.5); if (r < 30) { d[o] = 40; d[o + 1] = 180; d[o + 2] = 60; d[o + 3] = 255; } } return encodePng({ width: w, height: w, data: d }); })()],
   '/slot/assets/ui_turbo.png': ['image/png', png(48, 48, [200, 120, 0])],
@@ -49,7 +51,7 @@ const load = (u) => new Promise(r => { const i = new Image(); i.onload = () => r
   const spin = await load('assets/ui_spin_btn.png'); if (spin) g.drawImage(spin, 1120, 560, 128, 128);
   const turbo = await load('assets/ui_turbo.png'); if (turbo) g.drawImage(turbo, 40, 600, 96, 96);
   const panel = await load('assets/ui_panel.png'); if (panel) g.drawImage(panel, 490, 600);
-  await load('assets/sym?id=a'); await load('assets/sym?id=b'); // 同路徑、query 不同的兩張圖
+  await load('assets/sym?id=a'); await load('assets/sym?id=b'); await (await fetch('assets/sym_avif.avif')).arrayBuffer(); // 假 AVIF 只有檔頭,用 fetch 讀(瀏覽器解碼失敗會丟掉 Image 的回應) // 同路徑、query 不同的兩張圖
 })();
 let clicked = false; c.addEventListener('click', async (e) => { if (!clicked && Math.abs(e.clientX - 100) < 5 && Math.abs(e.clientY - 100) < 5) { clicked = true; const i = await load('assets/after_click.png'); if (i) g.drawImage(i, 80, 80, 40, 40); } });
 </script>`);

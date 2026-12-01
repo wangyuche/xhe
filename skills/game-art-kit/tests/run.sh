@@ -572,7 +572,7 @@ if [ -x "$CH" ]; then
   o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/slot/" --out "$RW/inv" --wait 6 --click 100,100)"; rc=$?
   [ $rc -eq 0 ] && [ -s "$RW/inv/shot-1.png" ] && [ -s "$RW/inv/shot-2.png" ] && [ -s "$RW/inv/shot-3.png" ] && [ ! -e "$RW/inv/chrome" ] && nochrome \
     && ok "inventory:載入、3 張截圖、結束後 Chrome 關掉且拋棄式 profile 已刪" || bad "inventory 基本" "rc=$rc $o"
-  [ "$(jq_ 'j.images.map(i=>i.url.split("/").pop()+":"+i.format+":"+i.width+"x"+i.height).sort().join(",")' < "$INV")" = "after_click.png:png:20x20,bg_dragon_palace.png:png:160x90,hero.png:png:48x24,lantern.jpg:jpeg:70x50,spark.gif:gif:1x1,sym:png:8x8,sym:png:8x8,symbols.png:png:64x32,ui_panel.png:png:300x100,ui_spin_btn.png:png:64x64,ui_turbo.png:png:48x48" ] \
+  [ "$(jq_ 'j.images.map(i=>i.url.split("/").pop()+":"+i.format+":"+i.width+"x"+i.height).sort().join(",")' < "$INV")" = "after_click.png:png:20x20,bg_dragon_palace.png:png:160x90,hero.png:png:48x24,lantern.jpg:jpeg:70x50,spark.gif:gif:1x1,sym:png:8x8,sym:png:8x8,sym_avif.avif:avif:24x16,symbols.png:png:64x32,ui_panel.png:png:300x100,ui_spin_btn.png:png:64x64,ui_turbo.png:png:48x48" ] \
     && ! grep -q 'v=3' "$INV" && [ "$(jq_ 'j.images.every(i=>/^[0-9a-f]{64}$/.test(i.sha256)&&i.bytes>0&&i.mime.startsWith("image/"))' < "$INV")" = true ] \
     && ok "inventory:圖片回應(PNG / JPEG / GIF 檔頭寬高、sha256、MIME、路徑去 query);點擊 (100,100) 後才載入的圖也有(--click 有效)" || bad "inventory 圖片" "$(jq_ 'j.images' < "$INV")"
   [ "$(jq_ 'j.atlases.map(a=>a.kind+":"+a.frames.map(f=>f.name+"="+f.width+"x"+f.height+(f.sha256?"#":"")).join("|")).join(",")' < "$INV")" = "texturepacker:dragon_gold.png=32x32#|sym_PearlHigh.png=40x40#,spine:tiger_claw=24x24#|phoenixFeather=24x24" ] \

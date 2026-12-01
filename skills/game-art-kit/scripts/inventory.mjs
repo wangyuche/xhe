@@ -11,7 +11,7 @@
 //     圖集:TexturePacker / Pixi spritesheet JSON(frames 為 hash 或 array,另支援 textures[])、Spine .atlas(region 的 size / bounds、orig / offsets);
 //     frame 的 sha256 = 從圖集 PNG 裁出該區的像素雜湊(rotated 的不算)。回應內容只在記憶體,不寫檔。
 //   - 輸出 <out>/inventory.json;stdout 一行 JSON 摘要。
-// 結束碼:0 成功;2 用法 / 找不到 Chrome;3 打不開(主文件不是 200、轉到別的網站(去掉 www. 後主機名不同,而且不是彼此的子網域;IP 只比完全相同)、載入逾時、導覽失敗);
+// 結束碼:0 成功;2 用法 / 找不到 Chrome;3 打不開(主文件不是 200、轉到別的網站(去掉 www. 後不是起始主機或它的子網域;IP 只比完全相同)、載入逾時、導覽失敗);
 //        4 沒抓到任何點陣圖(素材在加密包 / WebGL 壓縮貼圖等)。
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
@@ -55,7 +55,8 @@ mkdirSync(profile);
 const VIEWPORTS = mobile ? [[390, 844], [430, 932]] : [[1280, 720], [1920, 1080]];
 const mainHost = (h) => String(h).toLowerCase().replace(/^www\./, '');
 // 同一個網站:主機名相同,或一方是另一方的子網域(example.com ↔ m.example.com / game.example.com);IP 只比完全相同
-const sameSite = (a, b) => a === b || (!/^[\d.]+$|:/.test(a + b) && (a.endsWith('.' + b) || b.endsWith('.' + a)));
+// 只允許起始主機本身或它的子網域(m.example.com);轉到上層網域(foo.github.io → github.io)算別的網站
+const sameSite = (host, start) => host === start || (!/^[\d.]+$|:/.test(host + start) && host.endsWith('.' + start));
 const startHost = mainHost(startUrl.hostname);
 const stripQuery = (u) => { try { const x = new URL(u); x.search = ''; x.hash = ''; return x.href; } catch { return u; } };
 
@@ -115,6 +116,11 @@ function imageInfo(b) {
       if (t === 'VP8X') return { format: 'webp', width: b.readUIntLE(24, 3) + 1, height: b.readUIntLE(27, 3) + 1 };
       if (t === 'VP8L') { const v = b.readUInt32LE(21); return { format: 'webp', width: (v & 0x3fff) + 1, height: ((v >> 14) & 0x3fff) + 1 }; }
       if (t === 'VP8 ') return { format: 'webp', width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
+    }
+    // AVIF(ISOBMFF:ftyp 品牌 avif / avis,寬高在 ispe box)— stack-pixi 這類遊戲在 Chrome 只載入 .avif
+    if (b.length >= 16 && b.toString('ascii', 4, 8) === 'ftyp' && /avi[fs]/.test(b.toString('ascii', 8, Math.min(b.length, 8 + b.readUInt32BE(0))))) {
+      const k = b.indexOf('ispe'); if (k > 0 && k + 16 <= b.length) return { format: 'avif', width: b.readUInt32BE(k + 8), height: b.readUInt32BE(k + 12) };
+      return { format: 'avif', width: 0, height: 0 };
     }
     if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
       for (let i = 2; i + 9 < b.length;) {
@@ -200,11 +206,14 @@ function onEvent(m) {
   } else if (m.method === 'Network.responseReceived') {
     const r = p.response;
     if (p.type === 'Document') docEvents.push({ loaderId: p.loaderId, url: r.url, status: r.status });
+    // data: 內嵌的圖(打包工具把小圖示 inline):直接從網址解碼內容(沒有檔名詞幹,但有指紋)
+    if (/^data:image\//i.test(r.url)) { const m2 = /^data:([^;,]+)(;base64)?,(.*)$/is.exec(r.url); if (m2) { try { const buf = m2[2] ? Buffer.from(m2[3], 'base64') : Buffer.from(decodeURIComponent(m2[3]), 'utf8'); const key = `data:${m2[1].toLowerCase()}#${createHash('sha256').update(buf).digest('hex').slice(0, 12)}`; if (!bodies.has(key)) bodies.set(key, { buf, mime: m2[1].toLowerCase(), kind: 'image' }); } catch { /* */ } } }
+    else if (/^blob:/i.test(r.url) && (p.type === 'Image' || /^image\//.test(String(r.mimeType)))) { if (!result.errors.includes('blob: 有 blob: 網址的圖沒有盤點(內容拿不到)')) result.errors.push('blob: 有 blob: 網址的圖沒有盤點(內容拿不到)'); }
     if (/^https?:/.test(r.url)) responses.set(p.requestId, { url: r.url, mime: String(r.mimeType || '').toLowerCase(), status: r.status, type: p.type });
   } else if (m.method === 'Network.loadingFinished') {
     const r = responses.get(p.requestId); if (!r || r.status < 200 || r.status >= 300) return;
     const path = new URL(r.url).pathname.toLowerCase();
-    const isImg = r.type === 'Image' || r.mime.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/.test(path);
+    const isImg = r.type === 'Image' || r.mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif)$/.test(path);
     const isJson = r.mime.includes('json') || path.endsWith('.json');
     const isText = /\.atlas(\.txt)?$/.test(path) || (r.mime.startsWith('text/') && !/html|css|javascript/.test(r.mime) && !r.type?.match(/Document|Stylesheet|Script/));
     if (!isImg && !isJson && !isText) return;
@@ -280,7 +289,7 @@ function collect() {
     const dup = result.images.find(x => x.sha256 === sha256);
     if (dup) { const su = stripQuery(u); if (su !== dup.url && !(dup.aliases ??= []).includes(su)) dup.aliases.push(su); continue; }
     seen.add(sha256);
-    const im = { url: stripQuery(u), mime: b.mime, bytes: b.buf.length, format: info.format, width: info.width, height: info.height, sha256 };
+    const im = { url: u.startsWith('data:') ? `data:${b.mime}` : stripQuery(u), mime: b.mime, bytes: b.buf.length, format: info.format, width: info.width, height: info.height, sha256 };
     if (info.format === 'png') { try { im.pixel_sha256 = pixelHash(decodePng(b.buf)); } catch { /* interlace 等不支援 */ } }
     result.images.push(im);
   }
