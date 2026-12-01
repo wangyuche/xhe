@@ -322,7 +322,8 @@ try {
 
   // 視窗 1:截圖 + 點擊
   const t0 = await navigate(VIEWPORTS[0], 0);
-  const times = [...new Set([5, wait / 2, wait].map(t => Math.min(t, wait)))].sort((a, b) => a - b);
+  // 三張截圖:等待夠長時在 5 秒、一半、最後;等待 ≤ 10 秒時平均分成三等分(才不會因為重複時間點只剩兩張)
+  const times = wait > 10 ? [5, wait / 2, wait] : [wait / 3, (2 * wait) / 3, wait];
   let offset = 0, n = 0;
   for (const t of times) {
     const due = t0 + (t + offset) * 1000; while (Date.now() < due) await sleep(Math.min(200, due - Date.now()));

@@ -590,7 +590,7 @@ if [ -x "$CH" ]; then
   o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/redirect" --out "$RW/inv3" --wait 3)"; rc=$?
   [ $rc -eq 3 ] && echo "$o" | grep -q '別的主網域' && [ ! -e "$RW/inv3/chrome" ] && ok "inventory:轉址到別的主網域(127.0.0.1 → localhost)→ 結束碼 3、profile 已刪" || bad "inventory 轉址" "rc=$rc $o"
   o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/noimg/" --out "$RW/inv4" --wait 3)"; rc=$?
-  [ $rc -eq 4 ] && [ -s "$RW/inv4/inventory.json" ] && [ ! -e "$RW/inv4/chrome" ] && ok "inventory:沒有任何圖 → 結束碼 4(仍寫 inventory.json)" || bad "inventory 沒圖" "rc=$rc $o"
+  [ $rc -eq 4 ] && [ -s "$RW/inv4/shot-3.png" ] && [ -s "$RW/inv4/inventory.json" ] && [ ! -e "$RW/inv4/chrome" ] && ok "inventory:沒有任何圖 → 結束碼 4(仍寫 inventory.json)" || bad "inventory 沒圖" "rc=$rc $o"
   o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/missing" --out "$RW/inv5" --wait 3)"; rc=$?
   [ $rc -eq 3 ] && echo "$o" | grep -q '404' && [ ! -e "$RW/inv5/chrome" ] && ok "inventory:主文件 404 → 結束碼 3" || bad "inventory 404" "rc=$rc $o"
   o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:1/x" --out "$RW/inv6" --wait 3 --load-timeout 5)"; rc=$?
@@ -747,15 +747,15 @@ node --input-type=module -e "const { encodePng } = await import(process.argv[1] 
 o="$(R audit --art "$RA" --plan "$PL" 2>/dev/null)"; rc=$?
 [ $rc -eq 1 ] && echo "$o" | grep -q '"file":"restyle/copied.png","match":"file"' && echo "$o" | grep -q '"file":"restyle/frame.png","match":"pixels"' && ok "restyle audit:原圖複本(檔案雜湊)與圖集 frame 裁出重存的(像素雜湊)→ 結束碼 1 並列出" || bad "audit 命中" "rc=$rc $o"
 rm -f "$RA/restyle/copied.png" "$RA/restyle/frame.png"
-o="$(R audit --art "$RW/no-art" --plan "$PL" --allow-missing)" && echo "$o" | grep -q '"missing":true' && ok "restyle audit --allow-missing:art/ 還不存在 → 通過(missing: true)" || bad "audit 沒有 art" "$o"
+o="$(R audit --art "$RW/no-art" --plan "$RW/no-art/restyle/plan.json" --allow-missing)" && echo "$o" | grep -q '"missing":true' && ok "restyle audit --allow-missing:art/ 還不存在 → 通過(missing: true)" || bad "audit 沒有 art" "$o"
 o="$(R audit --art "$RW/no-art" --plan "$PL" 2>&1)"; [ $? -eq 2 ] && ok "restyle audit:art/ 不存在又沒加 --allow-missing → 結束碼 2" || bad "audit 沒有 art 未放行" "$o"
 o="$(C scrub-check "$RW/no-art" --paths --allow-missing)" && echo "$o" | grep -q 'missing: true' && echo "$o" | grep -q '^hits=0$' && ok "scrub-check --allow-missing:目錄不存在 → hits=0、missing: true、結束碼 0" || bad "scrub-check 目錄不存在" "$o"
 o="$(C scrub-check "$RW/no-art" --paths 2>&1)"; [ $? -eq 2 ] && ok "scrub-check:目錄不存在又沒加 --allow-missing → 結束碼 2" || bad "scrub-check 目錄不存在未放行" "$o"
 o="$(node --input-type=module -e "import { isLocalUrl } from '$K/schemas/validate.mjs'; const loc=['http://nas:8080/','http://nas.local.:8080/s','http://localhost./','http://qa.corp.internal/s','http://box.lan/','http://h.home.arpa/','http://x.localdomain/','http://[::ffff:c0a8:105]/','http://[::ffff:192.168.1.5]/'], pub=['https://example.com/slot/','https://cdn.games.io/a','http://8.8.8.8/']; const bad=[...loc.filter(u=>!isLocalUrl(u)),...pub.filter(u=>isLocalUrl(u))]; console.log(JSON.stringify(bad)); process.exit(bad.length?1:0)")" && ok "validate isLocalUrl:單段主機名、內網尾碼、IPv4-mapped IPv6 都算本機 / 區網;公開網域不算" || bad "isLocalUrl 擴充" "$o"
 
 # cleanup
-ST="$RO/stage"; mkdir -p "$ST/symbols" "$RW/notstage"; for f in symbol.high1.png symbol.high1-slices.png symbol.high10.png; do echo x > "$ST/symbols/$f"; done; echo x > "$RW/notstage/a.png"
-o="$(R cleanup --art "$RA" --stage "$ST" --item symbol.high1)" && [ ! -e "$ST/symbols/symbol.high1.png" ] && [ ! -e "$ST/symbols/symbol.high1-slices.png" ] && [ -e "$ST/symbols/symbol.high10.png" ] && ok "restyle cleanup --item:只刪該項的輸出(symbol.high10 不動)" || bad "cleanup item" "$o $(ls "$ST/symbols")"
+ST="$RO/stage"; mkdir -p "$ST/symbols" "$RW/notstage"; for f in symbol.high1.png symbol.high1-slices.png symbol.high1.clean.png symbol.high1-2.png symbol.high10.png symbol.high1-alt.png symbol.high1.big.png; do echo x > "$ST/symbols/$f"; done; echo x > "$RW/notstage/a.png"
+o="$(R cleanup --art "$RA" --stage "$ST" --item symbol.high1)" && [ ! -e "$ST/symbols/symbol.high1.png" ] && [ ! -e "$ST/symbols/symbol.high1-slices.png" ] && [ ! -e "$ST/symbols/symbol.high1.clean.png" ] && [ ! -e "$ST/symbols/symbol.high1-2.png" ] && [ -e "$ST/symbols/symbol.high1-alt.png" ] && [ -e "$ST/symbols/symbol.high1.big.png" ] && [ -e "$ST/symbols/symbol.high10.png" ] && ok "restyle cleanup --item:只刪該項的輸出(symbol.high10 不動)" || bad "cleanup item" "$o $(ls "$ST/symbols")"
 o="$(R cleanup --stage "$RW/notstage" 2>&1)"; rc1=$?; o2="$(R cleanup --stage "$RA/restyle" 2>&1)"; rc2=$?; o3="$(R cleanup --tmp "$RW/notstage" 2>&1)"; rc3=$?; o4="$(R cleanup --stage "$ST/../../../restyle" 2>&1)"; rc4=$?
 [ $rc1 -eq 2 ] && [ $rc2 -eq 2 ] && [ $rc3 -eq 2 ] && [ $rc4 -eq 2 ] && [ -e "$RW/notstage/a.png" ] && [ -e "$RA/restyle/plan.json" ] && ok "restyle cleanup:stage / tmp 範圍外(含 ..)→ 結束碼 2,不刪" || bad "cleanup 範圍" "$rc1 $rc2 $rc3 $rc4 $o $o2 $o3 $o4"
 TT="$(node -e 'console.log(require("os").tmpdir())')/game-art-kit/gak-selftest-$$"; mkdir -p "$TT/run1"; echo x > "$TT/run1/shot-1.png"

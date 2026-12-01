@@ -50,6 +50,8 @@ const fileSha16 = (f) => sha16(readFileSync(f));
 const fill = (s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m);
 const posix = (p) => p.split(sep).join('/');
 const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+// 路徑不存在時:最近存在的上層轉實體路徑 + 剩下的部分
+const realish = (p) => { let cur = resolve(p); const rest = []; while (!existsSync(cur)) { const up = dirname(cur); if (up === cur) return resolve(p); rest.unshift(basename(cur)); cur = up; } return join(realpathSync(cur), ...rest); };
 
 // ---------- plan / 路徑 ----------
 const artOf = (planPath, art) => art ? resolve(art) : resolve(dirname(resolve(planPath)), '..');
@@ -140,7 +142,11 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   if (reserveName) ({ n, file } = reserveName()); // 佔好檔名(wx),平行時不撞號
   const manifest = join(outDir, 'manifest.json'), uid = randomUUID();
   const base = { uid, run, kind, id, n, file, prompt: text, refs, anchor_sha, subject_sha, status: 'pending', verdict: null, budget_used: used, budget_limit: limit };
-  appendJsonItem(manifest, base);
+  try { appendJsonItem(manifest, base); }
+  catch (e) { // 寫不進 manifest(例如殘留的鎖):刪佔位檔再停;這 1 張已記在累計檔(送出前先記),回報要寫明
+    if (reserveName) { try { if (statSync(join(outDir, file)).size === 0) rmSync(join(outDir, file)); } catch { /* */ } }
+    die(`manifest 寫不進去(沒有送出 Codex,但累計檔已記 1 張):${e.message}`);
+  }
   const update = (patch) => updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, patch); return 1; });
   const part = join(outDir, `.${file}.part`);
   const dropPlaceholder = () => { rmSync(part, { force: true }); if (reserveName) { try { if (statSync(join(outDir, file)).size === 0) rmSync(join(outDir, file)); } catch { /* */ } } };
@@ -275,6 +281,8 @@ export function pick(planPath, { trial: trialPath, repick = false, art: artArg }
 const IMG_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 export function audit({ art: artArg, plan: planPath, allowMissing = false }) {
   const art = resolve(artArg ?? die('缺 --art'));
+  // art/ 不存在(plan 也一定不存在):先判斷,才不會先因為讀不到 plan 失敗
+  if (!existsSync(art)) { if (!allowMissing) die(`找不到 ${art}(art/ 還不存在時加 --allow-missing)`); return { ok: true, missing: true, scanned: 0, fingerprints: 0, hits: [] }; }
   const plan = readJson(planPath ?? die('缺 --plan'), 'plan');
   const fps = new Set((plan.source_fingerprints ?? []).map(f => f?.sha256).filter(Boolean));
   const hits = []; let scanned = 0;
@@ -302,17 +310,20 @@ export function cleanup({ stage, item, tmp, art: artArg }) {
   if (item && !stage) die('--item 要搭配 --stage');
   const removed = [];
   if (stage) {
-    const s = real(stage);
+    const s = realish(stage);
     const parts = s.split(sep), i = parts.lastIndexOf('stage');
     // 允許 stage 本身或底下:…/out/<x>-restyle/stage[/…]
     if (i < 2 || !/-restyle$/.test(parts[i - 1]) || parts[i - 2] !== 'out') die(`--stage 只能是 art/out/*-restyle/stage 底下的路徑(收到 ${stage})`);
     // 必須在這個專案的 art/out 底下(--art 預設 = 目前目錄的 art/)
     const artOut = real(join(artArg ?? 'art', 'out'));
+    // stage 已經不存在時,用最近存在的上層轉實體路徑(/tmp → /private/tmp 這類連結才比得起來)
     if (parts.slice(0, i - 1).join(sep) !== artOut) die(`--stage 不在這個專案的 ${artOut} 底下(收到 ${stage});用 --art 指定專案的 art/`);
     if (existsSync(s)) {
       if (item) {
         if (!/^[a-z0-9]+(\.[a-z0-9-]+)+$/.test(item)) die(`--item ${item} 不合規`);
-        const walk = (d) => { for (const name of readdirSync(d)) { const p = join(d, name), st = lstatSync(p); if (st.isDirectory()) walk(p); else if (name.startsWith(`${item}.`) || name.startsWith(`${item}-`)) { rmSync(p, { force: true }); removed.push(p); } } };
+        // 只刪這一項自己的檔:<id>.<副檔名>、<id>.clean.<副檔名>、<id>-<數字>.<副檔名>、<id>-slices.<副檔名>;不碰 ui.panel.big、symbol.high1-alt 這類前綴相同的別項
+        const itemFile = new RegExp(`^${item.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')}(\\.clean|-\\d+|-slices)?\\.[a-z0-9]+$`);
+        const walk = (d) => { for (const name of readdirSync(d)) { const p = join(d, name), st = lstatSync(p); if (st.isDirectory()) walk(p); else if (itemFile.test(name)) { rmSync(p, { force: true }); removed.push(p); } } };
         if (statSync(s).isDirectory()) walk(s);
       } else { rmSync(s, { recursive: true, force: true }); removed.push(s); }
     }
