@@ -14,7 +14,7 @@
 // 結束碼:0 成功;2 用法 / 找不到 Chrome;3 打不開(主文件不是 200、轉到別的主網域(去掉 www. 後主機名不同)、載入逾時、導覽失敗);
 //        4 沒抓到任何點陣圖(素材在加密包 / WebGL 壓縮貼圖等)。
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { decodePng } from './sprite.mjs';
@@ -45,9 +45,12 @@ let startUrl; try { startUrl = new URL(url); } catch { usage(`網址不合法:${
 if (!/^https?:$/.test(startUrl.protocol)) usage('只接受 http / https 網址');
 if (!existsSync(CHROME)) { console.error(`錯誤:找不到 Google Chrome:${CHROME}(可用 CHROME_PATH 指定)`); process.exit(2); }
 
-const out = resolve(outArg); mkdirSync(out, { recursive: true });
+const out = resolve(outArg);
+// --out 要是新的或空的目錄:打錯路徑時不會動到別的東西(profile 只刪自己建的)
+if (existsSync(out) && readdirSync(out).length) { console.error(`錯誤:--out ${out} 已存在且不是空目錄;請給新的暫存目錄(例如 <tmp>/inv)`); process.exit(2); }
+mkdirSync(out, { recursive: true });
 const profile = join(out, 'chrome');
-rmSync(profile, { recursive: true, force: true }); mkdirSync(profile);
+mkdirSync(profile);
 const VIEWPORTS = mobile ? [[390, 844], [430, 932]] : [[1280, 720], [1920, 1080]];
 const mainHost = (h) => String(h).toLowerCase().replace(/^www\./, '');
 const startHost = mainHost(startUrl.hostname);
@@ -136,7 +139,7 @@ function texturePacker(obj, jsonUrl) {
       const rotated = !!f.rotated;
       frames.push({ name: String(name), width: f.sourceSize?.w ?? fr.w, height: f.sourceSize?.h ?? fr.h, frame_width: fr.w, frame_height: fr.h, x: fr.x, y: fr.y, rotated });
     }
-    if (frames.length) { let image; try { image = stripQuery(new URL(s.image, jsonUrl).href); } catch { image = null; } res.push({ url: stripQuery(jsonUrl), kind: 'texturepacker', image, frames }); }
+    if (frames.length) { let image, image_key; try { const x = new URL(s.image, jsonUrl); x.hash = ''; image_key = x.href; image = stripQuery(x.href); } catch { image = null; image_key = null; } res.push({ url: stripQuery(jsonUrl), kind: 'texturepacker', image, image_key, frames }); }
   }
   return res;
 }
@@ -166,7 +169,7 @@ function spineAtlas(text, atlasUrl) {
       // Spine 3 的 rotate: true 時 size 是旋轉前的尺寸,在圖集上佔 h×w;Spine 4 的 bounds 也是旋轉前的尺寸
       frames.push({ name: r.name, width: ow > 0 ? ow : w, height: oh > 0 ? oh : h, frame_width: w, frame_height: h, x, y, rotated });
     }
-    if (frames.length) { let image; try { image = stripQuery(new URL(p.name, atlasUrl).href); } catch { image = null; } res.push({ url: stripQuery(atlasUrl), kind: 'spine', image, frames }); }
+    if (frames.length) { let image, image_key; try { const x = new URL(p.name, atlasUrl); x.hash = ''; image_key = x.href; image = stripQuery(x.href); } catch { image = null; image_key = null; } res.push({ url: stripQuery(atlasUrl), kind: 'spine', image, image_key, frames }); }
   }
   return res;
 }
@@ -277,11 +280,11 @@ function collect() {
     if (b.kind !== 'text') continue;
     const text = b.buf.toString('utf8');
     let found = [];
-    const su = stripQuery(u);
-    if (/^\s*[{[]/.test(text)) { try { found = texturePacker(JSON.parse(text), su); } catch { /* 不是圖集 JSON */ } }
-    else if (looksSpine(su, text)) found = spineAtlas(text, su);
+    if (/^\s*[{[]/.test(text)) { try { found = texturePacker(JSON.parse(text), u); } catch { /* 不是圖集 JSON */ } }
+    else if (looksSpine(stripQuery(u), text)) found = spineAtlas(text, u);
     for (const a of found) {
-      const page = a.image ? (bodies.get(a.image) ?? [...bodies].find(([k, v]) => v.kind === 'image' && stripQuery(k) === a.image)?.[1] ?? null) : null;
+      // 先用含 query 的完整網址找(symbols.png?v=1 與 ?v=2 是不同的頁);找不到才退回去掉 query 的比對
+      const page = a.image ? (bodies.get(a.image_key) ?? bodies.get(a.image) ?? [...bodies].find(([k, v]) => v.kind === 'image' && stripQuery(k) === a.image)?.[1] ?? null) : null;
       let img = null; if (page && imageInfo(page.buf)?.format === 'png') { try { img = decodePng(page.buf); } catch { img = null; } }
       a.image_loaded = !!page;
       for (const f of a.frames) {
@@ -340,7 +343,8 @@ try {
   await sleep(Math.max(3, wait / 2) * 1000);
   await measure(VIEWPORTS[1]);
   const [c1, c2] = result.viewports.map(v => v.canvas);
-  result.adaptive_canvas = !!(c1 && c2 && (c1.width !== c2.width || c1.height !== c2.height));
+  // 任一個視窗量不到 canvas → 無法判定(null),agent 走依截圖估算 + scale_estimated
+  result.adaptive_canvas = c1 && c2 ? (c1.width !== c2.width || c1.height !== c2.height) : null;
   await Promise.allSettled(bodyJobs);
   collect();
   if (!result.images.length) { result.errors.push('images: 沒抓到任何點陣圖(PNG / JPEG / WebP / GIF)'); await finish(4); }

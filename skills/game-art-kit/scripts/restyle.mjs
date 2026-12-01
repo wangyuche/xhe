@@ -20,7 +20,7 @@
 //        已有 anchor:n 相同 → 沿用(reused: true);不同且沒加 --repick → 結束碼 2,印受影響要重畫的 id 與張數。
 //   node restyle.mjs budget  --art art --limit <M>        → 已用張數 = max(budget.json 的 used, 所有 art/out/*-restyle/manifest.json 的 kind: trial|item 筆數);
 //        不一致印 consistent: false 與 diff(照常結束碼 0)
-//   node restyle.mjs audit   --art art --plan <plan.json> → art/ 下每張 png / jpg / jpeg / webp 的檔案雜湊(PNG 另算像素雜湊)前 16 碼不在 source_fingerprints;命中結束碼 1
+//   node restyle.mjs audit   --art art --plan <plan.json> → art/ 下每張 png / jpg / jpeg / webp / gif 的檔案雜湊(PNG 另算像素雜湊)前 16 碼不在 source_fingerprints;命中結束碼 1
 //        (art/ 不存在:加 --allow-missing 才通過,印 missing: true;沒加 → 結束碼 2)
 //   node restyle.mjs cleanup [--stage art/out/<日期>-restyle/stage [--item <id>]] [--tmp $TMPDIR/game-art-kit/<name>/<派工 id>]
 //        只刪 art/out/*-restyle/stage 底下與 $TMPDIR/game-art-kit/ 底下的路徑,其他拒絕(結束碼 2);--item 只刪該項的輸出(檔名 = <id>.* 或 <id>-*)
@@ -199,9 +199,13 @@ export function itemState(entries, item, anchor_sha, redo = false) {
   const subject_sha = sha16(item.subject);
   const mine = entries.filter(({ e }) => e.kind === 'item' && e.id === item.id);
   const latest = mine.at(-1);
+  // 相同 anchor / subject 下最近一筆 accepted 且有檔案的(之後的 --redo 失敗不會讓它失效)
+  const accepted = [...mine].reverse().find(({ e }) => e.verdict === 'accepted' && e.file && e.anchor_sha === anchor_sha && e.subject_sha === subject_sha);
   const generated = mine.filter(({ e }) => e.status === 'ok' && e.anchor_sha === anchor_sha && e.subject_sha === subject_sha).length; // 出圖成功的才算(沒出圖、逾時、違規另有結束碼要停)
-  if (!redo && anchor_sha && latest && latest.e.verdict === 'accepted' && latest.e.anchor_sha === anchor_sha && latest.e.subject_sha === subject_sha && latest.e.file)
-    return { skip: true, reason: '最新一筆已 accepted,anchor 與 subject 都沒變', latest, generated, subject_sha };
+  // 最新一筆是 rejected(使用者或 agent 否決了)就不跳過;最新一筆只是失敗紀錄(沒有檔案)時,沿用之前 accepted 的那張
+  const latestRejected = latest && latest.e.verdict === 'rejected';
+  if (!redo && anchor_sha && accepted && !latestRejected)
+    return { skip: true, reason: '已有 accepted 的一張,anchor 與 subject 都沒變', latest: accepted, generated, subject_sha };
   const reason = redo ? '重做' : !latest ? '還沒生成' : latest.e.verdict === 'accepted' ? (latest.e.anchor_sha !== anchor_sha ? '換了 anchor' : '改了 subject') : latest.e.verdict === 'rejected' ? '上一張 rejected' : '還沒有 accepted 的一張';
   return { skip: false, reason, latest, generated, subject_sha, blocked: generated >= 3 };
 }
@@ -278,7 +282,7 @@ export function pick(planPath, { trial: trialPath, repick = false, art: artArg }
   return { ok: true, reused: false, trial: n, anchor, anchor_sha: tsha, style_file: styleFile, style_needs_text: !style.style };
 }
 
-const IMG_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const IMG_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']); // 和 inventory 收的格式一致(像素雜湊只有 PNG;JPEG / WebP / GIF 重新編碼的複本抓不到)
 export function audit({ art: artArg, plan: planPath, allowMissing = false }) {
   const art = resolve(artArg ?? die('缺 --art'));
   // art/ 不存在(plan 也一定不存在):先判斷,才不會先因為讀不到 plan 失敗
@@ -322,8 +326,10 @@ export function cleanup({ stage, item, tmp, art: artArg }) {
       if (item) {
         if (!/^[a-z0-9]+(\.[a-z0-9-]+)+$/.test(item)) die(`--item ${item} 不合規`);
         // 只刪這一項自己的檔:<id>.<副檔名>、<id>.clean.<副檔名>、<id>-<數字>.<副檔名>、<id>-slices.<副檔名>;不碰 ui.panel.big、symbol.high1-alt 這類前綴相同的別項
-        const itemFile = new RegExp(`^${item.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')}(\\.clean|-\\d+|-slices)?\\.[a-z0-9]+$`);
-        const walk = (d) => { for (const name of readdirSync(d)) { const p = join(d, name), st = lstatSync(p); if (st.isDirectory()) walk(p); else if (itemFile.test(name)) { rmSync(p, { force: true }); removed.push(p); } } };
+        const itemFile = new RegExp(`^${item.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')}(\\.clean|-slices)?\\.[a-z0-9]+$`);
+        // 檔名剛好是另一個 item 的 id(例如 ui.btn 與 ui.btn-slices 都是 id)時不刪:讀得到 plan 就排除
+        let otherIds = new Set(); try { const pl = JSON.parse(readFileSync(join(artOut, '..', 'restyle', 'plan.json'), 'utf8')); otherIds = new Set((pl.items ?? []).map(x => x?.id).filter(x => x && x !== item)); } catch { /* 沒有 plan:只靠檔名規則 */ }
+        const walk = (d) => { for (const name of readdirSync(d)) { const p = join(d, name), st = lstatSync(p); if (st.isDirectory()) walk(p); else if (itemFile.test(name) && !otherIds.has(name.replace(/\.[a-z0-9]+$/, ''))) { rmSync(p, { force: true }); removed.push(p); } } };
         if (statSync(s).isDirectory()) walk(s);
       } else { rmSync(s, { recursive: true, force: true }); removed.push(s); }
     }

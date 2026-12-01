@@ -31,7 +31,7 @@
       "required": ["id", "group", "role", "type", "width", "height", "subject", "gen_aspect"],
       "additionalProperties": false,
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)+$" },
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)+$", "$comment": "最後一段不能以 -數字 或 -slices 結尾(和後處理檔名衝突;validate.mjs 檢查)" },
         "group": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
         "role": { "enum": ["symbol-high", "symbol-low", "symbol-wild", "symbol-scatter", "symbol-bonus", "background", "reel-frame", "panel", "button", "logo", "banner", "icon", "effect"] },
         "type": { "enum": ["sprite", "background", "ui", "tile"] },

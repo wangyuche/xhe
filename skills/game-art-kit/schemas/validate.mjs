@@ -15,7 +15,8 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // stems.mjs 只有 plan 驗證要用:動態載入。stack-pixi 只把 validate.mjs 與兩個 schema 複製進遊戲專案,那裡沒有 stems.mjs,needs / assets 驗證不能因此壞掉
 let stemsMod = null;
-try { stemsMod = await import('../scripts/stems.mjs'); } catch { stemsMod = null; }
+try { stemsMod = await import('../scripts/stems.mjs'); }
+catch (e) { if (e?.code !== 'ERR_MODULE_NOT_FOUND' || !String(e?.message).includes('stems.mjs')) throw e; stemsMod = null; } // 只有「檔案不存在」才當成沒有;其他錯誤照實丟出
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const KNOWN = new Set(['$comment', 'type', 'const', 'enum', 'pattern', 'minLength', 'minimum', 'maximum', 'exclusiveMinimum', 'minItems', 'maxItems',
@@ -176,6 +177,7 @@ function planSemantic(obj, inventory, errs) {
       const [t, r, b, l] = a.nineSlice ?? [0, 0, 0, 0];
       if (t + b >= a.stretch_to[1] || l + r >= a.stretch_to[0]) errs.push(`${p}: stretch_to 放不下 nineSlice 的四邊`);
     }
+    if (typeof a.id === 'string' && /-(\d+|slices)$/.test(a.id)) errs.push(`${p}: id 不能以 -數字 或 -slices 結尾(和後處理的檔名衝突),改用 . 分段,例如 ui.btn.2`);
     if (a.role === 'logo' && !obj.title) errs.push(`${p}: logo 要有 plan.title(簡報的「新標題」);沒給新標題的 logo 列進 skipped`);
   });
   // 本機 / 區網網址不進 git(scrub-check 也會命中):改寫成 "<local>"

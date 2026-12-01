@@ -56,7 +56,7 @@ export function runCodex(input, ref, timeoutSec, onAbort) {
     // 父程序被中止(例如 Bash 逾時)時連 codex 整個程序群組一起結束,不讓它在背景繼續花額度
     const killGroup = () => { try { process.kill(-p.pid, 'SIGTERM'); } catch { /* */ } };
     // 中止時:殺程序群組 → 用已收到的事件找 thread id,交給呼叫端刪 thread 目錄、刪佔位檔、補一筆 manifest → 才結束
-    const onSig = (sig) => { killGroup(); try { onAbort?.(parseEvents(out).thread); } catch { /* */ } rmSync(work, { recursive: true, force: true }); process.exit(sig === 'SIGINT' ? 130 : 143); };
+    const onSig = (sig) => { killGroup(); try { onAbort?.(parseEvents(out).thread); } catch { /* */ } rmSync(work, { recursive: true, force: true }); process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143); };
     const unhook = () => { process.removeListener('SIGTERM', onSig); process.removeListener('SIGINT', onSig); process.removeListener('SIGHUP', onSig); };
     process.once('SIGTERM', onSig); process.once('SIGINT', onSig); process.once('SIGHUP', onSig);
     p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d);

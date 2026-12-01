@@ -51,6 +51,7 @@ node <kit>/scripts/sprite.mjs slices <png> --density <d> --out <預覽.png>
 #   九宮格量測:中間 20% 要素色(或全透明),從中段往四邊掃出實際邊框厚度 → 建議 nineSlice(顯示座標)= ceil(厚度 ÷ density) + 2、nineSlice1x;輸出疊洋紅切線的預覽;中段不是素色 / 放不下 → 結束碼 1
 node <kit>/scripts/actions.mjs prompt|gen|masks|sheet …   # 角色動作(Codex,見下方「角色動作」)
 node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv …   # 素材改風格的盤點(Chrome,見下方「素材改風格」)
+#   --out 要是新的或空的目錄(不是就結束碼 2,不會刪任何東西);兩個視窗任一量不到 canvas 時 adaptive_canvas = null(無法判定)
 node <kit>/scripts/restyle.mjs pending|plan-sources|needs|prompt|trial|gen|verdict|pick|budget|audit|cleanup …   # 素材改風格(Codex,見下方)
 node <kit>/scripts/voice.mjs design|pick|plan|lines|status|scan …   # 角色語音(ElevenLabs,見下方「角色語音」)
 node <kit>/scripts/audio.mjs process <下載的音訊> --type sfx|bgm|voice --duration <秒> --out <目錄> --name <id> [--loop]
@@ -175,7 +176,7 @@ node <kit>/scripts/restyle.mjs cleanup --stage art/out/<日期>-restyle/stage [-
 - **原檔名詞幹**:原圖 / 圖集網址的主機名與路徑、frame 名、頁面網址 → 非英數字切開、camelCase 與字母數字交界切開、小寫、長度 ≥ 4、非純數字、去通用詞 → sha256 前 16 碼(另加單數形)。`validate.mjs plan` 把 `subject` / `skipped.what` / `trials.interpretation` 的詞同樣處理後比對,命中列出詞;`allowed_stems` 放行。`--inventory` 另檢查 plan 的指紋 / 詞幹沒有漏。
 - **張數(專案層級)**:`trial` / `gen` 的 `--budget` 必須是 `art/restyle/budget.json`;送出前在鎖內讀累計(和所有 `art/out/*-restyle/manifest.json` 的 trial|item 筆數取大者)、檢查 +1 ≤ M、先記 1 張(送出失敗也算);manifest 先寫 `status: pending`,出圖後更新同一筆。M 可在後續派工改大(使用者提高),每次記在 `runs`。`budget` 核對兩者,不一致印 `consistent: false` 與 `diff`(結束碼 0)。
 - **gen 的保護**:`--ref` 只能是 `art/restyle/anchor.png`;`pick` 只接受 manifest 裡 Codex 產生的試作(雜湊比對),原圖不可能變成 anchor;已有 anchor 換選要 `--repick`(否則結束碼 2,列受影響的 id 與張數)。該 id 最新一筆 `verdict: accepted` 且 `anchor_sha` / `subject_sha` 沒變、沒加 `--redo` → 跳過不送出。同 id 同雜湊已成功生成 3 張 → 結束碼 5。
-- **audit** / **scrub-check**:目錄不存在時結束碼 2;只有加 `--allow-missing`(第一次派工就 BLOCKED、`art/` 還沒建立)才通過(`missing: true`)。`art/` 下每張 png / jpg / jpeg / webp 的檔案雜湊(PNG 另算像素雜湊,重新編碼的複本與從圖集裁出的 frame 也認得)前 16 碼在 `source_fingerprints` → 結束碼 1。
+- **audit** / **scrub-check**:目錄不存在時結束碼 2;只有加 `--allow-missing`(第一次派工就 BLOCKED、`art/` 還沒建立)才通過(`missing: true`)。`art/` 下每張 png / jpg / jpeg / webp / gif 的檔案雜湊(含 gif;PNG 另算像素雜湊,重新編碼的複本與從圖集裁出的 frame 也認得)前 16 碼在 `source_fingerprints` → 結束碼 1。
 - **cleanup**:只刪 `art/out/*-restyle/stage` 底下(`--item` 只刪檔名 `<id>.*` / `<id>-*`)與 `$TMPDIR/game-art-kit/` 底下,其他(含 `..` 跳出)結束碼 2;不用 `rm`。
 - **結束碼(restyle.mjs)**:0 成功;1 驗證 / audit 不通過;2 用法 / 設定 / 不是 ChatGPT 登入 / pick 需要 `--repick`;3 Codex 沒出圖(`"quota":true` = 額度上限,停止);4 逾時;5 同 id 同雜湊已 3 張;6 超過 M 張(沒送出);7 Codex 用了白名單以外的工具(不採用、停止)。
 - **已知限制**:盤點只看得到頁面實際載入的檔案(加密包、WebGL 壓縮貼圖、跨網域 Worker 載入的抓不到 → 依截圖推定);rotated 的圖集 frame 沒有像素雜湊;`audit` 只防直接複製原檔或原像素(縮放、裁切過的不認得),截圖不進 `art/` 靠流程保證;沒消費 body 的 fetch 回應 Chrome 不會給內容(遊戲正常載入都會消費)。
