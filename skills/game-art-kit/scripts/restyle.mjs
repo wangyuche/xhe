@@ -4,7 +4,7 @@
 //   art/restyle/plan.json(schema/restyle-plan.schema.json)、style.json、anchor.png、budget.json(專案層級張數累計)、assets.needs.json;
 //   art/out/<日期>-restyle/(過程目錄,後續派工沿用):trial-<n>.png、<id>-<n>.png、manifest.json、stage/(後處理暫存)。
 // 用法:
-//   node restyle.mjs plan-sources --inventory <inventory.json> [--inventory <說明頁那幾次的 inventory.json>]... → 合併後印 {source_fingerprints, source_stems}(貼進 plan.json;不含原檔名)
+//   node restyle.mjs plan-sources --inventory <inventory.json> [--inventory <說明頁那幾次的 inventory.json>]... [--plan <plan.json>(再併入 plan 現有的值,只加不刪)] → 合併後印 {source_fingerprints, source_stems}(貼進 plan.json;不含原檔名)
 //   node restyle.mjs needs   --plan <plan.json> [--out <assets.needs.json>]  → plan → assets.needs.json(預設 art/restyle/assets.needs.json,並通過 needs 驗證)
 //   node restyle.mjs prompt  --plan <plan.json> (--item <id> | --trial <n>) → 印送給 Codex 的提示詞(不含任務前言)
 //   node restyle.mjs trial   --plan <plan.json> --n <1..3> --out-dir art/out/<日期>-restyle --budget art/restyle/budget.json --run <派工 id> [--timeout 540] [--redo]
@@ -41,7 +41,7 @@ import { tmpdir } from 'node:os';
 import { LockError, appendJsonItem, updateJsonItems, withLock } from './budget.mjs';
 import { codexImage, loginMode, CodexMissing, NOT_CHATGPT } from './codex.mjs';
 import { decodePng } from './sprite.mjs';
-import { planSources, pixelHash, ROLES_FILE, stemHits } from './stems.mjs';
+import { planSources, pixelHash, ROLES_FILE, stemHits, words } from './stems.mjs';
 import { validate } from '../schemas/validate.mjs';
 
 class Fail extends Error { constructor(m, c = 2, extra) { super(m); this.code = c; this.extra = extra; } }
@@ -117,13 +117,27 @@ export function itemPrompt(plan, style, item) {
 
 // ---------- 玩法規格(art/restyle/gameplay.md,給試玩版照做)----------
 export const GAMEPLAY_SECTIONS = ['盤面', '中獎計算', '符號與賠率', '特殊符號', '特殊玩法', '押注', '流程', '無法從畫面判定'];
+// --deny 比對:英數詞用 stems.mjs 的 words() 分詞(camelCase、連字號都會切開)、轉單數後比連續詞序列,另比去掉分隔的連寫(TigerClaw / tigerclaw);
+// 含中日韓等非 ASCII 字的詞直接找子字串。只回傳命中的序號,不回顯原名稱。
+const sing = (w) => w.endsWith('ies') && w.length > 4 ? w.slice(0, -3) + 'y' : w.endsWith('es') && w.length > 4 ? w.slice(0, -2) : w.endsWith('s') && w.length > 3 ? w.slice(0, -1) : w;
+export function denyHits(text, deny) {
+  const low = String(text).toLowerCase(), toks = words(text).map(sing), joined = words(text).join('');
+  return deny.map((d, i) => ({ i: i + 1, d: String(d).trim() })).filter(({ d }) => {
+    if (!d) return false;
+    if (/[^\x00-\x7f]/.test(d)) return low.includes(d.toLowerCase());
+    const dt = words(d).map(sing); if (!dt.length) return false;
+    for (let k = 0; k + dt.length <= toks.length; k++) if (dt.every((w, j) => toks[k + j] === w)) return true;
+    const dj = words(d).join(''); return dj.length >= 4 && dt.length > 1 && joined.includes(dj); // 多詞名稱連寫成一個詞
+  }).map(x => x.i);
+}
 export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   const plan = loadPlan(planPath), art = artOf(planPath, artArg);
   const f = resolve(file ?? join(art, 'restyle', 'gameplay.md'));
   if (!existsSync(f)) die(`沒有 ${f}:從 game-art-kit/templates/gameplay.md 複製後填寫`);
   const raw = readFileSync(f, 'utf8'), errs = [];
-  const text = raw.replace(/<!--[\s\S]*?-->/g, ''); // 範本的註解不算內容
-  if (!/^# 玩法規格\s*$/m.test(text)) errs.push('第一行標題要是「# 玩法規格」');
+  const text = raw.replace(/<!--[\s\S]*?-->/g, ''); // 範本的註解不算「內容」(只用在節是否空白、結構);網址 / 詞幹 / --deny 檢查整份原文(註解也會進 git)
+  const firstLine = text.split('\n').find(l => l.trim());
+  if (firstLine?.trim() !== '# 玩法規格') errs.push('第一行(註解以外的第一個非空行)要是「# 玩法規格」');
   // 依序切出各節(## 標題),標題與順序固定
   const heads = [...text.matchAll(/^## (.+?)\s*$/gm)].map(m => ({ name: m[1], at: m.index, end: m.index + m[0].length }));
   const names = heads.map(h => h.name);
@@ -132,22 +146,31 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   heads.forEach((h, i) => { body[h.name] = text.slice(h.end, i + 1 < heads.length ? heads[i + 1].at : text.length).trim(); });
   for (const n of GAMEPLAY_SECTIONS) if (n in body && !body[n].replace(/[|\-\s]/g, '').replace(/itemid角色3連4連5連/, '')) errs.push(`「${n}」是空的:看不到就寫「見無法從畫面判定」並在最後一節說明`);
   if (body['無法從畫面判定'] != null && !/RTP|機率/.test(body['無法從畫面判定'])) errs.push('「無法從畫面判定」要寫明實際機率 / RTP 看不到、試玩版用自己的權重模擬');
-  // 符號表:第一欄是 plan 的 item id;每個 symbol-* 都要列,不能有 plan 沒有的 id
-  if (body['符號與賠率'] != null) {
-    const rows = body['符號與賠率'].split('\n').filter(l => /^\s*\|/.test(l)).map(l => l.split('|').slice(1, -1).map(c => c.trim()));
-    const ids = rows.slice(2).map(r => r[0]?.replace(/`/g, '')).filter(Boolean);
-    const want = plan.items.filter(i => i.role.startsWith('symbol-')).map(i => i.id);
-    const miss = want.filter(id => !ids.includes(id)), extra = ids.filter(id => !plan.items.some(i => i.id === id));
-    if (rows.length < 3) errs.push('「符號與賠率」要有表格,第一欄是 item id');
-    if (miss.length) errs.push(`符號表少了 plan 裡的符號:${miss.join(', ')}`);
-    if (extra.length) errs.push(`符號表有 plan.json 沒有的 id:${extra.join(', ')}(符號一律用 plan 的 item id,不用原遊戲的符號名)`);
+  // 符號表:本節第一張表(連續的表格行;分隔行略過),第一欄是 plan 的 item id;每個 symbol-* 都要列,不能有 plan 沒有的 id
+  // 本節整個看不到(只寫「見無法從畫面判定」、沒有表格)→ 不檢查表格(試玩版會因此 BLOCKED 要「玩法修正」)
+  const sec = body['符號與賠率'];
+  if (sec != null) {
+    const lines = sec.split('\n'), isRow = (l) => /^\s*\|?.*\|.*$/.test(l) && l.includes('|');
+    const s0 = lines.findIndex(isRow);
+    const table = []; if (s0 >= 0) for (let k = s0; k < lines.length && isRow(lines[k]); k++) table.push(lines[k]);
+    const cells = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+    const isSep = (l) => cells(l).every(c => /^:?-{1,}:?$/.test(c));
+    const dataRows = table.slice(1).filter(l => !isSep(l)).map(cells); // 第一行是表頭
+    if (!table.length && /見無法從畫面判定/.test(sec)) { /* 看不到賠率:不檢查表格 */ }
+    else {
+      const ids = dataRows.map(r => r[0]?.replace(/`/g, '')).filter(Boolean);
+      const want = plan.items.filter(i => i.role.startsWith('symbol-')).map(i => i.id);
+      const miss = want.filter(id => !ids.includes(id)), extra = ids.filter(id => !plan.items.some(i => i.id === id));
+      if (!dataRows.length) errs.push('「符號與賠率」要有表格,第一欄是 item id(整節看不到才只寫「見無法從畫面判定」)');
+      if (miss.length) errs.push(`符號表少了 plan 裡的符號:${miss.join(', ')}`);
+      if (extra.length) errs.push(`符號表有 plan.json 沒有的 id:${extra.join(', ')}(符號一律用 plan 的 item id,不用原遊戲的符號名)`);
+    }
   }
-  if (/https?:\/\//i.test(text)) errs.push('不寫網址(來源記在 plan.json 的 source_url)');
-  const hits = stemHits(text, new Set(plan.source_stems ?? []), plan.allowed_stems ?? []);
-  if (hits.length) errs.push(`用了原素材檔名裡的詞 ${hits.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems)`);
-  // 原名稱詞(說明頁上看到的遊戲名、符號名):不分大小寫;英數詞整詞比對,含中日韓等非 ASCII 字的直接找子字串;錯誤訊息只寫第幾個詞,不回顯原名稱
-  const low = text.toLowerCase(), denied = deny.map((w, i) => ({ i: i + 1, w: String(w).toLowerCase().trim() })).filter(({ w }) => w && (/[^\x00-\x7f]/.test(w) ? low.includes(w) : new RegExp(`(^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(low)));
-  if (denied.length) errs.push(`用了 --deny 列的原名稱(第 ${denied.map(d => d.i).join('、')} 個):改用 item id 或新題材`);
+  if (/https?:\/\//i.test(raw)) errs.push('不寫網址(來源記在 plan.json 的 source_url;註解裡也不行)');
+  const hits = stemHits(raw, new Set(plan.source_stems ?? []), plan.allowed_stems ?? []);
+  if (hits.length) errs.push(`用了原素材檔名裡的詞 ${hits.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems;註解裡也會檢查)`);
+  const denied = denyHits(raw, deny);
+  if (denied.length) errs.push(`用了 --deny 列的原名稱(第 ${denied.join('、')} 個):改用 item id 或新題材(註解裡也會檢查)`);
   if (errs.length) die(`gameplay.md 不通過:${errs.join(';')}`, 1, { ok: false, file: f, errors: errs });
   return { ok: true, file: f, sections: GAMEPLAY_SECTIONS.length, symbols: plan.items.filter(i => i.role.startsWith('symbol-')).length };
 }
@@ -474,6 +497,8 @@ if (isMain) {
       const invs = []; for (let i = 0; i < rest.length; i++) if (rest[i] === '--inventory') invs.push(readJson(rest[i + 1] ?? die('--inventory 缺值'), 'inventory'));
       if (!invs.length) die('缺 --inventory <inventory.json>');
       r = planSources({ url: invs[0].url, final_url: invs[0].final_url, images: invs.flatMap(v => v.images ?? []), atlases: invs.flatMap(v => v.atlases ?? []), extra_urls: invs.slice(1).flatMap(v => [v.url, v.final_url]) });
+      // --plan:和 plan.json 現有的值合併(只加不刪;第二次起補說明頁時用,第一次的盤點已刪)
+      if (f.plan) { const p0 = readJson(f.plan, 'plan'); const fp = new Map([...(p0.source_fingerprints ?? []), ...r.source_fingerprints].map(x => [x.sha256, x])); r = { source_fingerprints: [...fp.values()].sort((a, b) => a.sha256.localeCompare(b.sha256)), source_stems: [...new Set([...(p0.source_stems ?? []), ...r.source_stems])].sort(), merged_with_plan: true }; }
     }
     else if (cmd === 'needs') r = needs(plan(), { out: f.out, art: f.art });
     else if (cmd === 'prompt') {

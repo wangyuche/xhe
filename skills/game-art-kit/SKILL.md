@@ -157,7 +157,7 @@ node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv [--wait 15] [--click x
 #   圖片回應:網址去 query、MIME、bytes、寬高(PNG / JPEG / WebP / GIF 檔頭)、sha256、PNG 另有 pixel_sha256;
 #   圖集:TexturePacker / Pixi JSON(hash / array / textures[])、Spine .atlas(size / bounds、orig / offsets),frame 有像素雜湊(rotated 除外)
 #   → <out>/inventory.json。結束碼:0;2 用法 / 沒有 Chrome;3 打不開(主文件非 200、轉到別的網站(去 www. 後不是起始主機或它的子網域;IP 只比完全相同)、逾時);4 沒抓到點陣圖
-node <kit>/scripts/restyle.mjs plan-sources --inventory <tmp>/inv/inventory.json [--inventory <tmp>/rules-<k>/inventory.json]...   # 多次盤點合併 → source_fingerprints、source_stems(只有雜湊前 16 碼,不含檔名),貼進 plan.json
+node <kit>/scripts/restyle.mjs plan-sources --inventory <tmp>/inv/inventory.json [--inventory <tmp>/rules-<k>/inventory.json]... [--plan art/restyle/plan.json]   # 多次盤點合併(--plan 再併入 plan 現有值,只加不刪)→ source_fingerprints、source_stems(只有雜湊前 16 碼,不含檔名),貼進 plan.json
 node <kit>/schemas/validate.mjs plan art/restyle/plan.json [--inventory <tmp>/inv/inventory.json]
 node <kit>/scripts/restyle.mjs needs --plan art/restyle/plan.json                  # → art/restyle/assets.needs.json(通過 needs 驗證)
 node <kit>/scripts/restyle.mjs prompt --plan … --trial <n> | --item <id>           # 看提示詞
@@ -179,7 +179,7 @@ node <kit>/scripts/restyle.mjs cleanup --stage art/out/<日期>-restyle/stage [-
 - **原檔名詞幹**:原圖 / 圖集網址的主機名與路徑、frame 名、頁面網址 → 非英數字切開、camelCase 與字母數字交界切開、小寫、長度 ≥ 3、非純數字、去通用詞 → sha256 前 16 碼(另加單數形)。`validate.mjs plan` 把 `subject` / `skipped.what` / `trials.interpretation` 的詞同樣處理後比對,命中列出詞;`allowed_stems` 放行。`--inventory` 另檢查 plan 的指紋 / 詞幹沒有漏。
 - **張數(專案層級)**:`trial` / `gen` 的 `--budget` 必須是 `art/restyle/budget.json`;**不設上限**(使用者 2026-12-02 取消;帶 `--limit` → 結束碼 2):送出前在鎖內讀累計(和所有 `art/out/*-restyle/manifest.json` 的 trial|item 筆數取大者)、先記 1 張(送出失敗也算);manifest 先寫 `status: pending`,出圖後更新同一筆;每次記在 `runs`。`budget` 核對兩者,不一致印 `consistent: false` 與 `diff`(結束碼 0)。
 - **gen 的保護**:`--ref` 只能是 `art/restyle/anchor.png`;`pick` 只接受 manifest 裡 Codex 產生的試作(雜湊比對),原圖不可能變成 anchor;已有 anchor 換選要 `--repick`(否則結束碼 2,列受影響的 id 與張數)。該 id 最新一筆 `verdict: accepted` 且 `anchor_sha` / `subject_sha` 沒變、沒加 `--redo` → 跳過不送出。同 id 同雜湊已成功生成 3 張 → 結束碼 5。
-- **玩法規格**(`gameplay`):`art/restyle/gameplay.md` 照 `templates/gameplay.md` 寫(試玩版玩法照參考遊戲,用自己的話寫);檢查:`# 玩法規格` 與 8 個節標題(盤面、中獎計算、符號與賠率、特殊符號、特殊玩法、押注、流程、無法從畫面判定)依序、每節有內容(範本註解不算)、「符號與賠率」表格第一欄 = plan 每個 `symbol-*` 的 item id(不多不少)、「無法從畫面判定」寫到 RTP 或機率、全文沒有網址與原檔名詞幹(`allowed_stems` 放行),也沒有 `--deny` 的詞(說明頁上的原遊戲名 / 符號名不在檔名裡,由 agent 從指令列傳入、不寫檔;英數整詞、中文子字串比對;錯誤只寫第幾個,不回顯);不通過結束碼 1,印 `errors`。
+- **玩法規格**(`gameplay`):`art/restyle/gameplay.md` 照 `templates/gameplay.md` 寫(試玩版玩法照參考遊戲,用自己的話寫);檢查:`# 玩法規格` 與 8 個節標題(盤面、中獎計算、符號與賠率、特殊符號、特殊玩法、押注、流程、無法從畫面判定)依序、每節有內容(範本註解不算)、「符號與賠率」第一張表格的第一欄 = plan 每個 `symbol-*` 的 item id(不多不少;整節只寫「見無法從畫面判定」時不檢查表格)、「無法從畫面判定」寫到 RTP 或機率、全文(含註解)沒有網址與原檔名詞幹(`allowed_stems` 放行),也沒有 `--deny` 的詞(說明頁上的原遊戲名 / 符號名不在檔名裡,由 agent 從指令列傳入、不寫檔;英數分詞(camelCase / 連字號)、單複數、連寫都認得,中文子字串比對;錯誤只寫第幾個,不回顯);不通過結束碼 1,印 `errors`。
 - **audit** / **scrub-check**:目錄不存在時結束碼 2;只有加 `--allow-missing`(第一次派工就 BLOCKED、`art/` 還沒建立)才通過(`missing: true`)。`art/` 下每張 png / jpg / jpeg / webp / gif 的檔案雜湊(含 gif;PNG 另算像素雜湊,重新編碼的複本與從圖集裁出的 frame 也認得)前 16 碼在 `source_fingerprints` → 結束碼 1。
 - **cleanup**:只刪 `art/out/*-restyle/stage` 底下(`--item` 只刪檔名 `<id>.<副檔名>`、`<id>.clean.<副檔名>`、`<id>-slices.<副檔名>`,不刪其他 item 的檔)與 `$TMPDIR/game-art-kit/` 底下,其他(含 `..` 跳出)結束碼 2;不用 `rm`。
 - **結束碼(restyle.mjs)**:0 成功;1 驗證 / audit 不通過;2 用法 / 設定 / 不是 ChatGPT 登入 / pick 需要 `--repick`;3 Codex 沒出圖(`"quota":true` = 額度上限,停止);4 逾時;5 同 id 同雜湊已 3 張;7 Codex 用了白名單以外的工具(不採用、停止)。
