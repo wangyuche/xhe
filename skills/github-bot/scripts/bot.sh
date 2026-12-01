@@ -496,6 +496,17 @@ delete_remote_branch() {
     true) echo "bot.sh: 遠端分支 $ref 受保護,不刪" >&2; return 0 ;;
     *)    echo "bot.sh: 無法判斷遠端分支 $ref 是否受保護,不刪" >&2; return 0 ;;
   esac
+  # 還有以它為 base 的 open PR(疊在上面的 PR)就不刪:直接刪 ref 可能讓那些 PR 被關閉
+  local q deps
+  q=$(jq -rn --arg v "$ref" '$v|@uri')
+  resp=$( (api_raw GET "/repos/$REPO/pulls?state=open&base=$q&per_page=100" "$t") 2>/dev/null) || resp=$'\n000'
+  code=${resp##*$'\n'}; resp=${resp%$'\n'*}
+  if [[ $code != 200 ]] || ! deps=$(jq -er 'if type=="array" then (map("#\(.number)")|join(" ")) else error end' <<<"$resp" 2>/dev/null); then
+    echo "bot.sh: 查不到以 $ref 為 base 的 PR(HTTP $code),不刪遠端分支" >&2; return 0
+  fi
+  if [[ -n $deps ]]; then
+    echo "bot.sh: 還有以 $ref 為 base 的 open PR($deps),不刪遠端分支;請先把那些 PR 改指到其他分支" >&2; return 0
+  fi
   resp=$( (api_raw DELETE "/repos/$REPO/git/refs/heads/$enc" "$t") 2>/dev/null) || resp=$'\n000'
   code=${resp##*$'\n'}; resp=${resp%$'\n'*}
   if [[ $code == 204 ]]; then

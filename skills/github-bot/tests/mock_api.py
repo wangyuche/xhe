@@ -35,12 +35,14 @@ PRS = {
     37: (A, "clean", "open"),         # 規則擋刪除:DELETE 422、分支仍在 → 警告
     38: (A, "clean", "open"),         # 查分支 500 → 不刪
     39: (A, "clean", "open"),         # DELETE 422,但再查已 404(同時被刪)→ 已不存在
+    40: (A, "clean", "open"),         # 還有以 feat/stacked 為 base 的 open PR #41 → 不刪遠端
+    41: (A, "clean", "open"),         # 查相依 PR 回 500 → 不刪遠端
 }
 # 合併後刪分支情境:PR 號碼 → head ref(沒列的用 feat/pr<n>);head repo(沒列的同 base repo)
 HEAD_REFS = {32: "feat/fail", 33: "feat/gone", 34: "develop", 35: "release/x", 36: "feat/prot",
-             37: "feat/rule", 38: "feat/qerr", 39: "feat/race"}
+             37: "feat/rule", 38: "feat/qerr", 39: "feat/race", 40: "feat/stacked", 41: "feat/depq"}
 HEAD_REPOS = {31: "someone/r"}
-MERGEABLE = (7, 11, 19, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39)
+MERGEABLE = (7, 11, 19, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41)
 DELETED = set()
 STATE = sys.argv[2] if len(sys.argv) > 2 else None
 
@@ -144,6 +146,12 @@ class H(BaseHTTPRequestHandler):
             if q.get("head") == ["o:feat/existing"] and q.get("base") == ["develop"]:
                 return self.send(200, [{"html_url": "https://github.com/o/r/pull/5"}])
             return self.send(200, [])
+        if p.startswith("/repos/o/r/pulls?state=open&base=") and self.authed():
+            from urllib.parse import parse_qs, urlsplit
+            base = parse_qs(urlsplit(p).query).get("base", [""])[0]
+            if base == "feat/depq":
+                return self.send(500, {"message": "Server Error"})
+            return self.send(200, [{"number": 41}] if base == "feat/stacked" else [])
         if p.startswith("/repos/o/r/pulls/") and self.authed():
             n = int(p.rsplit("/", 1)[1])
             if n == 30:

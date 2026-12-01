@@ -467,6 +467,11 @@ case $cmd in
            || ! jq -e '.protected | type == "boolean"' >/dev/null 2>&1 <<<"$sb"; then
         echo "bot.sh: 查不到來源分支 $src 是否受保護,不刪遠端來源分支" >&2
       elif [[ $(jq -r .protected <<<"$sb") == true ]]; then echo "bot.sh: 來源分支 $src 是受保護分支,不刪" >&2
+      elif ! deps=$(api GET "/projects/$PID_ENC/merge_requests?state=opened&target_branch=$(jq -rn --arg b "$src" '$b|@uri')&per_page=100" 2>/dev/null \
+             | jq -er 'if type=="array" then (map("!\(.iid)")|join(" ")) else error end' 2>/dev/null); then
+        echo "bot.sh: 查不到以 $src 為目標的 MR,不刪遠端來源分支" >&2
+      elif [[ -n $deps ]]; then
+        echo "bot.sh: 還有以 $src 為目標的 open MR($deps),不刪遠端來源分支;請先把那些 MR 改指到其他分支" >&2
       else rm_src=true
       fi
     fi

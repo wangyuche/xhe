@@ -106,6 +106,8 @@ MRS = {
     28: mr(28, source="feat/prot"),
     29: mr(29, source="feat/err"),
     30: mr(30, source="release/x"),
+    31: mr(31, source="feat/stacked"),  # 還有以它為目標的 open MR !41 → 不應送 true
+    32: mr(32, source="feat/depq"),     # 查相依 MR 回 500 → 不應送 true
 }
 STUCK = {"feat/stuck"}  # 合併後 GitLab 沒刪的來源分支
 DELETED = set()  # 合併時送 should_remove_source_branch:true 而被刪的分支
@@ -239,6 +241,12 @@ class H(BaseHTTPRequestHandler):
             # 既有 MR:feat/existing → develop;查別的 target_branch 時不算
             if q.get("state") == ["opened"] and q.get("source_branch") == ["feat/existing"] and q.get("target_branch", ["develop"]) == ["develop"]:
                 return self.send(200, [{"iid": 5, "web_url": f"{WEB}/-/merge_requests/5"}])
+            if q.get("state") == ["opened"] and "source_branch" not in q:
+                tb = q.get("target_branch", [""])[0]
+                if tb == "feat/depq":  # 查相依 MR 失敗
+                    return self.send(500, {"message": "500 Internal Server Error"})
+                if tb == "feat/stacked":  # 還有以 feat/stacked 為目標的 MR !41
+                    return self.send(200, [{"iid": 41}])
             return self.send(200, [])
         if rest.startswith("repository/branches/"):
             b = unquote(rest[len("repository/branches/"):])

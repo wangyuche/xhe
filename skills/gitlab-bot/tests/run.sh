@@ -252,7 +252,7 @@ echo '{"default_branch": "main"}' > "$TMP/scenario.json"; : > "$TMP/req.log"
 bash "$BOT" merge 27 --sha "$A40" >/dev/null 2>"$TMP/err"; rc=$?
 check "develop(不是預設分支的長期分支)→ main:送 false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody 27)' >/dev/null && grep -q 'develop 是預設 / 長期分支' '$TMP/err'"
 echo '{}' > "$TMP/scenario.json"
-for t in "30 release/x 是預設 / 長期分支" "28 feat/prot 是受保護分支" "29 查不到來源分支 feat/err 是否受保護"; do
+for t in "30 release/x 是預設 / 長期分支" "28 feat/prot 是受保護分支" "29 查不到來源分支 feat/err 是否受保護" "31 還有以 feat/stacked 為目標的 open MR(!41)" "32 查不到以 feat/depq 為目標的 MR"; do
   set -- $t; iid=$1; shift; msg="$*"; : > "$TMP/req.log"
   bash "$BOT" merge "$iid" --sha "$A40" >/dev/null 2>"$TMP/err"; rc=$?
   check "merge !$iid($msg)送 should_remove_source_branch:false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody "$iid")' >/dev/null && grep -qF '$msg' '$TMP/err'"

@@ -163,6 +163,12 @@ OUT=$(bash "$BOT" --repo o/r merge 38 --sha "$A40" 2>"$TMP/m.err"); RC=$?
 check "查分支失敗不刪" bash -c "[ $RC -eq 0 ] && [ ! -s '$DLOG' ] && grep -q '查不到遠端分支 feat/qerr 的狀態(HTTP 500' '$TMP/m.err'"
 OUT=$(bash "$BOT" --repo o/r merge 39 --sha "$A40" 2>"$TMP/m.err"); RC=$?
 check "DELETE 422 但再查 404 → 已不存在" bash -c "[ $RC -eq 0 ] && grep -q 'already gone: feat/race' '$TMP/m.err' && ! grep -q 警告 '$TMP/m.err'"
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 40 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "還有以它為 base 的 open PR 時不刪遠端" bash -c "[ $RC -eq 0 ] && [ ! -s '$DLOG' ] && grep -q 'open PR(#41)' '$TMP/m.err'"
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 41 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "查相依 PR 失敗時不刪遠端" bash -c "[ $RC -eq 0 ] && [ ! -s '$DLOG' ] && grep -q '查不到以 feat/depq 為 base 的 PR(HTTP 500)' '$TMP/m.err'"
 
 # 本機分支:暫存 repo,PR 30 的 head SHA / ref 動態指定
 LR="$TMP/lrepo"; GE=(env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t)

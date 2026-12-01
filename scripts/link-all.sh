@@ -28,13 +28,28 @@ REPO=$(cd "$(dirname "$0")/.." && pwd -P)
 DEST=${CLAUDE_HOME:-$HOME/.claude}
 created=0 ok=0 bad=0 pruned=0
 
+# into_repo <連結>:斷掉的連結的目標是否在這個 repo 裡(目標不存在,用上層目錄轉實體路徑判斷)
+into_repo() {
+  local t tp td
+  t=$(readlink "$1")
+  [[ $t == /* ]] && tp=$t || tp=$(dirname "$1")/$t
+  td=$(realpath "$(dirname "$tp")" 2>/dev/null || true)
+  [[ -n $td && $td/ == "$REPO"/* ]]
+}
+
 # link <來源絕對路徑> <目標路徑>
 link() {
   local src=$1 dst=$2 cur
   if [[ -L $dst ]]; then
+    # 斷掉、指向這個 repo 的連結已在上面的檢查計過(或已被 --prune 刪除),這裡不重複計
+    if [[ ! -e $dst ]] && into_repo "$dst"; then return; fi
     cur=$(readlink "$dst")
     # 比對實體路徑:經 symlink 路徑或相對路徑建立、但指向同一處的連結都算正確
-    if [[ $cur == "$src" || ( -e $dst && $(realpath "$dst") == $(realpath "$src") ) ]]; then ok=$((ok + 1)); return; fi
+    if [[ $cur == "$src" || ( -e $dst && "$(realpath "$dst")" == "$(realpath "$src")" ) ]]; then ok=$((ok + 1)); return; fi
+    if [[ $dst == "$DEST/CLAUDE.md" ]]; then
+      echo "提醒:$dst 連到 $cur(你自己管理的版本),沒有連到 xhe;要改用 xhe 的版本,先把內容合併進 $src,再移走 $dst 並重跑" >&2
+      return
+    fi
     echo "衝突:$dst 已連到 $cur(預期 $src),不動" >&2; bad=$((bad + 1)); return
   fi
   if [[ -e $dst ]]; then
@@ -54,6 +69,17 @@ link() {
 }
 
 shopt -s nullglob
+# 先處理指向這個 repo 但目標已不存在的連結(例如 agent 改名或刪除後留下的);--prune 刪掉後,下面會重新建立正確的連結
+for l in "$DEST"/agents/* "$DEST"/skills/*; do
+  [[ -L $l && ! -e $l ]] || continue
+  if into_repo "$l"; then
+    if [[ $PRUNE -eq 1 && $CHECK -eq 0 ]]; then rm -- "$l"; echo "已刪除斷掉的連結:$l"; pruned=$((pruned + 1))
+    else echo "斷掉的連結:$l → $(readlink "$l")(加 --prune 刪除)" >&2; bad=$((bad + 1)); fi
+  else
+    echo "斷掉的連結(不是指向 xhe,不動):$l → $(readlink "$l")" >&2
+  fi
+done
+
 for f in "$REPO"/agents/*.md; do
   link "$f" "$DEST/agents/$(basename "$f")"
 done
@@ -64,20 +90,6 @@ for d in "$REPO"/skills/*/; do
 done
 [[ -f $REPO/global/CLAUDE.md ]] && link "$REPO/global/CLAUDE.md" "$DEST/CLAUDE.md"
 
-# 指向這個 repo 但目標已不存在的連結(例如 agent 改名或刪除後留下的)
-for l in "$DEST"/agents/* "$DEST"/skills/*; do
-  [[ -L $l && ! -e $l ]] || continue
-  t=$(readlink "$l")
-  # 目標本身不存在,用它的上層目錄轉成實體路徑判斷是否在這個 repo 裡(相對路徑以連結所在目錄為基準)
-  [[ $t == /* ]] && tp=$t || tp=$(dirname "$l")/$t
-  td=$(realpath "$(dirname "$tp")" 2>/dev/null || true)
-  case $td/ in
-    "$REPO"/*)
-      if [[ $PRUNE -eq 1 && $CHECK -eq 0 ]]; then rm -- "$l"; echo "已刪除斷掉的連結:$l"; pruned=$((pruned + 1))
-      else echo "斷掉的連結:$l → $t(加 --prune 刪除)" >&2; bad=$((bad + 1)); fi ;;
-    *) echo "斷掉的連結(不是指向 xhe,不動):$l → $t" >&2 ;;
-  esac
-done
 
 echo "連結:已存在 ${ok}、新建 ${created}、刪除 ${pruned}、待處理 ${bad}"
 [[ $bad -eq 0 ]]
