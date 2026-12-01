@@ -70,7 +70,7 @@ bash $BOT tag v1.2.3 --sha <預設分支上的完整 SHA> [-m 訊息]   # 發版
        可能落後遠端(`bash $BOT fetch` 或 `git pull`);其他情況(tip 不同、有未 commit 修改、被其他 worktree checkout)不刪並印原因。
      - 刪除結果只印到 stderr,stdout 仍是 `merged:` / `merge_commit_sha:` 兩行;刪除失敗只警告,不影響結束碼(合併已完成)。
    - MR 落後目標分支(例如修正已經合進目標分支)時 `bash $BOT rebase <iid>`:由 GitLab 伺服器 rebase(同網頁按鈕,本機不 force-push),印出新的 head SHA;之後要重新 review / 等 CI,合併時用新的 SHA。
-5. 回報:MR 網址、review 結論、merge commit SHA。使用者沒授權自動合併時,停在第 3 步回報即可。
+5. 回報:MR 網址、review 結論、merge commit SHA、分支刪除結果(遠端與本機,含沒刪的原因;切回預設分支時提醒更新本機預設分支)。使用者沒授權自動合併時,停在第 3 步回報即可。
 
 ## 自我測試
 

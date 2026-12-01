@@ -265,7 +265,7 @@ check "遠端分支沒被刪時只警告,merge 仍結束碼 0" bash -c "[ $rc -e
 LB="$TMP/lb"; GC=(-c user.name=t -c user.email=t@t)
 LBR=feat/lb
 mklb() {  # mklb:重建暫存 repo,develop 與 $LBR 兩個分支,目前在 develop;印 $LBR 的 SHA
-  rm -rf "$LB" "$LB-wt"; git init -q -b develop "$LB"
+  rm -rf "$LB" "$LB-wt"; { git init -q -b develop "$LB" 2>/dev/null || { git init -q "$LB" && git -C "$LB" symbolic-ref HEAD refs/heads/develop; }; }
   git -C "$LB" remote add origin https://gitlab.example.test/grp/proj.git
   git -C "$LB" "${GC[@]}" commit -q --allow-empty -m base
   git -C "$LB" switch -q -c "$LBR"; git -C "$LB" "${GC[@]}" commit -q --allow-empty -m feat

@@ -554,6 +554,11 @@ delete_merged_branch() {
 
   # 本機:只刪 tip 等於 review 過的 SHA 的同名分支(確保沒有未合併的本機 commit)
   git rev-parse --git-dir >/dev/null 2>&1 || return 0
+  # 目前目錄的 origin 必須就是 $REPO(用 --repo 指定別的 repo 時,不動目前目錄的本機分支)
+  local here_repo; here_repo=$(parse_repo "$(git remote get-url origin 2>/dev/null)") || here_repo=""
+  if [[ $(printf '%s' "$here_repo" | tr '[:upper:]' '[:lower:]') != "$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')" ]]; then
+    echo "bot.sh: 目前目錄的 origin(${here_repo:-無法辨識})不是 $REPO,不刪本機分支 $ref" >&2; return 0
+  fi
   local tip; tip=$(git rev-parse -q --verify "refs/heads/$ref^{commit}" 2>/dev/null) || return 0
   if [[ $tip != "$sha" ]]; then
     echo "bot.sh: 不刪本機分支 $ref:tip ${tip:0:12} 不是 review 過的 ${sha:0:12}(可能有未合併的本機 commit)" >&2; return 0

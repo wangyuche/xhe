@@ -174,6 +174,7 @@ check "查相依 PR 失敗時不刪遠端" bash -c "[ $RC -eq 0 ] && [ ! -s '$DL
 LR="$TMP/lrepo"; GE=(env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t)
 git init -q -b develop "$LR" 2>/dev/null || { git init -q "$LR" && git -C "$LR" symbolic-ref HEAD refs/heads/develop; }
 "${GE[@]}" git -C "$LR" commit -q --allow-empty -m base
+git -C "$LR" remote add origin https://github.com/o/r.git   # 本機分支只在 origin 等於 --repo 時才刪
 newbr() {   # newbr <分支>:從 develop 開分支並加一個 commit,印出 tip
   git -C "$LR" branch -f "$1" develop
   local tree; tree=$(git -C "$LR" rev-parse "develop^{tree}")
@@ -188,6 +189,12 @@ OUT=$(lmerge "$S"); RC=$?
 check "本機:未 checkout 的分支預設刪除" bash -c "[ $RC -eq 0 ] && [ '$OUT' = '$B40' ] && ! git -C '$LR' rev-parse -q --verify refs/heads/feat/l1 >/dev/null"
 check "本機:同時刪遠端" grep -qx 'feat/l1' "$DLOG"
 check "本機:stderr 印 deleted local branch" grep -qx 'deleted local branch: feat/l1' "$TMP/m.err"
+
+S=$(newbr feat/lo); pr30 "$S" feat/lo
+git -C "$LR" remote set-url origin https://github.com/someone/fork.git
+OUT=$(lmerge "$S"); RC=$?
+git -C "$LR" remote set-url origin https://github.com/o/r.git
+check "本機:目前目錄的 origin 不是 --repo 時不刪本機分支" bash -c "[ $RC -eq 0 ] && git -C '$LR' rev-parse -q --verify refs/heads/feat/lo >/dev/null && grep -q 'origin(someone/fork)不是 o/r' '$TMP/m.err'"
 
 S=$(newbr feat/l2); pr30 "$S" feat/l2; : > "$DLOG"
 OUT=$(lmerge "$S" --keep-branch); RC=$?

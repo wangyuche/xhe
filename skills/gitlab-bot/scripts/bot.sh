@@ -85,7 +85,8 @@ TOKEN=$(get_token)
 # api <METHOD> <路徑> [JSON body]:token 經 stdin 傳給 curl,不出現在指令列;失敗印 GitLab 訊息
 api() {
   local method=$1 path=$2 body=${3-} out=$SCRATCH/resp code
-  # 逾時:連線 10 秒、整個請求預設 60 秒;合併 PUT 由呼叫端設 API_MAX_TIME 放寬(大 repo 合併可能更久)
+  # 逾時:連線 10 秒、整個請求預設 60 秒;合併 PUT 設 API_MAX_TIME=0(curl 的 0 = 不設上限),
+  # 因為逾時中斷時伺服器可能仍會完成合併,誤報失敗比等久更糟
   local args=(-q -sS --connect-timeout 10 --max-time "${API_MAX_TIME:-60}" -o "$out" -w '%{http_code}' -X "$method" -H @- "$API$path")
   [[ -n $body ]] && args+=(-H 'Content-Type: application/json' --data-binary "$body")
   : >"$out"   # 空回應時 curl 不會截斷,先清空,避免讀到上一個呼叫的內容
@@ -477,7 +478,7 @@ case $cmd in
       else rm_src=true
       fi
     fi
-    r=$(API_MAX_TIME=600 api PUT "/projects/$PID_ENC/merge_requests/$iid/merge" \
+    r=$(API_MAX_TIME=0 api PUT "/projects/$PID_ENC/merge_requests/$iid/merge" \
           "$(jq -n --arg s "$sha" --argjson rm "$rm_src" '{sha:$s, should_remove_source_branch:$rm}')")
     jq -r '"merged: \(.web_url)\nmerge_commit_sha: \(.merge_commit_sha // .squash_commit_sha // "(fast-forward)")"' <<<"$r"
     # 以下只是清理:合併已完成,任何失敗只在 stderr 警告,不改變結束碼
@@ -495,7 +496,10 @@ case $cmd in
         *) echo "bot.sh: 警告:無法確認遠端來源分支 $src 是否已刪除(HTTP $code)" >&2 ;;
       esac
     fi
-    [[ $KEEP == 0 && -n $src ]] && delete_local_branch "$src" "$def" || true ;;
+    if [[ $KEEP == 0 && -n $src ]]; then
+      if [[ -n $def ]]; then delete_local_branch "$src" "$def"
+      else echo "bot.sh: 查不到預設分支,不刪本機分支 $src(請自行確認後刪除)" >&2; fi
+    fi ;;
   jobs)
     [[ $# -eq 1 && $1 =~ ^[0-9]+$ ]] || die "用法:bot.sh jobs <pipeline id>"
     api GET "/projects/$PID_ENC/pipelines/$1/jobs?per_page=100&include_retried=false" \
