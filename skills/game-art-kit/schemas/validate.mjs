@@ -13,7 +13,9 @@
 import { readFileSync, existsSync, statSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stemHits, planSources } from '../scripts/stems.mjs';
+// stems.mjs 只有 plan 驗證要用:動態載入。stack-pixi 只把 validate.mjs 與兩個 schema 複製進遊戲專案,那裡沒有 stems.mjs,needs / assets 驗證不能因此壞掉
+let stemsMod = null;
+try { stemsMod = await import('../scripts/stems.mjs'); } catch { stemsMod = null; }
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const KNOWN = new Set(['$comment', 'type', 'const', 'enum', 'pattern', 'minLength', 'minimum', 'maximum', 'exclusiveMinimum', 'minItems', 'maxItems',
@@ -142,7 +144,7 @@ function semanticItem(kind, a, i, root, errs) {
 }
 
 export function isLocalUrl(u) {
-  let h; try { h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, ''); } catch { return false; }
+  let h; try { h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, ''); } catch { return false; }
   if (h === 'localhost' || h === '0.0.0.0' || h === '::1' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
   // 內網常見的網域尾碼與單段主機名(例如 http://nas:8080/)
   if (/\.(localhost|local|lan|internal|intranet|corp|home|home\.arpa|localdomain|private)$/.test(h)) return true;
@@ -157,6 +159,8 @@ export function isLocalUrl(u) {
 const RATIO = { square: 1, portrait: 2 / 3, landscape: 3 / 2 };
 // 素材改風格 plan 的語意檢查與原檔名詞幹比對
 function planSemantic(obj, inventory, errs) {
+  if (!stemsMod) { errs.push('plan 驗證需要 game-art-kit 的 scripts/stems.mjs(請從 game-art-kit/schemas 執行 validate.mjs)'); return; }
+  const { stemHits, planSources } = stemsMod;
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
   const items = Array.isArray(obj.items) ? obj.items : [];
   items.forEach((a, i) => {

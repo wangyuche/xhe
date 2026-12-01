@@ -103,8 +103,9 @@ function projectBudget(art, file, limit) {
   if (resolve(file) !== want) die(`--budget 要是專案層級的 art/restyle/budget.json(收到 ${file})`);
   const read = () => {
     if (!existsSync(want)) return { used: 0, limit, runs: [] };
-    let b; try { b = JSON.parse(readFileSync(want, 'utf8')); } catch { throw new BudgetError(`累計檔 ${want} 壞了(不是 JSON);不要猜,請檢查`); }
-    if (!Number.isInteger(b.used) || !Array.isArray(b.runs)) throw new BudgetError(`累計檔 ${want} 格式不對(要有 used、runs)`);
+    // 壞檔是要人修的錯誤(結束碼 2),不是張數用完(結束碼 6)
+    let b; try { b = JSON.parse(readFileSync(want, 'utf8')); } catch { die(`累計檔 ${want} 壞了(不是 JSON);不要猜,請檢查`); }
+    if (!Number.isInteger(b.used) || !Array.isArray(b.runs)) die(`累計檔 ${want} 格式不對(要有 used、runs)`);
     return b;
   };
   read();
@@ -296,7 +297,7 @@ export function audit({ art: artArg, plan: planPath, allowMissing = false }) {
   return res;
 }
 
-export function cleanup({ stage, item, tmp }) {
+export function cleanup({ stage, item, tmp, art: artArg }) {
   if (!stage && !tmp) die('用法:cleanup --stage <art/out/<日期>-restyle/stage> [--item <id>] 和 / 或 --tmp <$TMPDIR/game-art-kit/…>');
   if (item && !stage) die('--item 要搭配 --stage');
   const removed = [];
@@ -305,6 +306,9 @@ export function cleanup({ stage, item, tmp }) {
     const parts = s.split(sep), i = parts.lastIndexOf('stage');
     // 允許 stage 本身或底下:…/out/<x>-restyle/stage[/…]
     if (i < 2 || !/-restyle$/.test(parts[i - 1]) || parts[i - 2] !== 'out') die(`--stage 只能是 art/out/*-restyle/stage 底下的路徑(收到 ${stage})`);
+    // 必須在這個專案的 art/out 底下(--art 預設 = 目前目錄的 art/)
+    const artOut = real(join(artArg ?? 'art', 'out'));
+    if (parts.slice(0, i - 1).join(sep) !== artOut) die(`--stage 不在這個專案的 ${artOut} 底下(收到 ${stage});用 --art 指定專案的 art/`);
     if (existsSync(s)) {
       if (item) {
         if (!/^[a-z0-9]+(\.[a-z0-9-]+)+$/.test(item)) die(`--item ${item} 不合規`);
@@ -348,7 +352,7 @@ if (isMain) {
     else if (cmd === 'pick') r = pick(plan(), { trial: f.trial, repick: !!f.repick, art: f.art });
     else if (cmd === 'budget') r = budgetStatus(resolve(f.art ?? die('缺 --art')), f.limit != null ? int('limit') : undefined);
     else if (cmd === 'audit') r = audit({ art: f.art, plan: f.plan, allowMissing: f['allow-missing'] === true });
-    else if (cmd === 'cleanup') r = cleanup({ stage: f.stage, item: f.item, tmp: f.tmp });
+    else if (cmd === 'cleanup') r = cleanup({ stage: f.stage, item: f.item, tmp: f.tmp, art: f.art });
     else die('用法:restyle.mjs pending | plan-sources | needs | prompt | trial | gen | verdict | pick | budget | audit | cleanup(見檔頭)');
     console.log(JSON.stringify(r));
   } catch (e) {

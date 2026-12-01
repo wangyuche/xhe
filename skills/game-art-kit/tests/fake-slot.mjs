@@ -4,7 +4,7 @@
 //                 背景 bg_dragon_palace.png(帶 ?v=3 query,滿版)、TexturePacker JSON(frames 為 hash)symbols.json + 圖集 symbols.png
 //                 (dragon_gold.png 紅、sym_PearlHigh.png 藍,各畫兩次當滾輪上的符號)、Spine hero.atlas + hero.png(region tiger_claw;
 //                 phoenixFeather 是 rotate: true)、lantern.jpg(只有 JPEG 檔頭,fetch 讀完 body,不畫)、spark.gif(1×1)、
-//                 兩個按鈕 ui_spin_btn.png(圓形,右下)與 ui_turbo.png(方形,左下)、橫長面板 ui_panel.png(300×100,邊框 8 px、中段素色,原尺寸畫在下方中央;九宮格項目);背景與符號是放大顯示(scale < 0.75 的情況);點擊 (100,100) 後才載入並畫 after_click.png(--click 測試)
+//                 兩個按鈕 ui_spin_btn.png(圓形,右下)與 ui_turbo.png(方形,左下)、/slot/assets/sym?id=a 與 ?id=b(同路徑、query 不同的兩張 8×8)、橫長面板 ui_panel.png(300×100,邊框 8 px、中段素色,原尺寸畫在下方中央;九宮格項目);背景與符號是放大顯示(scale < 0.75 的情況);點擊 (100,100) 後才載入並畫 after_click.png(--click 測試)
 //   /adaptive/    canvas 屬性 = 視窗 × DPR(自適應),TexturePacker JSON(frames 為 array)ui.json + reel.png
 //   /redirect     302 → http://localhost:<port>/slot/(主機名不同 = 別的主網域)
 //   /noimg/       有 canvas、沒有任何圖
@@ -49,6 +49,7 @@ const load = (u) => new Promise(r => { const i = new Image(); i.onload = () => r
   const spin = await load('assets/ui_spin_btn.png'); if (spin) g.drawImage(spin, 1120, 560, 128, 128);
   const turbo = await load('assets/ui_turbo.png'); if (turbo) g.drawImage(turbo, 40, 600, 96, 96);
   const panel = await load('assets/ui_panel.png'); if (panel) g.drawImage(panel, 490, 600);
+  await load('assets/sym?id=a'); await load('assets/sym?id=b'); // 同路徑、query 不同的兩張圖
 })();
 let clicked = false; c.addEventListener('click', async (e) => { if (!clicked && Math.abs(e.clientX - 100) < 5 && Math.abs(e.clientY - 100) < 5) { clicked = true; const i = await load('assets/after_click.png'); if (i) g.drawImage(i, 80, 80, 40, 40); } });
 </script>`);
@@ -67,6 +68,7 @@ createServer((req, res) => {
   if (u.pathname === '/noimg/') return send(200, 'text/html; charset=utf-8', noimg);
   if (u.pathname === '/redirect') { res.writeHead(302, { location: `http://localhost:${port}/slot/` }); return res.end(); }
   if (u.pathname === '/favicon.ico') return send(204, 'text/plain', '');
+  if (u.pathname === '/slot/assets/sym') return send(200, 'image/png', png(8, 8, u.searchParams.get('id') === 'a' ? [10, 200, 10] : [200, 10, 200]));
   const f = files[u.pathname];
   if (f) return send(200, f[0], f[1]);
   send(404, 'text/plain', 'not found');

@@ -115,6 +115,7 @@ for (const [group, list] of groups) {
       }
       Object.assign(e, { width: a.width, height: a.height, density: a.density, anchor: a.anchor });
       if (a.nineSlice) { e.nineSlice = a.nineSlice; e.nineSlice1x = a.nineSlice1x; } // 顯示 px 與貼圖單位(1x px)
+      if (a.stretchTo) e.stretchTo = a.stretchTo; // 九宮格預設拉伸到的顯示尺寸(素材改風格:交付的是生成比例的小版本)
       if (a.frames) e.frames = a.frames; // 貼圖單位 = 1x px(0.5x 檔名 @0.5x,Pixi 依此換算)
     } else {
       for (const f of a.files) {

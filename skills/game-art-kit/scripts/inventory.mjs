@@ -205,7 +205,8 @@ function onEvent(m) {
     if (p.encodedDataLength > 64 * 1024 * 1024) return;
     bodyJobs.push(send('Network.getResponseBody', { requestId: p.requestId }).then((b) => {
       const buf = Buffer.from(b.body, b.base64Encoded ? 'base64' : 'utf8');
-      const key = stripQuery(r.url);
+      // 以完整網址(含 query,去掉 #)為鍵:/img?id=wild 與 /img?id=scatter 是不同的圖;輸出時才去掉 query
+      let key = r.url; try { const x = new URL(r.url); x.hash = ''; key = x.href; } catch { /* */ }
       if (!bodies.has(key)) bodies.set(key, { buf, mime: r.mime, kind: isImg ? 'image' : 'text' });
     }).catch((e) => { result.errors.push(`body: ${stripQuery(r.url)}:${e.message}`); }));
   } else if (m.method === 'Page.loadEventFired') loaded = true;
@@ -268,7 +269,7 @@ function collect() {
     const info = imageInfo(b.buf); if (!info) continue;
     const sha256 = createHash('sha256').update(b.buf).digest('hex');
     if (seen.has(sha256)) continue; seen.add(sha256);
-    const im = { url: u, mime: b.mime, bytes: b.buf.length, format: info.format, width: info.width, height: info.height, sha256 };
+    const im = { url: stripQuery(u), mime: b.mime, bytes: b.buf.length, format: info.format, width: info.width, height: info.height, sha256 };
     if (info.format === 'png') { try { im.pixel_sha256 = pixelHash(decodePng(b.buf)); } catch { /* interlace 等不支援 */ } }
     result.images.push(im);
   }
@@ -276,10 +277,11 @@ function collect() {
     if (b.kind !== 'text') continue;
     const text = b.buf.toString('utf8');
     let found = [];
-    if (/^\s*[{[]/.test(text)) { try { found = texturePacker(JSON.parse(text), u); } catch { /* 不是圖集 JSON */ } }
-    else if (looksSpine(u, text)) found = spineAtlas(text, u);
+    const su = stripQuery(u);
+    if (/^\s*[{[]/.test(text)) { try { found = texturePacker(JSON.parse(text), su); } catch { /* 不是圖集 JSON */ } }
+    else if (looksSpine(su, text)) found = spineAtlas(text, su);
     for (const a of found) {
-      const page = a.image ? bodies.get(a.image) : null;
+      const page = a.image ? (bodies.get(a.image) ?? [...bodies].find(([k, v]) => v.kind === 'image' && stripQuery(k) === a.image)?.[1] ?? null) : null;
       let img = null; if (page && imageInfo(page.buf)?.format === 'png') { try { img = decodePng(page.buf); } catch { img = null; } }
       a.image_loaded = !!page;
       for (const f of a.frames) {

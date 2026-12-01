@@ -7,7 +7,7 @@
 //                                                           → 填參數、送出、輪詢、下載 PNG / 音訊、刪除 history,印出結果 JSON;拒絕 Save* 與雲端 API 節點
 //   node comfy.mjs pngsize <圖檔>                           → {"width":…,"height":…}
 //   node comfy.mjs scrub-check <目錄> [--paths]             → 產出不含 ComfyUI 位址 / 私有 IP(--paths 另查 $HOME、/Users/、/home/、generated_images);找到就結束碼 1;
-//                                                           目錄不存在時印 missing: true 與 hits=0、結束碼 0
+//                                                           目錄不存在 → 結束碼 2;加 --allow-missing 才印 missing: true 與 hits=0、結束碼 0
 // 共同參數:--url <位址> 臨時覆寫。位址優先序:--url > 環境變數 COMFYUI_URL > ~/.config/game-art-kit/config 的 COMFYUI_URL=。
 // 位址只印到 stderr / 終端機,不寫進任何產出檔案。
 // 結束碼:0 成功;1 一般錯誤 / scrub 找到位址;2 用法或參數錯誤;3 ComfyUI 回報錯誤;4 逾時;5 連不上。

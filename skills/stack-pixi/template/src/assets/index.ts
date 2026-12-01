@@ -16,6 +16,7 @@ export interface ManifestEntry {
   density?: number;
   nineSlice?: [number, number, number, number];
   nineSlice1x?: [number, number, number, number];
+  stretchTo?: [number, number];
   frames?: { count: number; fps: number; frameWidth: number; frameHeight: number; columns: number };
   files: Record<string, string>; // 例如 { "1x.avif": "hero@1x.avif", "1x.png": …, "0.5x.avif": …, "ogg": …, "m4a": … }
 }
@@ -146,7 +147,7 @@ export const audioSrc = (group: string, id: string): { ogg: string; m4a: string 
 
 /**
  * 九宮格:NineSliceSprite 的邊界是貼圖單位(1x px),所以用 nineSlice1x 與 1x 尺寸建立,再縮放 1/density 回到顯示尺寸。
- * width / height 是要顯示的大小(設計座標);沒給用 manifest 的顯示尺寸。
+ * width / height 是要顯示的大小(設計座標);沒給用 manifest 的 stretchTo(有的話),再沒有用顯示尺寸。
  */
 export function nineSlice(group: string, id: string, width?: number, height?: number): NineSliceSprite | undefined {
   const e = entry(group, id);
@@ -155,7 +156,7 @@ export function nineSlice(group: string, id: string, width?: number, height?: nu
   const d = e.density ?? 1;
   const [top, right, bottom, left] = e.nineSlice1x;
   const s = new NineSliceSprite({ texture: tex, leftWidth: left, topHeight: top, rightWidth: right, bottomHeight: bottom,
-    width: (width ?? e.width!) * d, height: (height ?? e.height!) * d });
+    width: (width ?? e.stretchTo?.[0] ?? e.width!) * d, height: (height ?? e.stretchTo?.[1] ?? e.height!) * d });
   s.scale.set(1 / d);
   return s;
 }
