@@ -165,7 +165,11 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   } });
   if (r.spawnError) { dropPlaceholder(); try { update({ status: `跑不了 codex:${r.spawnError.code ?? ''}`, file: null }); } catch { /* */ } die(`跑不了 codex:${r.spawnError.message}`, 3); }
   const patch = { thread: r.thread, reply: r.reply, usage: r.usage, violations: r.violations, status: r.status ?? '失敗', thread_cleaned: r.cleaned };
-  if (r.code === 0) { renameSync(part, join(outDir, file)); patch.images = r.images; patch.sha256 = r.sha256; }
+  if (r.code === 0) {
+    try { renameSync(part, join(outDir, file)); }
+    catch (e) { dropPlaceholder(); try { update({ ...patch, status: `抄圖失敗:${e.code ?? e.message}`, file: null, ...(kind === 'item' ? { n: null } : {}) }); } catch { /* */ } die(`Codex 出圖了,但存檔失敗(已算 1 張):${e.message}`, 3); }
+    patch.images = r.images; patch.sha256 = r.sha256;
+  }
   else { dropPlaceholder(); patch.file = null; if (kind === 'item') patch.n = null; }
   if (r.code === 3) patch.errors = r.errors;
   let manifest_warning;
@@ -195,6 +199,8 @@ export async function gen(planPath, { item: id, ref, outDir, budget, limit, run,
   const text = itemPrompt(plan, style, item);
   const anchor_sha = fileSha16(anchor), subject_sha = contentSha(item, style, plan);
   const st = itemState(allEntries(art), item, anchor_sha, redo, style, plan);
+  // 有還沒判定的新圖:不記帳、不送出,交回那張讓 agent 先看圖寫 verdict
+  if (st.undecided) return { ok: true, undecided: true, reason: st.reason, id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file) };
   if (st.skip) return { ok: true, skipped: true, reason: st.reason, id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file) };
   const same = st.generated;
   if (same >= 3) die(`${id} 在相同的 anchor 與 subject 下已生成 ${same} 次(首次 + 重出 2 次):不再送出,記失敗`, 5, { ok: false, id, generated: same });
@@ -238,14 +244,15 @@ export function pendingItems(planPath, { art: artArg, redo = [] }) {
   // style.json 存在就用和 gen 相同的 loadStyle(壞掉 / style 空白一樣報錯),估算才不會和 gen 不一致
   // 只拿 style.json 算雜湊:壞掉的 JSON 照樣報錯(和 gen 一致),style 還是空的(pick 後還沒寫)不報錯,輸出 style_empty 提醒
   const styleFile = join(art, 'restyle', 'style.json'); const style = existsSync(styleFile) ? readJson(styleFile, 'style.json') : null;
-  const entries = allEntries(art), todo = [], skipped = [], blocked = [];
+  const entries = allEntries(art), todo = [], skipped = [], blocked = [], undecided = [];
   for (const item of plan.items) {
     const st = itemState(entries, item, anchor_sha, redo.includes(item.id), style, plan);
     if (st.skip) skipped.push(item.id);
+    else if (st.undecided) undecided.push({ id: item.id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file) });
     else if (st.blocked) blocked.push({ id: item.id, generated: st.generated });
     else todo.push({ id: item.id, reason: st.reason });
   }
-  return { ok: true, anchor: !!anchor_sha, count: todo.length, items: todo, skipped, blocked, ...(anchor_sha ? {} : { note: '還沒有 anchor.png:要先 pick 選定試作' }), ...(style && !style.style ? { style_empty: true } : {}) };
+  return { ok: true, anchor: !!anchor_sha, count: todo.length, items: todo, skipped, blocked, undecided, ...(anchor_sha ? {} : { note: '還沒有 anchor.png:要先 pick 選定試作' }), ...(style && !style.style ? { style_empty: true } : {}) };
 }
 
 // ---------- 其他子命令 ----------
@@ -267,6 +274,7 @@ export function needs(planPath, { out, art: artArg }) {
 
 export function verdict({ outDir, item, n, value }) {
   if (!['accepted', 'rejected'].includes(value)) die('最後一個參數要是 accepted 或 rejected');
+  if (!/-restyle$/.test(basename(resolve(outDir)))) die(`--out-dir 要是 art/out/<日期>-restyle(收到 ${outDir})`);
   const manifest = join(resolve(outDir), 'manifest.json');
   if (!existsSync(manifest)) die(`${manifest} 不存在`);
   let found = 0;

@@ -288,7 +288,10 @@ function collect() {
     else if (looksSpine(stripQuery(u), text)) found = spineAtlas(text, u);
     for (const a of found) {
       // 先用含 query 的完整網址找(symbols.png?v=1 與 ?v=2 是不同的頁);找不到才退回去掉 query 的比對
-      const page = a.image ? (bodies.get(a.image_key) ?? bodies.get(a.image) ?? [...bodies].find(([k, v]) => v.kind === 'image' && stripQuery(k) === a.image)?.[1] ?? null) : null;
+      // 圖集 JSON 帶的 query(例如 ?v=2)也試著套到圖片網址;都找不到時,去掉 query 後相同的若有多個版本就不猜(不算 frame 雜湊)
+      const withJsonQuery = (() => { try { const j = new URL(u), x = new URL(a.image_key); if (!x.search && j.search) { x.search = j.search; return x.href; } } catch { /* */ } return null; })();
+      const sameStripped = [...bodies].filter(([k, v]) => v.kind === 'image' && stripQuery(k) === a.image);
+      const page = a.image ? (bodies.get(a.image_key) ?? (withJsonQuery && bodies.get(withJsonQuery)) ?? (sameStripped.length === 1 ? sameStripped[0][1] : null) ?? null) : null;
       let img = null; if (page && imageInfo(page.buf)?.format === 'png') { try { img = decodePng(page.buf); } catch { img = null; } }
       a.image_loaded = !!page;
       for (const f of a.frames) {
