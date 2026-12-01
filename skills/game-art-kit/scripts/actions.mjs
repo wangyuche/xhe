@@ -14,14 +14,13 @@
 //   node actions.mjs sheet  --out <sheet.png> <底圖> <候選>... [--tile 360] [--cols N]   候選對照表(左上 = 底圖,其餘照參數順序)
 // 結束碼:0 成功;2 用法 / 設定錯誤 / 不是 ChatGPT 登入;3 Codex 沒出圖(印 error 事件;"quota":true = 額度 / 用量上限,要停止);4 逾時(已殺整個程序群組);
 //        6 超過張數上限(沒送出);7 Codex 用了白名單以外的工具(不採用,停止剩下的動作)。
-import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync, readdirSync, statSync, copyFileSync, realpathSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync, statSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join, resolve, basename, sep } from 'node:path';
-import { tmpdir, homedir } from 'node:os';
+import { dirname, join, resolve, basename } from 'node:path';
 import { decodePng, encodePng, blank, resample } from './sprite.mjs';
 import { openBudget, BudgetError, appendJsonItem } from './budget.mjs';
+import { codexImage, loginMode, CodexMissing, NOT_CHATGPT } from './codex.mjs';
+export { ALLOWED_ITEMS, redactSecrets, scrubPaths, parseEvents, loginMode } from './codex.mjs';
 
 class Fail extends Error { constructor(m, c = 2, extra) { super(m); this.code = c; this.extra = extra; } }
 const die = (m, c = 2, extra) => { throw new Fail(m, c, extra); };
@@ -29,12 +28,6 @@ const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = JSON.parse(readFileSync(join(KIT, 'templates', 'character-actions.json'), 'utf8'));
 const load = (f) => { let b; try { b = readFileSync(f); } catch (e) { die(`讀不到 ${f}:${e.message}`); } return decodePng(b); };
 const save = (f, img) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, encodePng(img)); };
-export const ALLOWED_ITEMS = new Set(['agent_message', 'reasoning', 'todo_list', 'error']); // 不是工具的 item(規劃清單、錯誤訊息)
-// 出圖工具本身(實測 codex 0.172 不會出現在事件裡;之後的版本若發出 image_generation 類 item 也算允許)
-const allowedItem = (t) => ALLOWED_ITEMS.has(t) || /^image_gen/.test(String(t));
-// 違規事件只記類型與指令,不記指令輸出(輸出可能含金鑰);再遮蔽常見金鑰樣式
-export const redactSecrets = (s) => String(s ?? '').replace(/(sk[-_][A-Za-z0-9_-]{6})[A-Za-z0-9_-]+/g, '$1…').replace(/((?:xi-)?api[-_]?key|token|secret|password|authorization)(["']?\s*[=:]\s*["']?)[^\s"',]+/gi, '$1$2<redacted>').replace(/\b[0-9a-f]{32,}\b/gi, '<hex>');
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODEX_TASK = `Generate exactly one image with your built-in image generation tool. Do not draw it with code and do not edit the attached image with scripts.
 Do not run any commands, do not read, save, copy or change any file, do not search the web: just generate the image, then reply with only the word "done".
 The attached image is the reference (model sheet). Follow the instructions below exactly.
@@ -65,67 +58,6 @@ export function prompt(c, id) {
   return fill(TEMPLATE.codex, { name: c.name, features: c.features, outfit: c.outfit, body: c.body ?? '', style: c.style, hands: c.hands ?? TEMPLATE.hands, expr, pose, allowed: o.extra ? ` except ${o.extra}` : '', always });
 }
 
-// ---------- 路徑遮蔽(manifest 不留本機絕對路徑)----------
-export function scrubPaths(s, codexHome) {
-  let out = String(s ?? '');
-  if (codexHome) out = out.split(join(codexHome, 'generated_images')).join('<codex>');
-  const home = homedir(); if (home && home.length > 1) out = out.split(home).join('~');
-  return out.replace(/(^|[\s"'=(:])\/(Users|home)\/[^/\s"']+/g, '$1~');
-}
-
-// ---------- Codex ----------
-const codexExe = () => process.env.CODEX_EXE || 'codex';
-export function loginMode() {
-  const r = spawnSync(codexExe(), ['login', 'status'], { encoding: 'utf8', env: cleanEnv() });
-  if (r.error) die(`找不到 codex(${r.error.code}):安裝 Codex CLI 並用 ChatGPT 帳號登入(codex login)`);
-  const out = `${r.stdout}\n${r.stderr}`;
-  return /Logged in using ChatGPT/i.test(out) ? 'chatgpt' : /api key/i.test(out) ? 'apikey' : /not logged in/i.test(out) ? 'none' : 'unknown';
-}
-// codex 子程序只拿白名單內的環境變數(Codex 的 shell 工具關不掉:不讓它從環境讀到任何金鑰 / token);FAKE_CODEX_* 只給離線測試的假 codex
-const ENV_KEEP = /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|TMPDIR|LANG|LC_[A-Z]+|TZ|CODEX_HOME|FAKE_CODEX_[A-Z]+|HTTPS?_PROXY|https?_proxy|NO_PROXY|no_proxy|ALL_PROXY|all_proxy|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS)$/; // 含 proxy / CA(公司網路),不含任何金鑰
-function cleanEnv() { return Object.fromEntries(Object.entries(process.env).filter(([k]) => ENV_KEEP.test(k))); }
-
-function runCodex(text, ref, timeoutSec, onAbort) {
-  const work = mkdtempSync(join(tmpdir(), 'gak-codex-')), last = join(work, 'last.txt'), cwd = join(work, 'cwd'); mkdirSync(cwd);
-  return new Promise((done) => {
-    const p = spawn(codexExe(), ['exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '-C', cwd, '--json', '-o', last, '-', '-i', ref],
-      { env: cleanEnv(), detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = '', err = '', timedOut = false;
-    // 父程序被中止(例如 Bash 逾時)時連 codex 整個程序群組一起結束,不讓它在背景繼續花額度
-    const killGroup = () => { try { process.kill(-p.pid, 'SIGTERM'); } catch { /* */ } };
-    // 中止時:殺程序群組 → 用已收到的事件找 thread id,交給呼叫端刪 thread 目錄、刪佔位檔、補一筆 manifest → 才結束
-    const onSig = (sig) => { killGroup(); try { onAbort?.(parseEvents(out).thread); } catch { /* */ } rmSync(work, { recursive: true, force: true }); process.exit(sig === 'SIGINT' ? 130 : 143); };
-    process.once('SIGTERM', onSig); process.once('SIGINT', onSig); process.once('SIGHUP', onSig);
-    p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d);
-    let killer = null;
-    const timer = setTimeout(() => { timedOut = true; try { process.kill(-p.pid, 'SIGTERM'); } catch { /* */ } killer = setTimeout(() => { try { process.kill(-p.pid, 'SIGKILL'); } catch { /* */ } }, 5000); killer.unref(); }, timeoutSec * 1000);
-    p.on('error', (e) => { clearTimeout(timer); process.removeListener('SIGTERM', onSig); process.removeListener('SIGINT', onSig); process.removeListener('SIGHUP', onSig); rmSync(work, { recursive: true, force: true }); done({ spawnError: e }); });
-    p.on('close', (code) => {
-      clearTimeout(timer); if (killer) clearTimeout(killer);
-      process.removeListener('SIGTERM', onSig); process.removeListener('SIGINT', onSig); process.removeListener('SIGHUP', onSig);
-      const reply = existsSync(last) ? readFileSync(last, 'utf8').trim() : '';
-      rmSync(work, { recursive: true, force: true });
-      done({ code, out, err, reply, timedOut });
-    });
-    p.stdin.on('error', () => { /* codex 提早結束(EPIPE):照 close 的結束碼處理,不讓整支程式掛掉 */ });
-    p.stdin.end(CODEX_TASK + text);
-  });
-}
-export function parseEvents(out) {
-  const ev = out.replace(/^﻿/, '').split('\n').filter(l => l.trim().startsWith('{')).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
-  const thread = ev.find(e => e.type === 'thread.started')?.thread_id ?? null;
-  const usage = ev.find(e => e.type === 'turn.completed')?.usage ?? null;
-  const violations = ev.filter(e => e.item && !allowedItem(e.item.type)).map(e => ({ type: e.item.type, detail: redactSecrets(String(e.item.command ?? e.item.query ?? e.item.tool ?? e.item.server ?? e.item.path ?? (Array.isArray(e.item.changes) ? e.item.changes.map(c => c.path).join(', ') : '')).slice(0, 200)) }));
-  const errors = [...new Set(ev.filter(e => e.type === 'error' || e.type === 'turn.failed').map(e => redactSecrets(e.message ?? e.error?.message ?? JSON.stringify(e).slice(0, 300))))];
-  return { thread, usage, violations, errors };
-}
-function threadDir(codexHome, thread) {
-  if (!thread || !UUID.test(thread)) return null;
-  const root = join(codexHome, 'generated_images'), dir = join(root, thread);
-  if (!existsSync(dir)) return null;
-  try { const r = realpathSync(dir), rr = realpathSync(root); return r.startsWith(rr + sep) ? r : null; } catch { return null; }
-}
-const sha = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
 const nextN = (outDir, action) => { let n = 1; while (existsSync(join(outDir, `${action}-${n}.png`))) n++; return n; };
 function appendManifest(outDir, entry) { mkdirSync(outDir, { recursive: true }); appendJsonItem(join(outDir, 'manifest.json'), entry); }
 
@@ -133,56 +65,33 @@ export async function gen(cfgFile, { action, outDir, budget, limit, run, art, ti
   const { c, basePath } = loadConfig(cfgFile, art);
   if (!existsSync(basePath)) die(`底圖 ${c.base} 不存在`);
   if (!run) die('缺 --run <派工 id>');
-  const mode = loginMode(); if (mode !== 'chatgpt') die(`codex 不是用 ChatGPT 登入(${mode}):為了只用 ChatGPT 方案額度、不走 API 計費,請改用 ChatGPT 帳號登入(codex login)`);
+  let mode; try { mode = loginMode(); } catch (e) { if (e instanceof CodexMissing) die(e.message); throw e; }
+  if (mode !== 'chatgpt') die(NOT_CHATGPT(mode));
   const text = prompt(c, action);
   const b = openBudget(budget, limit, '張');
   const used = b.reserve(1, `codex ${action}`); // 送出前先記;超過上限丟 BudgetError(結束碼 6)
-  const codexHome = process.env.CODEX_HOME || join(homedir(), '.codex');
   // 先佔好檔名(wx 獨佔建立),同一個動作平行出圖不會撞號;沒出圖就刪掉佔位檔
   mkdirSync(outDir, { recursive: true });
   let n = nextN(outDir, action);
   for (;; n++) { try { writeFileSync(join(outDir, `${action}-${n}.png`), '', { flag: 'wx' }); break; } catch (e) { if (e.code !== 'EEXIST') throw e; } }
-  // 被中止(Ctrl-C / Bash 逾時)時刪掉佔位檔,不留 0 位元組的圖
-  const genRoot = join(codexHome, 'generated_images');
-  const before = new Set(existsSync(genRoot) ? readdirSync(genRoot) : []);
-  const r = await runCodex(text, basePath, timeout, (thread) => {
-    rmSync(join(outDir, `${action}-${n}.png`), { force: true });
-    const d = threadDir(codexHome, thread); if (d) rmSync(d, { recursive: true, force: true });
-    try { appendManifest(outDir, { run, action, n: null, file: null, thread, thread_cleaned: !!d, status: '被中止', budget_used: used, budget_limit: limit }); } catch { /* */ }
-  });
-  if (r.spawnError) { rmSync(join(outDir, `${action}-${n}.png`), { force: true }); appendManifest(outDir, { run, action, status: `跑不了 codex:${r.spawnError.code ?? ''}`, budget_used: used, budget_limit: limit }); die(`跑不了 codex:${r.spawnError.message}`, 3); }
-  const ev = parseEvents(r.out), file = `${action}-${n}.png`;
-  // 事件裡沒有合法 thread id:不猜(平行的另一個 gen 可能剛好新增目錄),當成沒出圖,回報新增的目錄讓人檢查
-  const orphans = !ev.thread && existsSync(genRoot) ? readdirSync(genRoot).filter(x => !before.has(x)) : [];
-  const dir = threadDir(codexHome, ev.thread);
-  let made = [];
-  try { made = dir ? readdirSync(dir).filter(f => f.endsWith('.png')).map(f => join(dir, f)).sort((a, b2) => statSync(a).mtimeMs - statSync(b2).mtimeMs) : []; } catch { made = []; }
-  const entry = { run, action, n, file, prompt: text, thread: ev.thread, reply: redactSecrets(scrubPaths(r.reply, codexHome)).slice(0, 500), usage: ev.usage, violations: ev.violations.map(v => ({ type: v.type, detail: scrubPaths(v.detail, codexHome) })), budget_used: used, budget_limit: limit };
-  let status, code = 0, cleaned = false;
-  try {
-    if (ev.violations.length) { status = '不符合(Codex 用了白名單以外的工具)'; code = 7; } // 違規優先於逾時:一定要停
-    else if (r.timedOut) { status = '逾時'; code = 4; }
-    else if (!made.length) { status = '沒出圖'; code = 3; }
-    else {
-      mkdirSync(outDir, { recursive: true });
-      const src = made[made.length - 1], dst = join(outDir, file);
-      copyFileSync(src, dst);
-      if (sha(src) !== sha(dst)) { status = '抄出的圖雜湊不符(磁碟滿?)'; code = 3; ev.errors.push(status); }
-      else { status = 'ok'; entry.images = made.length; entry.sha256 = sha(dst).slice(0, 16); }
-    }
-  } finally {
-    // 不論成敗,只要 thread id 合法就刪掉 Codex 留下的圖(不留副本)
-    if (dir) { rmSync(dir, { recursive: true, force: true }); cleaned = true; }
-    entry.status = status ?? '失敗'; entry.thread_cleaned = cleaned;
-    if (status !== 'ok') { rmSync(join(outDir, file), { force: true }); entry.file = null; entry.n = null; } // 佔位檔;失敗的不佔編號,manifest 不會出現同一個檔名兩筆
-    if (code === 3) entry.errors = ev.errors.map(e => scrubPaths(e, codexHome).slice(0, 300));
-    // manifest 寫不進去(例如殘留的鎖)不能蓋掉出圖結果:改成警告
-    try { appendManifest(outDir, entry); } catch (e) { entry.manifest_warning = `manifest 沒寫進去:${e.message}`; }
-  }
-  const quota = code === 3 && ev.errors.some(e => /quota|usage limit|rate limit|limit reached|credits/i.test(e));
+  const file = `${action}-${n}.png`;
+  // 被中止(Ctrl-C / Bash 逾時)時刪掉佔位檔,不留 0 位元組的圖(thread 目錄由 codex.mjs 刪)
+  const r = await codexImage({ task: CODEX_TASK, text, ref: basePath, timeout, dst: join(outDir, file), onAbort: (thread, cleaned) => {
+    rmSync(join(outDir, file), { force: true });
+    try { appendManifest(outDir, { run, action, n: null, file: null, thread, thread_cleaned: cleaned, status: '被中止', budget_used: used, budget_limit: limit }); } catch { /* */ }
+  } });
+  if (r.spawnError) { rmSync(join(outDir, file), { force: true }); appendManifest(outDir, { run, action, status: `跑不了 codex:${r.spawnError.code ?? ''}`, budget_used: used, budget_limit: limit }); die(`跑不了 codex:${r.spawnError.message}`, 3); }
+  const { code } = r;
+  const entry = { run, action, n, file, prompt: text, thread: r.thread, reply: r.reply, usage: r.usage, violations: r.violations, budget_used: used, budget_limit: limit };
+  if (code === 0) { entry.images = r.images; entry.sha256 = r.sha256; }
+  entry.status = r.status ?? '失敗'; entry.thread_cleaned = r.cleaned;
+  if (code !== 0) { rmSync(join(outDir, file), { force: true }); entry.file = null; entry.n = null; } // 佔位檔;失敗的不佔編號,manifest 不會出現同一個檔名兩筆
+  if (code === 3) entry.errors = r.errors;
+  // manifest 寫不進去(例如殘留的鎖)不能蓋掉出圖結果:改成警告
+  try { appendManifest(outDir, entry); } catch (e) { entry.manifest_warning = `manifest 沒寫進去:${e.message}`; }
   const made_for_action = code === 0 ? readdirSync(outDir).filter(f => new RegExp(`^${action}-\\d+\\.png$`).test(f) && statSync(join(outDir, f)).size > 0).length : undefined;
-  const res = { ok: code === 0, candidates_now: made_for_action, count: c.count ?? 2, status: entry.status, manifest_warning: entry.manifest_warning, ...(orphans.length ? { unclaimed_codex_dirs: orphans } : {}), file: code === 0 ? join(outDir, file) : null, action, n, thread: ev.thread, thread_cleaned: cleaned, violations: entry.violations, errors: entry.errors, quota, budget: { used, limit } };
-  if (code) die(`${entry.status}${ev.errors.length ? ':' + ev.errors.map(e => scrubPaths(e, codexHome).slice(0, 300)).join(' / ') : ''}`, code, res);
+  const res = { ok: code === 0, candidates_now: made_for_action, count: c.count ?? 2, status: entry.status, manifest_warning: entry.manifest_warning, ...(r.orphans.length ? { unclaimed_codex_dirs: r.orphans } : {}), file: code === 0 ? join(outDir, file) : null, action, n, thread: r.thread, thread_cleaned: r.cleaned, violations: entry.violations, errors: entry.errors, quota: r.quota, budget: { used, limit } };
+  if (code) die(`${entry.status}${r.errors.length ? ':' + r.errors.join(' / ') : ''}`, code, res);
   return res;
 }
 

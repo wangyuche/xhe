@@ -24,6 +24,11 @@
 //        --key-white:輸入是白底不透明圖(白底立繪)時先做白底去背。印 {ok,errors,coverage,border,touches}(touches = 主體碰到的邊:主體被切到,換候選或重出);不通過結束碼 1。
 //   node sprite.mjs headshot <in.png> --anchor x,y,h --out <out.png> [--size 256] [--zoom 1.15] [--dx 0] [--pad l,t,r,b]
 //        依頭中心 / 頭高(0–1,原圖比例)裁方形頭像;--pad 是圖各邊另外加的像素(有的話自動平移 anchor)。
+//   node sprite.mjs slices <png> --density <d> --out <預覽.png>
+//        九宮格量測(素材改風格,fit --margin 0 的產出):中間 20% 方塊要是素色(或全透明;離中位色 > 24 的像素 ≤ 3%),
+//        從中段往四邊掃(上下邊用中間 20% 的欄、左右邊用中間 20% 的列,再擴到邊框內所有中段素色的列 / 欄,含四角花飾),連續 3 px 不是中段色的地方就是邊框內緣(貼邊的 2 px 細邊也算) → 各邊厚度(1x px,取最大);
+//        建議 nineSlice(顯示座標 [上,右,下,左])= ceil(厚度 ÷ density) + 2(餘量),nineSlice1x = nineSlice × density 四捨五入;
+//        預覽 = 圖疊在深色棋盤格上、洋紅色切線。印 {ok,errors,border1x,nineSlice,nineSlice1x,…};中段不是素色或切線放不下 → 結束碼 1(仍輸出預覽)。
 // 結束碼:0 成功;1 檢查不通過;2 用法或檔案錯誤。
 import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -407,6 +412,59 @@ export function headshot(img, { x, y, h }, { size = 256, zoom = 1.15, dx = 0, pa
   return resample(img, cx - side / 2, cy - side / 2, side, side, size, size);
 }
 
+// ---------- 九宮格量測 ----------
+export const SLICE_TOL = 24;
+export function measureSlices(img, density) {
+  if (!(density > 0 && density <= 2)) die('--density 要在 0–2');
+  const W = img.width, H = img.height, d = img.data;
+  const errs = [];
+  const bx0 = Math.floor(W * 0.4), bx1 = Math.max(bx0 + 1, Math.ceil(W * 0.6)), by0 = Math.floor(H * 0.4), by1 = Math.max(by0 + 1, Math.ceil(H * 0.6));
+  const box = []; for (let y = by0; y < by1; y++) for (let x = bx0; x < bx1; x++) box.push((y * W + x) * 4);
+  const median = (k) => { const v = box.map(o => d[o + k]).sort((a, b) => a - b); return v[v.length >> 1]; };
+  const c = [0, 1, 2, 3].map(median);
+  const match = (o) => {
+    const a = d[o + 3];
+    if (a < ALPHA_MIN && c[3] < ALPHA_MIN) return true;
+    if (Math.abs(a - c[3]) > SLICE_TOL) return false;
+    return Math.max(Math.abs(d[o] - c[0]), Math.abs(d[o + 1] - c[1]), Math.abs(d[o + 2] - c[2])) <= SLICE_TOL;
+  };
+  const off = box.filter(o => !match(o)).length / box.length;
+  if (off > 0.03) errs.push(`中段不是素色(中間 20% 有 ${(off * 100).toFixed(1)}% 像素離中位色 > ${SLICE_TOL}):中間有圖案,不能九宮格拉伸,重出`);
+  // 從中段往外掃:連續 3 px 不是中段色 → 邊框內緣(貼邊 2 px 也算);回傳從邊算起的厚度
+  // 從中間往外找不是中段色的連續段:長度 ≥ 3,或段落落在最外 4 px 內(貼邊細框、外面還有一圈底色描邊也算)→ 該段最內側就是邊框內緣
+  const scan = (len, at) => { for (let i = len >> 1; i >= 0; ) { if (match(at(i))) { i--; continue; } let run = 0; while (i - run >= 0 && !match(at(i - run))) run++; if (run >= 3 || i <= 3) return i + 1; i -= run; } return 0; };
+  const rows = [], cols = []; for (let y = by0; y < by1; y++) rows.push(y); for (let x = bx0; x < bx1; x++) cols.push(x);
+  // 中段(30%–70%)不是中段色的像素超過 3% 的列 / 欄不拿來量(和上面的素色檢查同一個容許值);
+  // 拿來量的列 / 欄,從中間往外掃時要「連續 3 px 不是中段色」才算邊框內緣,零星雜點不會被當成邊框
+  const plainRatio = (n, at) => { let off = 0; for (let i = 0; i < n; i++) if (!match(at(i))) off++; return off / Math.max(1, n) <= 0.03; };
+  const rowPlain = (y) => { const a = Math.floor(W * 0.3), b = Math.ceil(W * 0.7); return plainRatio(b - a, i => (y * W + a + i) * 4); };
+  const colPlain = (x) => { const a = Math.floor(H * 0.3), b = Math.ceil(H * 0.7); return plainRatio(b - a, i => ((a + i) * W + x) * 4); };
+  const L = (ys) => Math.max(0, ...ys.map(y => scan(W, i => (y * W + i) * 4))), R = (ys) => Math.max(0, ...ys.map(y => scan(W, i => (y * W + (W - 1 - i)) * 4)));
+  const T = (xs) => Math.max(0, ...xs.map(x => scan(H, i => (i * W + x) * 4))), B = (xs) => Math.max(0, ...xs.map(x => scan(H, i => ((H - 1 - i) * W + x) * 4)));
+  // 先用中段量邊框,再把範圍擴到邊框以內的所有列 / 欄:四角的花飾若比邊框厚(往內凸出),切線也要在它外側
+  const pRows = rows.filter(rowPlain), pCols = cols.filter(colPlain);
+  if (!pRows.length || !pCols.length) errs.push('中段每一列 / 欄都有雜點:量不到邊框,重出');
+  const l0 = L(pRows), r0 = R(pRows), t0 = T(pCols), b0 = B(pCols);
+  const range = (a, b) => { const v = []; for (let i = a; i < b; i++) v.push(i); return v; };
+  const innerRows = range(t0 + 1, H - b0 - 1).filter(rowPlain), innerCols = range(l0 + 1, W - r0 - 1).filter(colPlain);
+  const left = Math.max(l0, L(innerRows)), right = Math.max(r0, R(innerRows)), top = Math.max(t0, T(innerCols)), bottom = Math.max(b0, B(innerCols));
+  const border1x = { top, right, bottom, left };
+  const nineSlice = [top, right, bottom, left].map(t => Math.ceil(t / density - 1e-9) + 2);
+  const nineSlice1x = nineSlice.map(v => Math.round(v * density));
+  const dw = Math.round(W / density), dh = Math.round(H / density);
+  if (nineSlice[0] + nineSlice[2] >= dh || nineSlice[1] + nineSlice[3] >= dw) errs.push(`邊框太厚:nineSlice ${JSON.stringify(nineSlice)} 在顯示尺寸 ${dw}×${dh} 放不下(中段沒有可拉伸的區域)`);
+  // 預覽:深色棋盤格 + 洋紅切線(1x 座標)
+  const pv = blank(W, H), p = pv.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = (y * W + x) * 4, bg = ((x >> 3) + (y >> 3)) & 1 ? 40 : 64, a = d[o + 3] / 255;
+    for (let k = 0; k < 3; k++) p[o + k] = Math.round(d[o + k] * a + bg * (1 - a)); p[o + 3] = 255;
+  }
+  const [t1, r1, b1, l1] = nineSlice1x, lineX = [l1, W - r1], lineY = [t1, H - b1];
+  for (const lx of lineX) for (let y = 0; y < H; y++) for (const x of [lx - 1, lx]) if (x >= 0 && x < W) { const o = (y * W + x) * 4; p[o] = 255; p[o + 1] = 0; p[o + 2] = 255; }
+  for (const ly of lineY) for (let x = 0; x < W; x++) for (const y of [ly - 1, ly]) if (y >= 0 && y < H) { const o = (y * W + x) * 4; p[o] = 255; p[o + 1] = 0; p[o + 2] = 255; }
+  return { ok: errs.length === 0, errors: errs, width: W, height: H, density, display: { width: dw, height: dh }, center: c, border1x, nineSlice, nineSlice1x, preview: pv };
+}
+
 // ---------- CLI ----------
 // skill 目錄常是連結:argv[1] 保留連結路徑、import.meta.url 是實際路徑,要比 realpath
 const isMain = (() => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
@@ -476,7 +534,17 @@ if (isMain) {
       writeFileSync(out, encodePng(res));
       let cover = 0; for (let i = 3; i < res.data.length; i += 4) if (res.data[i] >= ALPHA_MIN) cover++;
       console.log(JSON.stringify({ file: out, width: res.width, height: res.height, coverage: +(cover / (res.width * res.height)).toFixed(3) }));
-    } else die('用法:sprite.mjs info | density | fit | cover | check | clean | headshot(見檔頭)');
+    } else if (cmd === 'slices') {
+      const out = flags.out ?? die('缺 --out <預覽.png>');
+      const img = load(pos[0] ?? die('用法:slices <png> --density <d> --out <預覽.png>'));
+      const dens = Number(flags.density ?? die('缺 --density'));
+      const r = measureSlices(img, dens);
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(out, encodePng(r.preview));
+      const { preview, ...rest } = r;
+      console.log(JSON.stringify({ ...rest, preview: out }));
+      process.exit(r.ok ? 0 : 1);
+    } else die('用法:sprite.mjs info | density | fit | cover | check | clean | headshot | slices(見檔頭)');
   } catch (e) {
     console.error(`錯誤:${e instanceof Fail ? e.message : e?.stack || e}`);
     process.exit(e instanceof Fail ? e.code : 2);

@@ -6,7 +6,8 @@
 //   node comfy.mjs run <workflow 骨架.json> --out <目錄> --name <檔名> [--set key=value]... [--timeout 240] [--queue-timeout 180] [--download-timeout 60]
 //                                                           → 填參數、送出、輪詢、下載 PNG / 音訊、刪除 history,印出結果 JSON;拒絕 Save* 與雲端 API 節點
 //   node comfy.mjs pngsize <圖檔>                           → {"width":…,"height":…}
-//   node comfy.mjs scrub-check <目錄> [--paths]             → 產出不含 ComfyUI 位址 / 私有 IP(--paths 另查 $HOME、/Users/、/home/、generated_images);找到就結束碼 1
+//   node comfy.mjs scrub-check <目錄> [--paths]             → 產出不含 ComfyUI 位址 / 私有 IP(--paths 另查 $HOME、/Users/、/home/、generated_images);找到就結束碼 1;
+//                                                           目錄不存在 → 結束碼 2;加 --allow-missing 才印 missing: true 與 hits=0、結束碼 0
 // 共同參數:--url <位址> 臨時覆寫。位址優先序:--url > 環境變數 COMFYUI_URL > ~/.config/game-art-kit/config 的 COMFYUI_URL=。
 // 位址只印到 stderr / 終端機,不寫進任何產出檔案。
 // 結束碼:0 成功;1 一般錯誤 / scrub 找到位址;2 用法或參數錯誤;3 ComfyUI 回報錯誤;4 逾時;5 連不上。
@@ -31,6 +32,7 @@ const pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === '--set') flags.set.push(argv[++i] ?? die('--set 缺值', 2));
+  else if (a === '--allow-missing') flags['allow-missing'] = true;
   else if (a === '--paths') flags.paths = true; // scrub-check:另查本機絕對路徑(角色動作 / 角色語音)
   else if (a.startsWith('--')) flags[a.slice(2)] = argv[++i] ?? die(`${a} 缺值`, 2);
   else pos.push(a);
@@ -557,7 +559,9 @@ async function run() {
 // ---------- scrub-check ----------
 function scrub() {
   const dir = pos[0] ?? die('用法:scrub-check <目錄>', 2);
-  if (!existsSync(dir)) die(`找不到 ${dir}`, 2);
+  // 目錄不存在(例如第一次派工就 BLOCKED,art/ 還沒建立)= 沒有產出 = 沒有位址:通過
+  // 只有呼叫端明確加 --allow-missing 時才放行(打錯路徑 / 目錄不對不能算乾淨)
+  if (!existsSync(dir)) { if (!flags['allow-missing']) die(`找不到 ${dir}(第一次派工就 BLOCKED、art/ 還不存在時加 --allow-missing)`, 2); console.log('missing: true'); console.log('hits=0'); process.exit(0); }
   // 位址:和 run 一樣的優先序(--url > 環境變數 > 設定檔);沒有設定時只查通用樣式
   let hostRe = null;
   const u = resolveUrl(false);

@@ -1,5 +1,5 @@
 {
-  "$comment": "game-concept-artist 遊戲素材模式寫 art/assets/assets.json;game-frontend-owner 讀。width/height 是顯示尺寸;1x 檔案 = 顯示 × density。音訊有 lufs;短於 0.4 秒的音效以峰值正規化,改寫 normalized: peak、不寫 lufs。驗證:node <kit>/schemas/validate.mjs assets <檔案>(加 --root art/assets 會檢查檔案存在)",
+  "$comment": "game-concept-artist 遊戲素材模式寫 art/assets/assets.json;game-frontend-owner 讀。width/height 是顯示尺寸;1x 檔案 = 顯示 × density。stretchTo(選填,[寬, 高] 顯示尺寸)= 遊戲端用 nineSlice 把這張圖拉到的尺寸(素材改風格:Codex 只出 1:1 / 2:3 / 3:2,長條 UI 交小版本 + nineSlice),要有 nineSlice。音訊有 lufs;短於 0.4 秒的音效以峰值正規化,改寫 normalized: peak、不寫 lufs。驗證:node <kit>/schemas/validate.mjs assets <檔案>(加 --root art/assets 會檢查檔案存在)",
   "type": "object",
   "required": ["version", "assets"],
   "additionalProperties": false,
@@ -33,6 +33,7 @@
         "anchor": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 }, "minItems": 2, "maxItems": 2 },
         "nineSlice": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 4, "maxItems": 4 },
         "nineSlice1x": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 4, "maxItems": 4 },
+        "stretchTo": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 },
         "tileable": { "type": "boolean" },
         "opaque": { "type": "boolean" },
         "character": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
@@ -47,11 +48,12 @@
         { "if": { "properties": { "type": { "$ref": "#/$defs/imageType" } }, "required": ["type"] },
           "then": { "required": ["width", "height", "density", "anchor"], "forbidden": ["durationSec", "loop", "lufs", "normalized"] } },
         { "if": { "properties": { "type": { "$ref": "#/$defs/audioType" } }, "required": ["type"] },
-          "then": { "required": ["durationSec"], "forbidden": ["width", "height", "density", "frames", "anchor", "nineSlice", "nineSlice1x", "tileable", "opaque", "character"] } },
+          "then": { "required": ["durationSec"], "forbidden": ["width", "height", "density", "frames", "anchor", "nineSlice", "nineSlice1x", "stretchTo", "tileable", "opaque", "character"] } },
         { "if": { "properties": { "normalized": { "const": "peak" } }, "required": ["normalized"] }, "then": { "forbidden": ["lufs"] }, "else": { "if": { "properties": { "type": { "$ref": "#/$defs/audioType" } }, "required": ["type"] }, "then": { "required": ["lufs"] } } },
         { "if": { "properties": { "type": { "const": "frames" } }, "required": ["type"] }, "then": { "required": ["frames"] }, "else": { "forbidden": ["frames"] } },
         { "if": { "properties": { "type": { "const": "sfx" } }, "required": ["type"] }, "then": { "forbidden": ["loop"] } },
-        { "if": { "required": ["nineSlice"] }, "then": { "required": ["nineSlice1x"] } }
+        { "if": { "required": ["nineSlice"] }, "then": { "required": ["nineSlice1x"] } },
+        { "if": { "required": ["stretchTo"] }, "then": { "required": ["nineSlice"] } }
       ]
     }
   }

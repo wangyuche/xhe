@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 // 無依賴的最小 JSON Schema 驗證器(只支援本目錄兩份 schema 用到的關鍵字),外加素材介面的語意檢查。
 // 用法:node validate.mjs needs|assets <檔案.json> [--root <art/assets 目錄>]
+//       node validate.mjs plan <art/restyle/plan.json> [--inventory <inventory.json>]
+//   plan(素材改風格):格式 + 語意(source_url 是本機 / 區網位址 → 要改寫成 "<local>"、nineSlice 在尺寸內、stretch_to 的項目交付比例 = 生成比例(差 ≤ 3%)、logo 要有 title)
+//   + 原檔名詞幹:subject / skipped.what / trials.interpretation 的每個詞(去通用詞、去 allowed_stems)雜湊後和 source_stems 比對,命中列出詞;
+//   --inventory:另用盤點結果重算詞幹一起比對,並檢查 plan 的 source_fingerprints / source_stems 沒有漏(漏了 → 用 restyle.mjs plan-sources 重產)。
 //   結束碼 0 通過;1 不通過(stdout 印 {"ok":false,"errors":[…]});2 用法錯誤。
 // 也可 import:import { validate } from './validate.mjs';validate('needs', obj, { root }) → 錯誤字串陣列。
 // 支援的關鍵字:type、const、enum、pattern、minLength、minimum、maximum、exclusiveMinimum、minItems、maxItems、items、
@@ -9,6 +13,10 @@
 import { readFileSync, existsSync, statSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// stems.mjs 只有 plan 驗證要用:動態載入。stack-pixi 只把 validate.mjs 與兩個 schema 複製進遊戲專案,那裡沒有 stems.mjs,needs / assets 驗證不能因此壞掉
+let stemsMod = null;
+try { stemsMod = await import('../scripts/stems.mjs'); }
+catch (e) { if (e?.code !== 'ERR_MODULE_NOT_FOUND' || !String(e?.message).includes('stems.mjs')) throw e; stemsMod = null; } // 只有「檔案不存在」才當成沒有;其他錯誤照實丟出
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const KNOWN = new Set(['$comment', 'type', 'const', 'enum', 'pattern', 'minLength', 'minimum', 'maximum', 'exclusiveMinimum', 'minItems', 'maxItems',
@@ -110,6 +118,10 @@ function semanticItem(kind, a, i, root, errs) {
       if (frameWidth * columns > 2048) errs.push(`${p}: sheet 寬 ${frameWidth * columns} 超過 2048,應換行(減少 columns)`);
       if (frameHeight * Math.ceil(count / columns) > 2048) errs.push(`${p}: sheet 高超過 2048`);
     }
+    if (a.stretchTo && a.nineSlice) {
+      const [t, r, b, l] = a.nineSlice, [sw, sh] = a.stretchTo;
+      if (t + b >= sh || l + r >= sw) errs.push(`${p}: stretchTo ${sw}×${sh} 放不下 nineSlice 的四邊(上下 ${t + b}、左右 ${l + r})`);
+    }
     if (a.nineSlice && a.nineSlice1x && a.density) {
       const want = a.nineSlice.map(x => Math.round(x * a.density));
       if (want.join() !== a.nineSlice1x.join()) errs.push(`${p}: nineSlice1x 應為 ${JSON.stringify(want)}(nineSlice × density 四捨五入)`);
@@ -132,12 +144,79 @@ function semanticItem(kind, a, i, root, errs) {
   }
 }
 
-export function validate(kind, obj, { root } = {}) {
-  if (!['needs', 'assets'].includes(kind)) throw new Error(`kind 應為 needs 或 assets`);
-  const schema = JSON.parse(readFileSync(join(HERE, `${kind}.schema.json`), 'utf8'));
+export function isLocalUrl(u) {
+  let h; try { h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, ''); } catch { return false; }
+  if (h === 'localhost' || h === '0.0.0.0' || h === '::1' || h === '::' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe[89ab][0-9a-f]:/.test(h) || /^fe[c-f][0-9a-f]:/.test(h)) return true;
+  // 內網常見的網域尾碼與單段主機名(例如 http://nas:8080/)
+  if (/\.(localhost|local|lan|internal|intranet|corp|home|home\.arpa|localdomain|private)$/.test(h)) return true;
+  if (!h.includes('.') && !h.includes(':')) return true;
+  // IPv4-mapped IPv6(::ffff:c0a8:105 / ::ffff:192.168.1.5)轉回 IPv4 再判斷
+  // 內嵌 IPv4 的 IPv6:IPv4-mapped(::ffff:)、IPv4-compatible(::)、NAT64(64:ff9b::)
+  const mapped = /^(?:::ffff:|::|64:ff9b::)(?:(\d{1,3}(?:\.\d{1,3}){3})|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(h);
+  if (mapped) h = mapped[1] ?? [parseInt(mapped[2], 16) >> 8, parseInt(mapped[2], 16) & 255, parseInt(mapped[3], 16) >> 8, parseInt(mapped[3], 16) & 255].join('.');
+  const m = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h); if (!m) return false;
+  const [a, b] = [+m[1], +m[2]];
+  return a === 0 || a === 127 || a === 10 || (a === 198 && (b === 18 || b === 19)) || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+}
+const RATIO = { square: 1, portrait: 2 / 3, landscape: 3 / 2 };
+// 素材改風格 plan 的語意檢查與原檔名詞幹比對
+function planSemantic(obj, inventory, errs) {
+  if (!stemsMod) { errs.push('plan 驗證需要 game-art-kit 的 scripts/stems.mjs(請從 game-art-kit/schemas 執行 validate.mjs)'); return; }
+  const { stemHits, planSources } = stemsMod;
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+  const items = Array.isArray(obj.items) ? obj.items : [];
+  items.forEach((a, i) => {
+    const p = `items[${i}](${a?.id})`;
+    if (!a || typeof a !== 'object' || errs.some(e => e.startsWith(`items[${i}].`) || e.startsWith(`items[${i}]:`) || e.startsWith(`items[${i}](`))) return;
+    if (a.nineSlice && a.width && a.height) {
+      const [t, r, b, l] = a.nineSlice;
+      if (t + b >= a.height || l + r >= a.width) errs.push(`${p}: nineSlice 切線超出尺寸`);
+    }
+    if (a.stretch_to && a.width && a.height && RATIO[a.gen_aspect]) {
+      const ratio = (a.width / a.height) / RATIO[a.gen_aspect];
+      if (Math.abs(ratio - 1) > 0.03) errs.push(`${p}: 有 stretch_to 的項目交付比例要等於生成比例 ${a.gen_aspect}(現在 ${a.width}×${a.height})`);
+      const [t, r, b, l] = a.nineSlice ?? [0, 0, 0, 0];
+      if (t + b >= a.stretch_to[1] || l + r >= a.stretch_to[0]) errs.push(`${p}: stretch_to 放不下 nineSlice 的四邊`);
+    }
+    if (typeof a.id === 'string' && (/-(\d+|slices)$/.test(a.id) || /\.clean$/.test(a.id))) errs.push(`${p}: id 不能以 -數字、-slices 或 .clean 結尾(和後處理的檔名衝突),改用 . 分段,例如 ui.btn.2`);
+    if (a.role === 'logo' && !obj.title) errs.push(`${p}: logo 要有 plan.title(簡報的「新標題」);沒給新標題的 logo 列進 skipped`);
+  });
+  // 本機 / 區網網址不進 git(scrub-check 也會命中):改寫成 "<local>"
+  // 只存 origin + 路徑:查詢字串、# 與帳密常帶 token / 玩家帳號(環境值不進 git)
+  if (typeof obj.source_url === 'string' && obj.source_url !== '<local>') { try { const x = new URL(obj.source_url); if (x.search || x.hash || x.username || x.password) errs.push(`source_url: 只寫 origin + 路徑(去掉 ? 之後的查詢字串、# 與帳密,常含 token / 帳號):改成 ${x.origin}${x.pathname}`); } catch { /* schema 已檢查格式 */ } }
+  if (typeof obj.source_url === 'string' && obj.source_url !== '<local>' && isLocalUrl(obj.source_url)) errs.push(`source_url: 是本機或區網位址,不寫進 plan(環境值不進 git):改寫成 "<local>"`);
+  // 原檔名詞幹
+  const stems = new Set(Array.isArray(obj.source_stems) ? obj.source_stems : []);
+  if (inventory) {
+    const src = planSources(inventory);
+    const missF = src.source_fingerprints.filter(f => !(Array.isArray(obj.source_fingerprints) ? obj.source_fingerprints : []).some(g => g?.sha256 === f.sha256)).length;
+    const missS = src.source_stems.filter(h => !stems.has(h)).length;
+    if (missF) errs.push(`source_fingerprints 少了 ${missF} 筆(和盤點結果不符):用 restyle.mjs plan-sources --inventory 重產`);
+    if (missS) errs.push(`source_stems 少了 ${missS} 筆(和盤點結果不符):用 restyle.mjs plan-sources --inventory 重產`);
+    for (const h of src.source_stems) stems.add(h);
+  }
+  const allowed = Array.isArray(obj.allowed_stems) ? obj.allowed_stems : [];
+  const texts = [
+    ...items.map((a, i) => [`items[${i}](${a?.id}).subject`, a?.subject]),
+    ...(Array.isArray(obj.skipped) ? obj.skipped : []).map((s, i) => [`skipped[${i}].what`, s?.what]),
+    ...(Array.isArray(obj.trials) ? obj.trials : []).map((t, i) => [`trials[${i}].interpretation`, t?.interpretation]),
+    ['title', obj.title], // logo 的字
+    ...items.flatMap((a, i) => [[`items[${i}].id`, a?.id], [`items[${i}].group`, a?.group]]), // 會變成 art/assets 的檔名
+  ];
+  for (const [where, text] of texts) {
+    if (typeof text !== 'string') continue;
+    const hits = stemHits(text, stems, allowed);
+    if (hits.length) errs.push(`${where}: 用了原素材檔名裡的詞 ${hits.join(', ')}(新題材不沿用原作;一般描述詞經使用者同意後寫進 allowed_stems)`);
+  }
+}
+
+export function validate(kind, obj, { root, inventory } = {}) {
+  if (!['needs', 'assets', 'plan'].includes(kind)) throw new Error(`kind 應為 needs、assets 或 plan`);
+  const schema = JSON.parse(readFileSync(join(HERE, `${kind === 'plan' ? 'restyle-plan' : kind}.schema.json`), 'utf8'));
   const errs = [];
   check(schema, obj, '', schema, errs);
-  semantic(kind, obj, root, errs);
+  if (kind === 'plan') planSemantic(obj, inventory, errs);
+  else semantic(kind, obj, root, errs);
   return errs;
 }
 
@@ -146,12 +225,15 @@ const isMain = (() => { try { return !!process.argv[1] && realpathSync(process.a
 if (isMain) {
   const [kind, file, ...rest] = process.argv.slice(2);
   const ri = rest.indexOf('--root'); const root = ri >= 0 ? rest[ri + 1] : undefined;
-  if (!['needs', 'assets'].includes(kind) || !file || (ri >= 0 && !root)) {
-    console.error('用法:node validate.mjs needs|assets <檔案.json> [--root <art/assets 目錄>]'); process.exit(2);
+  const ii = rest.indexOf('--inventory'); const invFile = ii >= 0 ? rest[ii + 1] : undefined;
+  if (!['needs', 'assets', 'plan'].includes(kind) || !file || (ri >= 0 && !root) || (ii >= 0 && !invFile) || (ii >= 0 && kind !== 'plan') || (ri >= 0 && kind === 'plan')) {
+    console.error('用法:node validate.mjs needs|assets <檔案.json> [--root <art/assets 目錄>] | plan <plan.json> [--inventory <inventory.json>]'); process.exit(2);
   }
+  let inventory;
+  if (invFile) { try { inventory = JSON.parse(readFileSync(invFile, 'utf8')); } catch (e) { console.error(`讀不到 inventory:${e.message}`); process.exit(2); } }
   let obj;
   try { obj = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { console.log(JSON.stringify({ ok: false, errors: [`讀不到或不是 JSON:${e.message}`] })); process.exit(1); }
-  const errors = validate(kind, obj, { root });
+  const errors = validate(kind, obj, { root, inventory });
   console.log(JSON.stringify({ ok: errors.length === 0, errors }));
   process.exit(errors.length ? 1 : 0);
 }
