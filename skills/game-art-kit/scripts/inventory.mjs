@@ -11,7 +11,7 @@
 //     圖集:TexturePacker / Pixi spritesheet JSON(frames 為 hash 或 array,另支援 textures[])、Spine .atlas(region 的 size / bounds、orig / offsets);
 //     frame 的 sha256 = 從圖集 PNG 裁出該區的像素雜湊(rotated 的不算)。回應內容只在記憶體,不寫檔。
 //   - 輸出 <out>/inventory.json;stdout 一行 JSON 摘要。
-// 結束碼:0 成功;2 用法 / 找不到 Chrome;3 打不開(主文件不是 200、轉到別的主網域(去掉 www. 後主機名不同)、載入逾時、導覽失敗);
+// 結束碼:0 成功;2 用法 / 找不到 Chrome;3 打不開(主文件不是 200、轉到別的網站(去掉 www. 後主機名不同,而且不是彼此的子網域;IP 只比完全相同)、載入逾時、導覽失敗);
 //        4 沒抓到任何點陣圖(素材在加密包 / WebGL 壓縮貼圖等)。
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';

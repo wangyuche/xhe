@@ -156,7 +156,7 @@ node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv [--wait 15] [--click x
 #   (--click 在第一次截圖後依序點,剩下的截圖從點完起算);記主 canvas(面積最大)屬性寬高、clientWidth/Height、DPR,兩視窗屬性不同 → adaptive_canvas
 #   圖片回應:網址去 query、MIME、bytes、寬高(PNG / JPEG / WebP / GIF 檔頭)、sha256、PNG 另有 pixel_sha256;
 #   圖集:TexturePacker / Pixi JSON(hash / array / textures[])、Spine .atlas(size / bounds、orig / offsets),frame 有像素雜湊(rotated 除外)
-#   → <out>/inventory.json。結束碼:0;2 用法 / 沒有 Chrome;3 打不開(主文件非 200、轉到別的主網域(去 www. 後主機名不同)、逾時);4 沒抓到點陣圖
+#   → <out>/inventory.json。結束碼:0;2 用法 / 沒有 Chrome;3 打不開(主文件非 200、轉到別的網站(去 www. 後主機名不同,而且不是彼此的子網域;IP 只比完全相同)、逾時);4 沒抓到點陣圖
 node <kit>/scripts/restyle.mjs plan-sources --inventory <tmp>/inv/inventory.json   # → source_fingerprints、source_stems(只有雜湊前 16 碼,不含檔名),貼進 plan.json
 node <kit>/schemas/validate.mjs plan art/restyle/plan.json [--inventory <tmp>/inv/inventory.json]
 node <kit>/scripts/restyle.mjs needs --plan art/restyle/plan.json                  # → art/restyle/assets.needs.json(通過 needs 驗證)

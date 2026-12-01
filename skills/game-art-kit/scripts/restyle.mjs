@@ -116,13 +116,14 @@ function projectBudget(art, file, limit) {
   };
   read();
   return {
-    reserve(run, what, precheck) {
+    reserve(run, what, precheck, afterReserve) {
       return withLock(want, () => {
         precheck?.(); // 在鎖內重新檢查(同 id 3 張上限、試作檔已存在):平行的 gen / trial 不會一起越過
         const b = read(), m = countGenerated(art), used = Math.max(b.used, m);
         if (used + 1 > limit) throw new BudgetError(`${what} 需要 1 張,已用 ${used} / 上限 ${limit}:不送出`);
         b.used = used + 1; b.limit = limit; b.runs.push({ run, what, at: new Date().toISOString(), used: b.used, limit });
         const t = `${want}.${process.pid}.tmp`; writeFileSync(t, JSON.stringify(b, null, 1) + '\n'); renameSync(t, want);
+        afterReserve?.(b.used); // 仍在鎖內:佔檔名、寫 pending 那筆 manifest,平行的 precheck 一定看得到
         return b.used;
       });
     },
@@ -142,7 +143,6 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   const b = projectBudget(art, budget, limit);
   let mode; try { mode = loginMode(); } catch (e) { if (e instanceof CodexMissing) die(e.message); throw e; }
   if (mode !== 'chatgpt') die(NOT_CHATGPT(mode));
-  const used = b.reserve(run, `codex ${kind} ${id}${kind === 'trial' ? ' ' + n : ''}`, precheck); // 送出前先記;超過上限丟 BudgetError(結束碼 6)
   mkdirSync(outDir, { recursive: true });
   const manifest = join(outDir, 'manifest.json'), uid = randomUUID();
   // 記帳之後到 codexImage 接手訊號之前被中止:刪佔位檔、把 pending 那筆改成被中止,不留 0 位元組的圖與永遠 pending 的紀錄
@@ -150,14 +150,19 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   const earlyAbort = (sig) => { try { if (early.placeholder && statSync(early.placeholder).size === 0) rmSync(early.placeholder); } catch { /* */ } if (early.appended) { try { updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, { status: '被中止', file: null, ...(kind === 'item' ? { n: null } : {}) }); return 1; }); } catch { /* */ } } process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143); };
   const SIGS = ['SIGINT', 'SIGTERM', 'SIGHUP']; for (const s of SIGS) process.once(s, earlyAbort);
   const releaseEarly = () => { for (const s of SIGS) process.removeListener(s, earlyAbort); };
-  try { if (reserveName) { ({ n, file } = reserveName()); early.placeholder = join(outDir, file); } } // 佔好檔名(wx),平行時不撞號
-  catch (e) { releaseEarly(); die(`佔檔名失敗(沒有送出 Codex,但累計檔已記 1 張):${e.message}`); }
-  const base = { uid, run, at: new Date().toISOString(), kind, id, n, file, prompt: text, refs, anchor_sha, subject_sha, status: 'pending', verdict: null, budget_used: used, budget_limit: limit };
-  try { appendJsonItem(manifest, base); early.appended = true; }
-  catch (e) { // 寫不進 manifest(例如殘留的鎖):刪佔位檔再停;這 1 張已記在累計檔(送出前先記),回報要寫明
+  let used;
+  try {
+    // 送出前先記(超過上限丟 BudgetError,結束碼 6);佔檔名與 pending 那筆在同一把累計檔的鎖內寫
+    used = b.reserve(run, `codex ${kind} ${id}${kind === 'trial' ? ' ' + n : ''}`, precheck, (u) => {
+      if (reserveName) { ({ n, file } = reserveName()); early.placeholder = join(outDir, file); } // 佔好檔名(wx),平行時不撞號
+      appendJsonItem(manifest, { uid, run, at: new Date().toISOString(), kind, id, n, file, prompt: text, refs, anchor_sha, subject_sha, status: 'pending', verdict: null, budget_used: u, budget_limit: limit });
+      early.appended = true;
+    });
+  } catch (e) {
     releaseEarly();
-    if (reserveName) { try { if (statSync(join(outDir, file)).size === 0) rmSync(join(outDir, file)); } catch { /* */ } }
-    die(`manifest 寫不進去(沒有送出 Codex,但累計檔已記 1 張):${e.message}`);
+    if (!early.appended && early.placeholder) { try { if (statSync(early.placeholder).size === 0) rmSync(early.placeholder); } catch { /* */ } }
+    if (e instanceof Fail || e instanceof BudgetError) throw e;
+    die(`佔檔名或寫 manifest 失敗(沒有送出 Codex,但累計檔可能已記 1 張):${e.message}`);
   }
   const update = (patch) => updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, patch); return 1; });
   const part = join(outDir, `.${file}.${uid}.part`); // 含 uid:同一個 n 的試作平行跑時暫存檔不互相覆蓋
@@ -167,7 +172,7 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
     dropPlaceholder();
     try { update({ status: '被中止', thread, thread_cleaned: cleaned, file: null, ...(kind === 'item' ? { n: null } : {}) }); } catch { /* */ }
   } });
-  if (r.spawnError) { dropPlaceholder(); try { update({ status: `跑不了 codex:${r.spawnError.code ?? ''}`, file: null }); } catch { /* */ } die(`跑不了 codex:${r.spawnError.message}`, 3); }
+  if (r.spawnError) { dropPlaceholder(); try { update({ status: `跑不了 codex:${r.spawnError.code ?? ''}`, file: null, ...(kind === 'item' ? { n: null } : {}) }); } catch { /* */ } die(`跑不了 codex:${r.spawnError.message}`, 3); }
   const patch = { thread: r.thread, reply: r.reply, usage: r.usage, violations: r.violations, status: r.status ?? '失敗', thread_cleaned: r.cleaned };
   if (r.code === 0) {
     try { renameSync(part, join(outDir, file)); }
