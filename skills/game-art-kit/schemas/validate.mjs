@@ -166,7 +166,7 @@ function planSemantic(obj, inventory, errs) {
   const items = Array.isArray(obj.items) ? obj.items : [];
   items.forEach((a, i) => {
     const p = `items[${i}](${a?.id})`;
-    if (!a || typeof a !== 'object' || errs.some(e => e.startsWith(`items[${i}]`))) return;
+    if (!a || typeof a !== 'object' || errs.some(e => e.startsWith(`items[${i}].`) || e.startsWith(`items[${i}]:`) || e.startsWith(`items[${i}](`))) return;
     if (a.nineSlice && a.width && a.height) {
       const [t, r, b, l] = a.nineSlice;
       if (t + b >= a.height || l + r >= a.width) errs.push(`${p}: nineSlice 切線超出尺寸`);

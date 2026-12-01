@@ -26,7 +26,7 @@
 //        依頭中心 / 頭高(0–1,原圖比例)裁方形頭像;--pad 是圖各邊另外加的像素(有的話自動平移 anchor)。
 //   node sprite.mjs slices <png> --density <d> --out <預覽.png>
 //        九宮格量測(素材改風格,fit --margin 0 的產出):中間 20% 方塊要是素色(或全透明;離中位色 > 24 的像素 ≤ 3%),
-//        從中段往四邊掃(上下邊用中間 20% 的欄、左右邊用中間 20% 的列),連續 2 px 不是中段色的地方就是邊框內緣 → 各邊厚度(1x px,取最大);
+//        從中段往四邊掃(上下邊用中間 20% 的欄、左右邊用中間 20% 的列,再擴到邊框內所有中段素色的列 / 欄,含四角花飾),連續 3 px 不是中段色的地方就是邊框內緣(貼邊的 2 px 細邊也算) → 各邊厚度(1x px,取最大);
 //        建議 nineSlice(顯示座標 [上,右,下,左])= ceil(厚度 ÷ density) + 2(餘量),nineSlice1x = nineSlice × density 四捨五入;
 //        預覽 = 圖疊在深色棋盤格上、洋紅色切線。印 {ok,errors,border1x,nineSlice,nineSlice1x,…};中段不是素色或切線放不下 → 結束碼 1(仍輸出預覽)。
 // 結束碼:0 成功;1 檢查不通過;2 用法或檔案錯誤。
@@ -430,7 +430,7 @@ export function measureSlices(img, density) {
   };
   const off = box.filter(o => !match(o)).length / box.length;
   if (off > 0.03) errs.push(`中段不是素色(中間 20% 有 ${(off * 100).toFixed(1)}% 像素離中位色 > ${SLICE_TOL}):中間有圖案,不能九宮格拉伸,重出`);
-  // 從中段往外掃:連續 2 px 不是中段色 → 邊框內緣;回傳從邊算起的厚度
+  // 從中段往外掃:連續 3 px 不是中段色 → 邊框內緣(貼邊 2 px 也算);回傳從邊算起的厚度
   const scan = (len, at) => { const mid = len >> 1; for (let i = mid; i >= 2; i--) if (!match(at(i)) && !match(at(i - 1)) && !match(at(i - 2))) return i + 1; return !match(at(1)) && !match(at(0)) ? 2 : match(at(0)) ? 0 : 1; };
   const rows = [], cols = []; for (let y = by0; y < by1; y++) rows.push(y); for (let x = bx0; x < bx1; x++) cols.push(x);
   // 中段(30%–70%)不是中段色的像素超過 3% 的列 / 欄不拿來量(和上面的素色檢查同一個容許值);

@@ -156,7 +156,7 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
     die(`manifest 寫不進去(沒有送出 Codex,但累計檔已記 1 張):${e.message}`);
   }
   const update = (patch) => updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, patch); return 1; });
-  const part = join(outDir, `.${file}.part`);
+  const part = join(outDir, `.${file}.${uid}.part`); // 含 uid:同一個 n 的試作平行跑時暫存檔不互相覆蓋
   const dropPlaceholder = () => { rmSync(part, { force: true }); if (reserveName) { try { if (statSync(join(outDir, file)).size === 0) rmSync(join(outDir, file)); } catch { /* */ } } };
   releaseEarly(); // 接下來由 codexImage 處理訊號(殺 codex、清 thread、呼叫 onAbort)
   const r = await codexImage({ task, text, ref, timeout, dst: part, onAbort: (thread, cleaned) => {
@@ -216,7 +216,9 @@ export function itemState(entries, item, anchor_sha, redo = false, style = null,
   const accepted = [...mine].reverse().find(({ e }) => e.verdict === 'accepted' && e.file && e.anchor_sha === anchor_sha && e.subject_sha === subject_sha);
   const generated = mine.filter(({ e }) => e.status === 'ok' && e.anchor_sha === anchor_sha && e.subject_sha === subject_sha).length; // 出圖成功的才算(沒出圖、逾時、違規另有結束碼要停)
   // 最新一筆是 rejected(使用者或 agent 否決了)就不跳過;最新一筆只是失敗紀錄(沒有檔案)時,沿用之前 accepted 的那張
-  const latestRejected = latest && latest.e.verdict === 'rejected';
+  // 只看「同 anchor / subject、比 accepted 那張更新」的紀錄裡有沒有 rejected(別的 subject 下的否決不影響)
+  const accIdx = accepted ? mine.indexOf(accepted) : -1;
+  const latestRejected = accIdx >= 0 && mine.slice(accIdx + 1).some(({ e }) => e.verdict === 'rejected' && e.anchor_sha === anchor_sha && e.subject_sha === subject_sha);
   if (!redo && anchor_sha && accepted && !latestRejected)
     return { skip: true, reason: '已有 accepted 的一張,anchor 與 subject 都沒變', latest: accepted, generated, subject_sha };
   const reason = redo ? '重做' : !latest ? '還沒生成' : latest.e.verdict === 'accepted' ? (latest.e.anchor_sha !== anchor_sha ? '換了 anchor' : '改了 subject 或風格描述') : latest.e.verdict === 'rejected' ? '上一張 rejected' : '還沒有 accepted 的一張';
@@ -282,7 +284,7 @@ export function pick(planPath, { trial: trialPath, repick = false, art: artArg }
   const style = existsSync(styleFile) ? readJson(styleFile, 'style.json') : { style: '', palette: '', line: '', avoid: '', source: '', trial: null };
   if (existsSync(anchor)) {
     const cur = fileSha16(anchor);
-    if (style.trial === n && cur === tsha) return { ok: true, reused: true, trial: n, anchor: anchor, anchor_sha: cur };
+    if (cur === tsha && (style.trial === n || style.trial == null)) { if (style.trial !== n) { style.trial = n; writeFileSync(styleFile, JSON.stringify(style, null, 1) + '\n'); } return { ok: true, reused: true, trial: n, anchor: anchor, anchor_sha: cur }; } // 同一張圖就是沿用(style.json 遺失 / 沒記 trial 時補上)
     if (!repick) {
       // 每個 id 最近一張成功出圖的(之後的失敗紀錄不算),用目前 anchor 畫的就受影響
       const latest = new Map(); for (const { e } of allEntries(art)) if (e.kind === 'item' && e.status === 'ok' && e.file) latest.set(e.id, e);

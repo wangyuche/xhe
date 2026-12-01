@@ -131,7 +131,7 @@ skills:
    - 長條可拉伸項目(面板、框、膠囊按鈕、橫幅)設 `nineSlice`(估計值),交付尺寸取短邊相同、比例 = `gen_aspect`,`stretch_to` 記原顯示尺寸;其他透明項目照原尺寸。
    - `skipped`:動畫(Spine、超過 8 格的序列、粒子)、點陣字型、音效 / 配樂、帶文字的教學圖、看不出用途的、沒給「新標題」的 logo;`what` 只寫角色描述。
    - `source_fingerprints`、`source_stems`:照 `node <kit>/scripts/restyle.mjs plan-sources --inventory <tmp>/inv/inventory.json` 的輸出原樣寫入,不要自己算;`trials`:風格描述的 3 種不同詮釋(線條粗細 / 上色方式 / 色調)。
-   - **plan 與任何 `art/` 檔案都不寫原遊戲名稱、廠商、原檔名、原題材**。`source_url` 只寫 origin + 路徑(去掉 `?` 之後的查詢字串、`#` 與帳密,常含 token / 帳號);是本機或區網位址(127.x、10.x、192.168.x、172.16–31.x、localhost、.local)時寫 `"<local>"`(環境值不進 git)。
+   - **plan 與任何 `art/` 檔案都不寫原遊戲名稱、廠商、原檔名、原題材**(唯一例外:`plan.json` 的 `source_url` 記出處網址,只在這個欄位、不進任何提示詞)。`source_url` 只寫 origin + 路徑(去掉 `?` 之後的查詢字串、`#` 與帳密,常含 token / 帳號);是本機或區網位址(127.x、10.x、192.168.x、172.16–31.x、localhost、.local)時寫 `"<local>"`(環境值不進 git)。
    - 簡報有「新標題:<文字>」時寫進 `plan.title`(logo 項目必填);沒有就不做 logo,列進 `skipped`。
 3. `node <kit>/scripts/restyle.mjs needs --plan <R>/plan.json --out <R>/assets.needs.json`;`node <kit>/schemas/validate.mjs plan <R>/plan.json --inventory <tmp>/inv/inventory.json`(第一次一定要加,檢查指紋與詞幹沒漏;第二次起 inventory 已刪,不加)與 `validate.mjs needs <R>/assets.needs.json` 都通過(plan 命中原檔名詞幹 → 照錯誤訊息改寫命中的欄位:`subject`、`trials[].interpretation`、`skipped[].what`、`title`、item 的 `id` / `group` 都會檢查,例如 `gold` 改 `golden yellow` 以外的說法如 `amber`、`gilt`;一般描述詞避不開才 BLOCKED 問「允許詞 <word>」)。
 4. 「只盤點」以外:3 張試作 `node <kit>/scripts/restyle.mjs trial --plan <R>/plan.json --n <1..3> --out-dir <D> --budget <B> --limit <M> --run <run>`(不附任何圖;已存在要重出加 `--redo`)。Read 每張。
