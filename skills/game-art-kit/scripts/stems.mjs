@@ -37,10 +37,12 @@ export function stemHashes(names, generic = genericWords()) {
 
 // 文字裡命中原檔名詞幹的詞(去掉通用詞與 allowed);回傳命中的詞(原樣小寫)
 export function stemHits(text, stemSet, allowed = [], generic = genericWords()) {
+  // 允許詞連同它的單數 / 複數變化一起放行(允許 cherry 時 cherries 也不擋)
   const allow = new Set(allowed.map(a => String(a).toLowerCase()));
+  const allowed_ = (w) => allow.has(w) || singulars(w).some(s => allow.has(s));
   const hits = new Set();
   for (const w of words(text)) {
-    if (!usable(w, generic) || allow.has(w)) continue;
+    if (!usable(w, generic) || allowed_(w)) continue;
     if (singulars(w).some(s => !allow.has(s) && stemSet.has(hash16(s)))) hits.add(w);
   }
   return [...hits];
@@ -50,7 +52,8 @@ export function stemHits(text, stemSet, allowed = [], generic = genericWords()) 
 // 詞幹來源:每個圖片 / 圖集網址的主機名與路徑、frame 名稱、頁面網址(含轉址後)的主機名與路徑
 export function planSources(inv) {
   const fp = new Map();
-  const add = (h, w, ht) => { if (typeof h === 'string' && /^[0-9a-f]{16,}$/.test(h) && w > 0 && ht > 0) { const k = h.slice(0, 16); if (!fp.has(k)) fp.set(k, { sha256: k, width: w, height: ht }); } };
+  // 讀不到尺寸的圖(例如沒有 ispe 的 AVIF)照樣記指紋,尺寸寫 1(只有雜湊會被比對)
+  const add = (h, w, ht) => { w = w > 0 ? w : 1; ht = ht > 0 ? ht : 1; if (typeof h === 'string' && /^[0-9a-f]{16,}$/.test(h)) { const k = h.slice(0, 16); if (!fp.has(k)) fp.set(k, { sha256: k, width: w, height: ht }); } };
   const names = [];
   const urlWords = (u) => { try { const x = new URL(u); names.push(x.hostname, decodeURIComponent(x.pathname)); } catch { if (u) names.push(String(u)); } };
   for (const u of [inv?.url, inv?.final_url]) urlWords(u);

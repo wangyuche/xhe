@@ -161,10 +161,11 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   const earlyAbort = (sig) => { try { if (early.placeholder && statSync(early.placeholder).size === 0) rmSync(early.placeholder); } catch { /* */ } if (early.appended) { try { updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, { status: '被中止', file: null, ...(kind === 'item' ? { n: null } : {}) }); return 1; }); } catch { /* */ } } process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143); };
   const SIGS = ['SIGINT', 'SIGTERM', 'SIGHUP']; for (const s of SIGS) process.once(s, earlyAbort);
   const releaseEarly = () => { for (const s of SIGS) process.removeListener(s, earlyAbort); };
-  let used;
+  let used, reservedOk = false; // reservedOk:已經記了 1 張(之後的錯誤都要說明)
   try {
     // 送出前先記(超過上限丟 BudgetError,結束碼 6);佔檔名與 pending 那筆在同一把累計檔的鎖內寫
     used = b.reserve(run, `codex ${kind} ${id}${kind === 'trial' ? ' ' + n : ''}`, precheck, (u) => {
+      reservedOk = true;
       if (reserveName) { ({ n, file } = reserveName()); early.placeholder = join(outDir, file); } // 佔好檔名(wx),平行時不撞號
       appendJsonItem(manifest, { uid, run, at: new Date().toISOString(), kind, id, n, file, prompt: text, refs, anchor_sha, subject_sha, status: 'pending', verdict: null, budget_used: u, budget_limit: limit });
       early.appended = true;
@@ -172,7 +173,8 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   } catch (e) {
     releaseEarly();
     if (!early.appended && early.placeholder) { try { if (statSync(early.placeholder).size === 0) rmSync(early.placeholder); } catch { /* */ } }
-    if (e instanceof Fail || e instanceof BudgetError) throw e;
+    // precheck 的拒絕(Fail)與張數超過(BudgetError)照原樣丟;記帳之後(佔檔名、寫 manifest,包括 manifest 的殘留鎖)失敗要說清楚已記 1 張
+    if (!reservedOk && (e instanceof Fail || e instanceof BudgetError)) throw e;
     die(`佔檔名或寫 manifest 失敗(沒有送出 Codex,但累計檔可能已記 1 張):${e.message}`);
   }
   const update = (patch) => updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, patch); return 1; });
@@ -207,7 +209,7 @@ export async function trial(planPath, { n, outDir, budget, limit, run, art: artA
   const file = `trial-${n}.png`;
   if (existsSync(join(o, file)) && !redo) die(`${file} 已存在:要重做加 --redo(會再用 1 張)`);
   return generate({ art, outDir: o, budget, limit, run, timeout, kind: 'trial', id: 'trial', n, file, text: trialPrompt(plan, n), task: T.task_trial, ref: null, refs: [], anchor_sha: null, subject_sha: null,
-    precheck: () => { if (inFlight(allEntries(art), e => e.kind === 'trial' && e.n === n)) die(`試作 ${n} 有平行的 trial 正在出圖:這次不送出,等它結束再跑`, 2); if (existsSync(join(o, file)) && !redo) die(`${file} 已存在(平行的另一個 trial 剛完成):要重做加 --redo`); } });
+    precheck: () => { const all = allEntries(art); if (inFlight(all, e => e.kind === 'trial' && e.n === n)) die(`試作 ${n} 有平行的 trial 正在出圖:這次不送出,等它結束再跑`, 2); if (!redo && all.some(({ e }) => e.kind === 'trial' && e.n === n && e.status === 'ok' && e.file)) die(`試作 ${n} 之前已經做過(可能在別的日期的過程目錄):要重做加 --redo(會再用 1 張)`); if (existsSync(join(o, file)) && !redo) die(`${file} 已存在(平行的另一個 trial 剛完成):要重做加 --redo`); } });
 }
 
 export async function gen(planPath, { item: id, ref, outDir, budget, limit, run, art: artArg, timeout = 540, redo = false }) {
@@ -342,7 +344,7 @@ export function pick(planPath, { trial: trialPath, repick = false, art: artArg }
   return { ok: true, reused: false, trial: n, anchor, anchor_sha: tsha, style_file: styleFile, style_needs_text: !style.style };
 }
 
-const IMG_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']); // 和 inventory 收的格式一致(像素雜湊只有 PNG;JPEG / WebP / GIF 重新編碼的複本抓不到)
+const IMG_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif']); // 和 inventory 收的格式一致(像素雜湊只有 PNG;JPEG / WebP / GIF 重新編碼的複本抓不到)
 export function audit({ art: artArg, plan: planPath, allowMissing = false }) {
   const art = resolve(artArg ?? die('缺 --art'));
   // art/ 不存在(plan 也一定不存在):先判斷,才不會先因為讀不到 plan 失敗

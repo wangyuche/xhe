@@ -119,7 +119,9 @@ function imageInfo(b) {
     }
     // AVIF(ISOBMFF:ftyp 品牌 avif / avis,寬高在 ispe box)— stack-pixi 這類遊戲在 Chrome 只載入 .avif
     if (b.length >= 16 && b.toString('ascii', 4, 8) === 'ftyp' && /avi[fs]/.test(b.toString('ascii', 8, Math.min(b.length, 8 + b.readUInt32BE(0))))) {
-      const k = b.indexOf('ispe'); if (k > 0 && k + 16 <= b.length) return { format: 'avif', width: b.readUInt32BE(k + 8), height: b.readUInt32BE(k + 12) };
+      // 可能有多個 ispe(主圖、縮圖、alpha):取面積最大的當主圖尺寸
+      let best = null; for (let k = b.indexOf('ispe'); k > 0 && k + 16 <= b.length; k = b.indexOf('ispe', k + 4)) { const w = b.readUInt32BE(k + 8), h = b.readUInt32BE(k + 12); if (!best || w * h > best.width * best.height) best = { width: w, height: h }; }
+      if (best) return { format: 'avif', ...best };
       return { format: 'avif', width: 0, height: 0 };
     }
     if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
