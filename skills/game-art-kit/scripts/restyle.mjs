@@ -140,17 +140,25 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   if (mode !== 'chatgpt') die(NOT_CHATGPT(mode));
   const used = b.reserve(run, `codex ${kind} ${id}${kind === 'trial' ? ' ' + n : ''}`); // 送出前先記;超過上限丟 BudgetError(結束碼 6)
   mkdirSync(outDir, { recursive: true });
-  if (reserveName) ({ n, file } = reserveName()); // 佔好檔名(wx),平行時不撞號
   const manifest = join(outDir, 'manifest.json'), uid = randomUUID();
+  // 記帳之後到 codexImage 接手訊號之前被中止:刪佔位檔、把 pending 那筆改成被中止,不留 0 位元組的圖與永遠 pending 的紀錄
+  let early = { placeholder: null, appended: false };
+  const earlyAbort = (sig) => { try { if (early.placeholder && statSync(early.placeholder).size === 0) rmSync(early.placeholder); } catch { /* */ } if (early.appended) { try { updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, { status: '被中止', file: null }); return 1; }); } catch { /* */ } } process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143); };
+  const SIGS = ['SIGINT', 'SIGTERM', 'SIGHUP']; for (const s of SIGS) process.once(s, earlyAbort);
+  const releaseEarly = () => { for (const s of SIGS) process.removeListener(s, earlyAbort); };
+  try { if (reserveName) { ({ n, file } = reserveName()); early.placeholder = join(outDir, file); } } // 佔好檔名(wx),平行時不撞號
+  catch (e) { releaseEarly(); die(`佔檔名失敗(沒有送出 Codex,但累計檔已記 1 張):${e.message}`); }
   const base = { uid, run, kind, id, n, file, prompt: text, refs, anchor_sha, subject_sha, status: 'pending', verdict: null, budget_used: used, budget_limit: limit };
-  try { appendJsonItem(manifest, base); }
+  try { appendJsonItem(manifest, base); early.appended = true; }
   catch (e) { // 寫不進 manifest(例如殘留的鎖):刪佔位檔再停;這 1 張已記在累計檔(送出前先記),回報要寫明
+    releaseEarly();
     if (reserveName) { try { if (statSync(join(outDir, file)).size === 0) rmSync(join(outDir, file)); } catch { /* */ } }
     die(`manifest 寫不進去(沒有送出 Codex,但累計檔已記 1 張):${e.message}`);
   }
   const update = (patch) => updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, patch); return 1; });
   const part = join(outDir, `.${file}.part`);
   const dropPlaceholder = () => { rmSync(part, { force: true }); if (reserveName) { try { if (statSync(join(outDir, file)).size === 0) rmSync(join(outDir, file)); } catch { /* */ } } };
+  releaseEarly(); // 接下來由 codexImage 處理訊號(殺 codex、清 thread、呼叫 onAbort)
   const r = await codexImage({ task, text, ref, timeout, dst: part, onAbort: (thread, cleaned) => {
     dropPlaceholder();
     try { update({ status: '被中止', thread, thread_cleaned: cleaned, file: null, ...(kind === 'item' ? { n: null } : {}) }); } catch { /* */ }

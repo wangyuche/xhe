@@ -14,7 +14,7 @@
 // 結束碼:0 成功;2 用法 / 找不到 Chrome;3 打不開(主文件不是 200、轉到別的主網域(去掉 www. 後主機名不同)、載入逾時、導覽失敗);
 //        4 沒抓到任何點陣圖(素材在加密包 / WebGL 壓縮貼圖等)。
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { decodePng } from './sprite.mjs';
@@ -47,6 +47,7 @@ if (!existsSync(CHROME)) { console.error(`錯誤:找不到 Google Chrome:${CHROM
 
 const out = resolve(outArg);
 // --out 要是新的或空的目錄:打錯路徑時不會動到別的東西(profile 只刪自己建的)
+if (existsSync(out) && !statSync(out).isDirectory()) { console.error(`錯誤:--out ${out} 已存在而且不是目錄`); process.exit(2); }
 if (existsSync(out) && readdirSync(out).length) { console.error(`錯誤:--out ${out} 已存在且不是空目錄;請給新的暫存目錄(例如 <tmp>/inv)`); process.exit(2); }
 mkdirSync(out, { recursive: true });
 const profile = join(out, 'chrome');
