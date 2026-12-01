@@ -590,6 +590,7 @@ if [ -x "$CH" ]; then
   o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/redirect" --out "$RW/inv3" --wait 3)"; rc=$?
   [ $rc -eq 3 ] && echo "$o" | grep -q '別的主網域' && [ ! -e "$RW/inv3/chrome" ] && ok "inventory:轉址到別的主網域(127.0.0.1 → localhost)→ 結束碼 3、profile 已刪" || bad "inventory 轉址" "rc=$rc $o"
   mkdir -p "$RW/inv-busy"; echo keep > "$RW/inv-busy/Chrome"; o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/slot/" --out "$RW/inv-busy" --wait 3 2>&1)"; [ $? -eq 2 ] && [ -f "$RW/inv-busy/Chrome" ] && ok "inventory:--out 已存在且不是空目錄 → 結束碼 2、什麼都不刪" || bad "inventory --out 非空" "$o"
+  t0=$(date +%s); o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/poll/" --out "$RW/invp" --wait 3)"; rc=$?; dt=$(( $(date +%s) - t0 )); [ $rc -eq 0 ] && [ $dt -lt 60 ] && ok "inventory:頁面一直輪詢 JSON → 照樣結束碼 0(${dt} 秒,不會等到整體逾時)" || bad "inventory 輪詢" "rc=$rc dt=$dt $o"
   o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/noimg/" --out "$RW/inv4" --wait 3)"; rc=$?
   [ $rc -eq 4 ] && [ -s "$RW/inv4/shot-3.png" ] && [ -s "$RW/inv4/inventory.json" ] && [ ! -e "$RW/inv4/chrome" ] && ok "inventory:沒有任何圖 → 結束碼 4(仍寫 inventory.json)" || bad "inventory 沒圖" "rc=$rc $o"
   o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/missing" --out "$RW/inv5" --wait 3)"; rc=$?
@@ -788,13 +789,13 @@ ST="$RO/stage"; mkdir -p "$ST/symbols" "$RW/notstage"; for f in symbol.high1.png
 o="$(R cleanup --art "$RA" --stage "$ST" --item symbol.high1)" && [ ! -e "$ST/symbols/symbol.high1.png" ] && [ ! -e "$ST/symbols/symbol.high1-slices.png" ] && [ ! -e "$ST/symbols/symbol.high1.clean.png" ] && [ -e "$ST/symbols/symbol.high1-2.png" ] && [ -e "$ST/symbols/symbol.high1-alt.png" ] && [ -e "$ST/symbols/symbol.high1.big.png" ] && [ -e "$ST/symbols/symbol.high10.png" ] && ok "restyle cleanup --item:只刪該項的輸出(symbol.high10 不動)" || bad "cleanup item" "$o $(ls "$ST/symbols")"
 o="$(R cleanup --stage "$RW/notstage" 2>&1)"; rc1=$?; o2="$(R cleanup --stage "$RA/restyle" 2>&1)"; rc2=$?; o3="$(R cleanup --tmp "$RW/notstage" 2>&1)"; rc3=$?; o4="$(R cleanup --stage "$ST/../../../restyle" 2>&1)"; rc4=$?
 [ $rc1 -eq 2 ] && [ $rc2 -eq 2 ] && [ $rc3 -eq 2 ] && [ $rc4 -eq 2 ] && [ -e "$RW/notstage/a.png" ] && [ -e "$RA/restyle/plan.json" ] && ok "restyle cleanup:stage / tmp 範圍外(含 ..)→ 結束碼 2,不刪" || bad "cleanup 範圍" "$rc1 $rc2 $rc3 $rc4 $o $o2 $o3 $o4"
-TT="$(node -e 'console.log(require("os").tmpdir())')/game-art-kit/gak-selftest-$$"; mkdir -p "$TT/run1"; echo x > "$TT/run1/shot-1.png"
+GAKROOT="$(node -e 'console.log(require("os").tmpdir())')/game-art-kit"; [ -d "$GAKROOT" ] && GAKROOT_EXISTED=1 || GAKROOT_EXISTED=0; TT="$GAKROOT/gak-selftest-$$"; mkdir -p "$TT/run1"; echo x > "$TT/run1/shot-1.png"
 mkdir -p "$TT/projx"; o="$(R cleanup --tmp "$TT" 2>&1)"; [ $? -eq 2 ] && [ -d "$TT/projx" ] && ok "restyle cleanup:--tmp 是 <name> 那層(不是派工 id)→ 結束碼 2、不刪" || bad "cleanup tmp 層級" "$o"; rm -rf "$TT/projx"
 mkdir -p "$RW/pixi/scripts/schemas"; cp "$K/schemas/validate.mjs" "$K/schemas/assets.schema.json" "$K/schemas/needs.schema.json" "$RW/pixi/scripts/schemas/"; echo '{"version":1,"design":{"width":1280,"height":720},"needs":[{"id":"ui.panel","type":"ui","group":"ui","purpose":"p","width":300,"height":100}]}' > "$RW/pixi/n.json"; o="$(node "$RW/pixi/scripts/schemas/validate.mjs" needs "$RW/pixi/n.json" 2>&1)" && ok "validate.mjs 只複製到遊戲專案(沒有 stems.mjs)時 needs 驗證照常可用" || bad "validate 單獨複製" "$o"
 mkdir -p "$RW/other/art/out/20261101-restyle/stage/x"; o="$(R cleanup --art "$RA" --stage "$RW/other/art/out/20261101-restyle/stage" 2>&1)"; [ $? -eq 2 ] && [ -d "$RW/other/art/out/20261101-restyle/stage/x" ] && ok "restyle cleanup:別的專案的 stage(不在 --art 的 out/ 底下)→ 結束碼 2、不刪" || bad "cleanup 跨專案" "$o"
 echo '{broken' > "$RW/bb.json"; mkdir -p "$RW/bbart/restyle"; cp "$RW/bb.json" "$RW/bbart/restyle/budget.json"; o="$(R budget --art "$RW/bbart" --limit 5 2>&1)"; rc=$?; [ $rc -eq 2 ] && ok "restyle budget:累計檔壞掉 → 結束碼 2(不是 6)" || bad "budget 壞檔" "rc=$rc $o"
 o="$(R cleanup --art "$RA" --stage "$ST" --tmp "$TT/run1")" && [ ! -e "$ST" ] && [ ! -e "$TT/run1" ] && ok "restyle cleanup:stage 整個與 \$TMPDIR/game-art-kit/ 底下的 tmp 刪除" || bad "cleanup 整個" "$o"
-rm -rf "$TT"; rmdir "$(dirname "$TT")" 2>/dev/null
+rm -rf "$TT"; [ "$GAKROOT_EXISTED" = 0 ] && rmdir "$GAKROOT" 2>/dev/null # 只刪這次建立的上層目錄
 
 o="$(node "$K/scripts/comfy.mjs" scrub-check "$RA" --paths)" && ! grep -rq "$W" "$RA" && ok "素材改風格產出不含本機絕對路徑(scrub-check --paths)" || bad "restyle 路徑" "$o"
 unset CODEX_EXE CODEX_HOME FAKE_CODEX_LOG

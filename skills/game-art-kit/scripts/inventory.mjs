@@ -120,7 +120,9 @@ function imageInfo(b) {
     // AVIF(ISOBMFF:ftyp 品牌 avif / avis,寬高在 ispe box)— stack-pixi 這類遊戲在 Chrome 只載入 .avif
     if (b.length >= 16 && b.toString('ascii', 4, 8) === 'ftyp' && /avi[fs]/.test(b.toString('ascii', 8, Math.min(b.length, 8 + b.readUInt32BE(0))))) {
       // 可能有多個 ispe(主圖、縮圖、alpha):取面積最大的當主圖尺寸
-      let best = null; for (let k = b.indexOf('ispe'); k > 0 && k + 16 <= b.length; k = b.indexOf('ispe', k + 4)) { const w = b.readUInt32BE(k + 8), h = b.readUInt32BE(k + 12); if (!best || w * h > best.width * best.height) best = { width: w, height: h }; }
+      // 只在 mdat(壓縮後的影像資料)之前找,避免資料裡剛好出現 'ispe' 這 4 個位元組
+      const mdat = b.indexOf('mdat'), lim = mdat > 0 ? mdat : b.length;
+      let best = null; for (let k = b.indexOf('ispe'); k > 0 && k + 16 <= lim; k = b.indexOf('ispe', k + 4)) { const w = b.readUInt32BE(k + 8), h = b.readUInt32BE(k + 12); if (!best || w * h > best.width * best.height) best = { width: w, height: h }; }
       if (best) return { format: 'avif', ...best };
       return { format: 'avif', width: 0, height: 0 };
     }
@@ -200,7 +202,9 @@ const responses = new Map(); // requestId → {url, mime, status, type}
 const bodies = new Map(); // 去 query 的網址 → {buf, mime, kind}
 const bodyJobs = [];
 // 等到沒有新的回應內容要讀(晚到的 loadingFinished 也會推進 bodyJobs):重複 allSettled 直到長度不再增加
-async function settleBodies() { let n = -1; while (n !== bodyJobs.length) { n = bodyJobs.length; await Promise.allSettled(bodyJobs); await sleep(300); } }
+// 最多等 10 秒:一直在輪詢 / 重載的頁面不會讓盤點等到整體逾時;之後新到的回應不再收
+let bodiesClosed = false;
+async function settleBodies() { const end = Date.now() + 10_000; let n = -1; while (n !== bodyJobs.length && Date.now() < end) { n = bodyJobs.length; await Promise.race([Promise.allSettled(bodyJobs), sleep(Math.max(0, end - Date.now()))]); await sleep(300); } bodiesClosed = true; await Promise.race([Promise.allSettled(bodyJobs), sleep(2000)]); }
 let docEvents = [], loaded = false; // 主文件事件:Page.navigate 回覆前就可能到,先全收再依 loaderId 篩
 
 function onEvent(m) {
@@ -221,7 +225,7 @@ function onEvent(m) {
     const isJson = r.mime.includes('json') || path.endsWith('.json');
     const isText = /\.atlas(\.txt)?$/.test(path) || (r.mime.startsWith('text/') && !/html|css|javascript/.test(r.mime) && !r.type?.match(/Document|Stylesheet|Script/));
     if (!isImg && !isJson && !isText) return;
-    if (p.encodedDataLength > 64 * 1024 * 1024) return;
+    if (p.encodedDataLength > 64 * 1024 * 1024 || bodiesClosed) return;
     bodyJobs.push(send('Network.getResponseBody', { requestId: p.requestId }).then((b) => {
       const buf = Buffer.from(b.body, b.base64Encoded ? 'base64' : 'utf8');
       // 以完整網址(含 query,去掉 #)為鍵:/img?id=wild 與 /img?id=scatter 是不同的圖;輸出時才去掉 query

@@ -6,6 +6,7 @@
 //                 phoenixFeather 是 rotate: true)、lantern.jpg(只有 JPEG 檔頭,fetch 讀完 body,不畫)、spark.gif(1×1)、
 //                 兩個按鈕 ui_spin_btn.png(圓形,右下)與 ui_turbo.png(方形,左下)、/slot/assets/sym?id=a 與 ?id=b(同路徑、query 不同的兩張 8×8)、橫長面板 ui_panel.png(300×100,邊框 8 px、中段素色,原尺寸畫在下方中央;九宮格項目);背景與符號是放大顯示(scale < 0.75 的情況);點擊 (100,100) 後才載入並畫 after_click.png(--click 測試)
 //   /adaptive/    canvas 屬性 = 視窗 × DPR(自適應),TexturePacker JSON(frames 為 array)ui.json + reel.png
+//   /poll/        同 /slot/,另外每 150 ms 輪詢一次 JSON
 //   /redirect     302 → http://localhost:<port>/slot/(主機名不同 = 別的主網域)
 //   /noimg/       有 canvas、沒有任何圖
 //   /missing      404
@@ -66,6 +67,8 @@ createServer((req, res) => {
   if (log) appendFileSync(log, `${req.headers.host} ${u.pathname}\n`);
   const send = (code, type, body) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store' }); res.end(body); };
   if (u.pathname === '/slot/' || u.pathname === '/slot/index.html') return send(200, 'text/html; charset=utf-8', slot);
+  // /poll/:和 /slot/ 一樣,另外每 150 ms 輪詢一次 JSON(測盤點不會一直等新回應)
+  if (u.pathname === '/poll/') return send(200, 'text/html; charset=utf-8', slot.replace('</script>', "setInterval(() => fetch('/slot/assets/symbols.json?t=' + Date.now()).then(r => r.json()), 150);</script>").replaceAll("'assets/", "'/slot/assets/"));
   if (u.pathname === '/adaptive/') return send(200, 'text/html; charset=utf-8', adaptive);
   if (u.pathname === '/noimg/') return send(200, 'text/html; charset=utf-8', noimg);
   if (u.pathname === '/redirect') { res.writeHead(302, { location: `http://localhost:${port}/slot/` }); return res.end(); }

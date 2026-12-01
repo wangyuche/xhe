@@ -187,6 +187,9 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   } });
   if (r.spawnError) { dropPlaceholder(); try { update({ status: `跑不了 codex:${r.spawnError.code ?? ''}`, file: null, ...(kind === 'item' ? { n: null } : {}) }); } catch { /* */ } die(`跑不了 codex:${r.spawnError.message}`, 3); }
   const patch = { thread: r.thread, reply: r.reply, usage: r.usage, violations: r.violations, status: r.status ?? '失敗', thread_cleaned: r.cleaned };
+  // 存檔與更新 manifest 期間被中止:檔案已存好就把那筆標成 ok(之後可以照常判定),沒存好就標被中止
+  const lateAbort = (sig) => { try { if (existsSync(join(outDir, file)) && statSync(join(outDir, file)).size > 0 && r.code === 0) update({ ...patch, images: r.images, sha256: r.sha256 }); else { dropPlaceholder(); update({ status: '被中止', file: null, ...(kind === 'item' ? { n: null } : {}) }); } } catch { /* */ } process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143); };
+  for (const s2 of SIGS) process.once(s2, lateAbort);
   if (r.code === 0) {
     try { renameSync(part, join(outDir, file)); }
     catch (e) { dropPlaceholder(); try { update({ ...patch, status: `抄圖失敗:${e.code ?? e.message}`, file: null, ...(kind === 'item' ? { n: null } : {}) }); } catch { /* */ } die(`Codex 出圖了,但存檔失敗(已算 1 張):${e.message}`, 3); }
@@ -196,6 +199,7 @@ async function generate({ art, outDir, budget, limit, run, timeout, kind, id, n,
   if (r.code === 3) patch.errors = r.errors;
   let manifest_warning;
   try { update(patch); } catch (e) { manifest_warning = `manifest 沒更新:${e.message}`; }
+  for (const s2 of SIGS) process.removeListener(s2, lateAbort);
   const res = { ok: r.code === 0, kind, id, n: r.code === 0 || kind === 'trial' ? n : null, status: patch.status, file: r.code === 0 ? join(outDir, file) : null, sha256: patch.sha256, thread: r.thread, thread_cleaned: r.cleaned, violations: r.violations, errors: patch.errors, quota: r.quota, budget: { used, limit }, manifest_warning, ...(r.orphans.length ? { unclaimed_codex_dirs: r.orphans } : {}) };
   if (r.code) die(`${patch.status}${r.errors.length ? ':' + r.errors.join(' / ') : ''}`, r.code, res);
   // 出圖成功但 manifest 沒更新(例如殘留的鎖):那筆會永遠 pending,verdict / 3 張上限都看不到它 → 當成錯誤停下,請人修 manifest
