@@ -12,7 +12,7 @@ bad()  { echo "FAIL  $1"; [ -n "${2:-}" ] && echo "$2" | sed 's/^/      /' | tai
 skip() { echo "SKIP  $1"; SKIP=$((SKIP + 1)); }
 W="$(mktemp -d)"; PID=""; REAL_HOME="$HOME"
 PID2=""; PID3=""
-cleanup() { [ -n "$PID" ] && kill "$PID" 2>/dev/null; [ -n "$PID2" ] && kill "$PID2" 2>/dev/null; [ -n "$PID3" ] && kill "$PID3" 2>/dev/null; pkill -f "user-data-dir=$W/" 2>/dev/null; rm -rf "$W"; }
+cleanup() { [ -n "${TT:-}" ] && rm -rf "$TT"; [ -n "$PID" ] && kill "$PID" 2>/dev/null; [ -n "$PID2" ] && kill "$PID2" 2>/dev/null; [ -n "$PID3" ] && kill "$PID3" 2>/dev/null; pkill -f "user-data-dir=$W/" 2>/dev/null; rm -rf "$W"; }
 trap cleanup EXIT
 
 if [ "${1:-}" = "--live" ]; then
@@ -719,6 +719,7 @@ o="$(node --input-type=module -e "import { itemState, contentSha } from '$K/scri
 o="$(node --input-type=module -e "import { isLocalUrl } from '$K/schemas/validate.mjs'; const loc=['http://0.1.2.3/','http://[::]:8080/','http://[::c0a8:105]/','http://[64:ff9b::c0a8:105]/']; const bad=loc.filter(u=>!isLocalUrl(u)); console.log(JSON.stringify(bad)); process.exit(bad.length?1:0)")" && ok "validate isLocalUrl:0.x、[::]、IPv4-compatible、NAT64 都算區網" || bad "isLocalUrl 補強" "$o"
 o="$(R verdict --out-dir "$RW/notstage" --item symbol.high1 --n 1 accepted 2>&1)"; [ $? -eq 2 ] && ok "restyle verdict:--out-dir 不是 *-restyle → 結束碼 2" || bad "verdict out-dir" "$o"
 o="$(node --input-type=module -e "import { itemState, contentSha } from '$K/scripts/restyle.mjs'; const st={style:'s'}; const it={id:'s.w',subject:'S',role:'symbol-wild',gen_aspect:'square'}; const h=contentSha(it,st); const e=[{e:{kind:'item',id:'s.w',file:'s.w-1.png',status:'ok',verdict:null,anchor_sha:'A',subject_sha:h}}]; const r=itemState(e,it,'A',false,st); process.exit(r.undecided&&!r.skip?0:1)")" && ok "restyle itemState:第一張出圖後還沒判定(沒有 accepted)也算 undecided → 不再送出" || bad "itemState 第一張未判定" "$o"
+o="$(R gen --plan "$PL" --item symbol.wild --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-x --timeout 900 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '840' && ok "restyle gen:--timeout 超過 840 秒 → 結束碼 2" || bad "gen timeout 上限" "$o"
 o="$(R pending --plan "$PL" --redo nope 2>&1)"; [ $? -eq 2 ] && ok "restyle pending:--redo 的 id 不在 plan → 結束碼 2" || bad "pending redo id" "$o"
 cp "$RO/manifest.json" "$RW/m.bak"; node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));const e=[...m.items].reverse().find(x=>x.kind==="item"&&x.id==="symbol.high1"&&x.anchor_sha);m.items.push({...e,uid:"inflight-test",status:"pending",verdict:null,file:null,at:new Date().toISOString()});fs.writeFileSync(f,JSON.stringify(m,null,1))' "$RO/manifest.json"
 n0=$(cnt); o="$(R gen --plan "$PL" --item symbol.high1 --ref "$RA/restyle/anchor.png" --out-dir "$RO" --budget "$RB" --limit 12 --run r-5 --redo 2>&1)"; rc=$?; cp "$RW/m.bak" "$RO/manifest.json"; [ $rc -eq 2 ] && echo "$o" | grep -q '平行' && [ "$(cnt)" = "$n0" ] && ok "restyle gen:同 id 有 15 分鐘內的 pending(平行的 gen 正在出圖)→ 結束碼 2、不送出" || bad "gen in-flight" "rc=$rc $o"

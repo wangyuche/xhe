@@ -147,6 +147,8 @@ node <kit>/scripts/voice.mjs scan   --art art          # 金鑰完全比對(只�
 
 參考的老虎機是**別人的**:原圖只用來知道「有哪些素材、各是什麼角色、多大、要不要透明」;原圖與截圖不寫進 `art/`、不送 Codex / ComfyUI、不當參考圖(截圖只在 `<tmp>`)。每個素材只沿用遊戲功能角色與尺寸,畫什麼由新風格決定。Codex 用使用者 ChatGPT 方案額度,保護同角色動作(`codex.mjs` 共用:ChatGPT 登入檢查、唯讀沙箱、空暫存工作目錄、事件白名單、環境白名單、thread 目錄清除、逾時 / 中止殺程序群組)。
 
+交付的 `assets.json` 可能有選填 `stretchTo`(九宮格要拉到的顯示尺寸)。接素材的遊戲專案若在這個欄位加入前建立,專案內複製的驗證器與 build-assets.mjs 是舊版,`npm run assets` 會回「未知欄位 stretchTo」:先照 stack-pixi SKILL.md「既有專案的素材驗證器」更新,再接素材(game-frontend-owner 負責)。
+
 ```bash
 # 1. 盤點(本機 Chrome headless、拋棄式 profile <out>/chrome + --disk-cache-size=1,結束(含錯誤 / SIGINT / SIGTERM)關 Chrome、刪 profile)
 node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv [--wait 15] [--click x,y]... [--mobile] [--load-timeout 30]

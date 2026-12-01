@@ -54,6 +54,8 @@ const profile = join(out, 'chrome');
 mkdirSync(profile);
 const VIEWPORTS = mobile ? [[390, 844], [430, 932]] : [[1280, 720], [1920, 1080]];
 const mainHost = (h) => String(h).toLowerCase().replace(/^www\./, '');
+// 同一個網站:主機名相同,或一方是另一方的子網域(example.com ↔ m.example.com / game.example.com);IP 只比完全相同
+const sameSite = (a, b) => a === b || (!/^[\d.]+$|:/.test(a + b) && (a.endsWith('.' + b) || b.endsWith('.' + a)));
 const startHost = mainHost(startUrl.hostname);
 const stripQuery = (u) => { try { const x = new URL(u); x.search = ''; x.hash = ''; return x.href; } catch { return u; } };
 
@@ -236,7 +238,7 @@ function checkDocs(idx, loaderId, requireOk) {
   if (idx === 0) { result.http = last?.status ?? null; result.final_url = last?.url ?? null; }
   for (const d of mainDocs) {
     let host; try { host = mainHost(new URL(d.url).hostname); } catch { continue; }
-    if (host !== startHost) throw new Exit(3, `redirect: 轉到別的主網域 ${host}(原本 ${startHost})`);
+    if (!sameSite(host, startHost)) throw new Exit(3, `redirect: 轉到別的主網域 ${host}(原本 ${startHost})`);
   }
   if (!requireOk) return;
   if (!last) throw new Exit(3, 'http: 沒收到主文件的回應');
@@ -249,7 +251,7 @@ async function measure(vp) {
   const r = await send('Runtime.evaluate', { expression: MEASURE, returnByValue: true });
   const m = JSON.parse(r.result.value);
   let host = null; try { host = mainHost(new URL(m.href).hostname); } catch { /* about:blank 等 */ }
-  if (/^https?:/.test(m.href) && host !== startHost) throw new Exit(3, `redirect: 頁面轉到別的主網域 ${host}(原本 ${startHost})`);
+  if (/^https?:/.test(m.href) && !sameSite(host, startHost)) throw new Exit(3, `redirect: 頁面轉到別的主網域 ${host}(原本 ${startHost})`);
   result.viewports.push({ width: vp[0], height: vp[1], mobile, devicePixelRatio: m.devicePixelRatio, canvas: m.canvas, canvases: m.canvases, innerWidth: m.innerWidth, innerHeight: m.innerHeight });
 }
 async function shot(n) {

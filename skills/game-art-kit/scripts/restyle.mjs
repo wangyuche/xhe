@@ -83,7 +83,8 @@ function restyleDirs(art) {
 // manifest 存在但讀不懂 → 停(結束碼 2):當成空的會讓 3 張上限與 accepted 跳過失效、重複花額度
 const readManifest = (dir) => { const f = join(dir, 'manifest.json'); if (!existsSync(f)) return []; let m; try { m = JSON.parse(readFileSync(f, 'utf8')); } catch (e) { die(`${f} 壞了(不是 JSON:${e.message}):不要猜,請檢查或從 .broken-* / git 還原`); } if (!Array.isArray(m?.items)) die(`${f} 格式不對(要有 items 陣列)`); return m.items; };
 // 依時間順序(目錄名 = 日期開頭,同目錄依追加順序)
-const allEntries = (art) => restyleDirs(art).flatMap(dir => readManifest(dir).map(e => ({ dir, e })));
+// 依紀錄時間(at)排序:後續派工可能沿用較早日期的過程目錄,目錄名的順序不等於時間順序;沒有 at 的舊紀錄照目錄與追加順序排在前面
+const allEntries = (art) => restyleDirs(art).flatMap(dir => readManifest(dir).map(e => ({ dir, e }))).map((x, i) => ({ x, i })).sort((p, q) => ((p.x.e.at ? Date.parse(p.x.e.at) : 0) - (q.x.e.at ? Date.parse(q.x.e.at) : 0)) || p.i - q.i).map(({ x }) => x);
 // 正在出圖的紀錄:status pending 且 15 分鐘內(Codex 單張上限 540 秒;更舊的 pending 是被 SIGKILL 留下的,不擋)
 const inFlight = (entries, pred) => entries.some(({ e }) => e.status === 'pending' && pred(e) && e.at && Date.now() - Date.parse(e.at) < 15 * 60 * 1000);
 const countGenerated = (art) => allEntries(art).filter(({ e }) => e.kind === 'trial' || e.kind === 'item').length;
@@ -285,7 +286,8 @@ export function needs(planPath, { out, art: artArg }) {
 
 export function verdict({ outDir, item, n, value, art: artArg }) {
   if (!['accepted', 'rejected'].includes(value)) die('最後一個參數要是 accepted 或 rejected');
-  checkOutDir(real(artArg ?? 'art'), real(outDir)); // 必須是這個專案的 art/out/<日期>-restyle
+  // 沒給 --art 時從 out-dir 推(art/out/<日期>-restyle → art):不依目前目錄
+  checkOutDir(real(artArg ?? dirname(dirname(resolve(outDir)))), real(outDir)); // 必須是 art/out/<日期>-restyle
   const manifest = join(resolve(outDir), 'manifest.json');
   if (!existsSync(manifest)) die(`${manifest} 不存在`);
   let found = 0;
@@ -394,6 +396,8 @@ if (isMain) {
     const [cmd, ...rest] = process.argv.slice(2);
     const f = {}, pos = [];
     for (let i = 0; i < rest.length; i++) { const a = rest[i]; if ((a === '--redo' && cmd !== 'pending') || a === '--repick' || a === '--allow-missing') f[a.slice(2)] = true; else if (a.startsWith('--')) f[a.slice(2)] = rest[++i] ?? die(`${a} 缺值`); else pos.push(a); }
+    // 單張逾時上限 840 秒:平行判斷把 15 分鐘內的 pending 當成正在出圖,逾時要比它短
+    const maxTimeout = (t) => { if (t > 840) die('--timeout 最多 840 秒(15 分鐘內的 pending 才算正在出圖)'); return t; };
     const int = (k, def) => { const v = f[k] ?? def; if (v == null) die(`缺 --${k}`); if (!/^\d+$/.test(String(v)) || Number(v) < 1) die(`--${k} 要是正整數`); return Number(v); };
     const plan = () => f.plan ?? die('缺 --plan <art/restyle/plan.json>');
     let r;
@@ -407,8 +411,8 @@ if (isMain) {
       const p = loadPlan(plan()), art = artOf(plan(), f.art);
       if (f.trial != null) r = { task: 'task_trial', prompt: trialPrompt(p, int('trial')) };
       else r = { task: 'task_ref', prompt: itemPrompt(p, loadStyle(art), itemOf(p, f.item ?? die('缺 --item <id> 或 --trial <n>'))) };
-    } else if (cmd === 'trial') r = await trial(plan(), { n: int('n'), outDir: f['out-dir'] ?? die('缺 --out-dir'), budget: f.budget, limit: f.limit != null ? int('limit') : undefined, run: f.run, art: f.art, timeout: int('timeout', 540), redo: !!f.redo });
-    else if (cmd === 'gen') r = await gen(plan(), { item: f.item ?? die('缺 --item'), ref: f.ref, outDir: f['out-dir'] ?? die('缺 --out-dir'), budget: f.budget, limit: f.limit != null ? int('limit') : undefined, run: f.run, art: f.art, timeout: int('timeout', 540), redo: !!f.redo });
+    } else if (cmd === 'trial') r = await trial(plan(), { n: int('n'), outDir: f['out-dir'] ?? die('缺 --out-dir'), budget: f.budget, limit: f.limit != null ? int('limit') : undefined, run: f.run, art: f.art, timeout: maxTimeout(int('timeout', 540)), redo: !!f.redo });
+    else if (cmd === 'gen') r = await gen(plan(), { item: f.item ?? die('缺 --item'), ref: f.ref, outDir: f['out-dir'] ?? die('缺 --out-dir'), budget: f.budget, limit: f.limit != null ? int('limit') : undefined, run: f.run, art: f.art, timeout: maxTimeout(int('timeout', 540)), redo: !!f.redo });
     else if (cmd === 'verdict') r = verdict({ art: f.art, outDir: f['out-dir'] ?? die('缺 --out-dir'), item: f.item ?? die('缺 --item'), n: int('n'), value: pos[0] ?? die('缺 accepted|rejected') });
     else if (cmd === 'pick') r = pick(plan(), { trial: f.trial, repick: !!f.repick, art: f.art });
     else if (cmd === 'budget') r = budgetStatus(resolve(f.art ?? die('缺 --art')), f.limit != null ? int('limit') : undefined);
