@@ -87,6 +87,17 @@ const readManifest = (dir) => { const f = join(dir, 'manifest.json'); if (!exist
 const allEntries = (art) => restyleDirs(art).flatMap(dir => readManifest(dir).map(e => ({ dir, e }))).map((x, i) => ({ x, i })).sort((p, q) => ((p.x.e.at ? Date.parse(p.x.e.at) : 0) - (q.x.e.at ? Date.parse(q.x.e.at) : 0)) || p.i - q.i).map(({ x }) => x);
 // 正在出圖的紀錄:status pending 且 15 分鐘內(Codex 單張上限 540 秒;更舊的 pending 是被 SIGKILL 留下的,不擋)
 const inFlight = (entries, pred) => entries.some(({ e }) => e.status === 'pending' && pred(e) && e.at && Date.now() - Date.parse(e.at) < 15 * 60 * 1000);
+// 已交付的尺寸和 plan 不同(「尺寸改 <id>=…」之後):不用重畫,拿 accepted 那張重做後處理與交付。回傳原因或 null
+export function needsReprocess(art, item) {
+  const f = join(art, 'assets', 'assets.json'); if (!existsSync(f)) return null;
+  let a; try { a = JSON.parse(readFileSync(f, 'utf8')); } catch { return null; }
+  const d = (a.assets ?? []).find(x => x?.id === item.id); if (!d) return null;
+  const diff = [];
+  if (d.width !== item.width || d.height !== item.height) diff.push(`顯示尺寸 ${d.width}×${d.height} → ${item.width}×${item.height}`);
+  const st = item.stretch_to ?? null, dt = d.stretchTo ?? null;
+  if (JSON.stringify(st) !== JSON.stringify(dt)) diff.push(`stretchTo ${JSON.stringify(dt)} → ${JSON.stringify(st)}`);
+  return diff.length ? diff.join(';') : null;
+}
 const countGenerated = (art) => allEntries(art).filter(({ e }) => e.kind === 'trial' || e.kind === 'item').length;
 
 // ---------- 提示詞 ----------
@@ -214,7 +225,7 @@ export async function gen(planPath, { item: id, ref, outDir, budget, limit, run,
   // 有還沒判定的新圖:不記帳、不送出,交回那張讓 agent 先看圖寫 verdict
   // out_dir:那張圖所在的過程目錄(可能是較早日期的),verdict / stage / source 都要用它,不是這次的 <D>
   if (st.undecided) return { ok: true, undecided: true, reason: st.reason, id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file), out_dir: st.latest.dir };
-  if (st.skip) return { ok: true, skipped: true, reason: st.reason, id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file), out_dir: st.latest.dir };
+  if (st.skip) { const rp = needsReprocess(art, item); return { ok: true, skipped: true, reason: st.reason, id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file), out_dir: st.latest.dir, ...(rp ? { reprocess: true, reprocess_reason: rp } : {}) }; }
   const same = st.generated;
   if (same >= 3) die(`${id} 在相同的 anchor 與 subject 下已生成 ${same} 次(首次 + 重出 2 次):不再送出,記失敗`, 5, { ok: false, id, generated: same });
   const reserveName = () => {
@@ -261,15 +272,15 @@ export function pendingItems(planPath, { art: artArg, redo = [] }) {
   // style.json 存在就用和 gen 相同的 loadStyle(壞掉 / style 空白一樣報錯),估算才不會和 gen 不一致
   // 只拿 style.json 算雜湊:壞掉的 JSON 照樣報錯(和 gen 一致),style 還是空的(pick 後還沒寫)不報錯,輸出 style_empty 提醒
   const styleFile = join(art, 'restyle', 'style.json'); const style = existsSync(styleFile) ? readJson(styleFile, 'style.json') : null;
-  const entries = allEntries(art), todo = [], skipped = [], blocked = [], undecided = [];
+  const entries = allEntries(art), todo = [], skipped = [], blocked = [], undecided = [], reprocess = [];
   for (const item of plan.items) {
     const st = itemState(entries, item, anchor_sha, redo.includes(item.id), style, plan);
-    if (st.skip) skipped.push(item.id);
+    if (st.skip) { skipped.push(item.id); const rp = needsReprocess(art, item); if (rp) reprocess.push({ id: item.id, reason: rp, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file), out_dir: st.latest.dir }); }
     else if (st.undecided) undecided.push({ id: item.id, n: st.latest.e.n, file: join(st.latest.dir, st.latest.e.file), out_dir: st.latest.dir });
     else if (st.blocked) blocked.push({ id: item.id, generated: st.generated });
     else todo.push({ id: item.id, reason: st.reason });
   }
-  return { ok: true, anchor: !!anchor_sha, count: todo.length, items: todo, skipped, blocked, undecided, ...(anchor_sha ? {} : { note: '還沒有 anchor.png:要先 pick 選定試作' }), ...(style && !style.style ? { style_empty: true } : {}) };
+  return { ok: true, anchor: !!anchor_sha, count: todo.length, items: todo, skipped, blocked, undecided, reprocess, ...(anchor_sha ? {} : { note: '還沒有 anchor.png:要先 pick 選定試作' }), ...(style && !style.style ? { style_empty: true } : {}) };
 }
 
 // ---------- 其他子命令 ----------
