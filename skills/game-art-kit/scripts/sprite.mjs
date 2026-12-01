@@ -431,7 +431,8 @@ export function measureSlices(img, density) {
   const off = box.filter(o => !match(o)).length / box.length;
   if (off > 0.03) errs.push(`中段不是素色(中間 20% 有 ${(off * 100).toFixed(1)}% 像素離中位色 > ${SLICE_TOL}):中間有圖案,不能九宮格拉伸,重出`);
   // 從中段往外掃:連續 3 px 不是中段色 → 邊框內緣(貼邊 2 px 也算);回傳從邊算起的厚度
-  const scan = (len, at) => { const mid = len >> 1; for (let i = mid; i >= 2; i--) if (!match(at(i)) && !match(at(i - 1)) && !match(at(i - 2))) return i + 1; return !match(at(1)) && !match(at(0)) ? 2 : match(at(0)) ? 0 : 1; };
+  // 從中間往外找不是中段色的連續段:長度 ≥ 3,或段落落在最外 4 px 內(貼邊細框、外面還有一圈底色描邊也算)→ 該段最內側就是邊框內緣
+  const scan = (len, at) => { for (let i = len >> 1; i >= 0; ) { if (match(at(i))) { i--; continue; } let run = 0; while (i - run >= 0 && !match(at(i - run))) run++; if (run >= 3 || i <= 3) return i + 1; i -= run; } return 0; };
   const rows = [], cols = []; for (let y = by0; y < by1; y++) rows.push(y); for (let x = bx0; x < bx1; x++) cols.push(x);
   // 中段(30%–70%)不是中段色的像素超過 3% 的列 / 欄不拿來量(和上面的素色檢查同一個容許值);
   // 拿來量的列 / 欄,從中間往外掃時要「連續 3 px 不是中段色」才算邊框內緣,零星雜點不會被當成邊框

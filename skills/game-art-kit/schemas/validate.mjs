@@ -146,16 +146,17 @@ function semanticItem(kind, a, i, root, errs) {
 
 export function isLocalUrl(u) {
   let h; try { h = new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, ''); } catch { return false; }
-  if (h === 'localhost' || h === '0.0.0.0' || h === '::1' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
+  if (h === 'localhost' || h === '0.0.0.0' || h === '::1' || h === '::' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
   // 內網常見的網域尾碼與單段主機名(例如 http://nas:8080/)
   if (/\.(localhost|local|lan|internal|intranet|corp|home|home\.arpa|localdomain|private)$/.test(h)) return true;
   if (!h.includes('.') && !h.includes(':')) return true;
   // IPv4-mapped IPv6(::ffff:c0a8:105 / ::ffff:192.168.1.5)轉回 IPv4 再判斷
-  const mapped = /^::ffff:(?:(\d{1,3}(?:\.\d{1,3}){3})|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(h);
+  // 內嵌 IPv4 的 IPv6:IPv4-mapped(::ffff:)、IPv4-compatible(::)、NAT64(64:ff9b::)
+  const mapped = /^(?:::ffff:|::|64:ff9b::)(?:(\d{1,3}(?:\.\d{1,3}){3})|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(h);
   if (mapped) h = mapped[1] ?? [parseInt(mapped[2], 16) >> 8, parseInt(mapped[2], 16) & 255, parseInt(mapped[3], 16) >> 8, parseInt(mapped[3], 16) & 255].join('.');
   const m = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h); if (!m) return false;
   const [a, b] = [+m[1], +m[2]];
-  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  return a === 0 || a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
 }
 const RATIO = { square: 1, portrait: 2 / 3, landscape: 3 / 2 };
 // 素材改風格 plan 的語意檢查與原檔名詞幹比對

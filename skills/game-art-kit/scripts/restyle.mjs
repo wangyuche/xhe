@@ -218,7 +218,11 @@ export function itemState(entries, item, anchor_sha, redo = false, style = null,
   // 最新一筆是 rejected(使用者或 agent 否決了)就不跳過;最新一筆只是失敗紀錄(沒有檔案)時,沿用之前 accepted 的那張
   // 只看「同 anchor / subject、比 accepted 那張更新」的紀錄裡有沒有 rejected(別的 subject 下的否決不影響)
   const accIdx = accepted ? mine.indexOf(accepted) : -1;
-  const latestRejected = accIdx >= 0 && mine.slice(accIdx + 1).some(({ e }) => e.verdict === 'rejected' && e.anchor_sha === anchor_sha && e.subject_sha === subject_sha);
+  const newer = accIdx >= 0 ? mine.slice(accIdx + 1).filter(({ e }) => e.anchor_sha === anchor_sha && e.subject_sha === subject_sha) : [];
+  const latestRejected = newer.some(({ e }) => e.verdict === 'rejected');
+  // accepted 之後有同雜湊、出圖成功但還沒判定的新圖(例如「重做」後派工中斷):不要跳過,先判定那張
+  const undecided = newer.find(({ e }) => e.status === 'ok' && e.file && e.verdict == null);
+  if (!redo && undecided) return { skip: false, reason: '有還沒判定的新圖(先看圖寫 verdict)', latest: undecided, undecided: true, generated: mine.filter(({ e }) => e.status === 'ok' && e.anchor_sha === anchor_sha && e.subject_sha === subject_sha).length, subject_sha };
   if (!redo && anchor_sha && accepted && !latestRejected)
     return { skip: true, reason: '已有 accepted 的一張,anchor 與 subject 都沒變', latest: accepted, generated, subject_sha };
   const reason = redo ? '重做' : !latest ? '還沒生成' : latest.e.verdict === 'accepted' ? (latest.e.anchor_sha !== anchor_sha ? '換了 anchor' : '改了 subject 或風格描述') : latest.e.verdict === 'rejected' ? '上一張 rejected' : '還沒有 accepted 的一張';
@@ -232,7 +236,8 @@ export function pendingItems(planPath, { art: artArg, redo = [] }) {
   const anchor = join(art, 'restyle', 'anchor.png');
   const anchor_sha = existsSync(anchor) ? fileSha16(anchor) : null;
   // style.json 存在就用和 gen 相同的 loadStyle(壞掉 / style 空白一樣報錯),估算才不會和 gen 不一致
-  const styleFile = join(art, 'restyle', 'style.json'); const style = existsSync(styleFile) ? loadStyle(art) : null;
+  // 只拿 style.json 算雜湊:壞掉的 JSON 照樣報錯(和 gen 一致),style 還是空的(pick 後還沒寫)不報錯,輸出 style_empty 提醒
+  const styleFile = join(art, 'restyle', 'style.json'); const style = existsSync(styleFile) ? readJson(styleFile, 'style.json') : null;
   const entries = allEntries(art), todo = [], skipped = [], blocked = [];
   for (const item of plan.items) {
     const st = itemState(entries, item, anchor_sha, redo.includes(item.id), style, plan);
@@ -240,7 +245,7 @@ export function pendingItems(planPath, { art: artArg, redo = [] }) {
     else if (st.blocked) blocked.push({ id: item.id, generated: st.generated });
     else todo.push({ id: item.id, reason: st.reason });
   }
-  return { ok: true, anchor: !!anchor_sha, count: todo.length, items: todo, skipped, blocked, ...(anchor_sha ? {} : { note: '還沒有 anchor.png:要先 pick 選定試作' }) };
+  return { ok: true, anchor: !!anchor_sha, count: todo.length, items: todo, skipped, blocked, ...(anchor_sha ? {} : { note: '還沒有 anchor.png:要先 pick 選定試作' }), ...(style && !style.style ? { style_empty: true } : {}) };
 }
 
 // ---------- 其他子命令 ----------
@@ -356,6 +361,8 @@ export function cleanup({ stage, item, tmp, art: artArg }) {
     const roots = [...new Set([real(tmpdir()), resolve(tmpdir())])].map(r => join(r, 'game-art-kit'));
     const t = real(tmp);
     if (!roots.some(root => t.startsWith(root + sep))) die(`--tmp 只能是 $TMPDIR/game-art-kit/ 底下的路徑(收到 ${tmp})`);
+    // 只能是派工 id 那一層(game-art-kit/<name>/<派工 id>):上一層會連同專案平行派工的暫存一起刪
+    if (!roots.some(root => t.startsWith(root + sep) && t.slice(root.length + 1).split(sep).filter(Boolean).length === 2)) die(`--tmp 要恰好是 $TMPDIR/game-art-kit/<name>/<派工 id>(收到 ${tmp})`);
     if (existsSync(t)) { rmSync(t, { recursive: true, force: true }); removed.push(t); }
   }
   return { ok: true, removed: removed.length };
