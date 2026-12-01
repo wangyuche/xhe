@@ -64,7 +64,8 @@ check "--repo 缺值不 crash" bash -c "bash '$BOT' --repo 2>&1 | grep -q '後�
 check "--repo 格式錯誤拒絕" bash -c "! bash '$BOT' --repo 'bad repo' token 2>/dev/null"
 
 # --- 假 API ---
-python3 -I "$HERE/mock_api.py" "$TMP/port" & MOCK_PID=$!
+mkdir -p "$TMP/mock"
+python3 -I "$HERE/mock_api.py" "$TMP/port" "$TMP/mock" & MOCK_PID=$!
 for _ in $(seq 50); do [[ -s $TMP/port ]] && break; sleep 0.1; done
 export GITHUB_BOT_API_URL="http://127.0.0.1:$(cat "$TMP/port")"
 
@@ -99,7 +100,7 @@ mkdir -p "$TMP/fastbin"; printf '#!/bin/sh\nexit 0\n' > "$TMP/fastbin/sleep"; ch
 mkdir -p "$TMP/slbin"; printf '#!/bin/sh\necho called >> "%s"\n' "$TMP/sleep.log" > "$TMP/slbin/sleep"; chmod +x "$TMP/slbin/sleep"
 REAL_PATH=$PATH; export PATH="$TMP/fastbin:$PATH"
 sha_of() { printf "$1%.0s" $(seq 40); }
-check "沒有 CI 時合併,回傳 merge commit" [ "$(bash "$BOT" --repo o/r merge 7 --sha "$A40")" = "$B40" ]
+check "沒有 CI 時合併,回傳 merge commit" [ "$(bash "$BOT" --repo o/r merge 7 --sha "$A40" 2>/dev/null)" = "$B40" ]
 check "merge SHA 不符拒絕" bash -c "bash '$BOT' --repo o/r merge 7 --sha $C40 2>&1 | grep -q '重新 review'"
 check "merge 缺 --sha 拒絕" bash -c "! bash '$BOT' --repo o/r merge 7 2>/dev/null"
 check "merge 短 SHA 拒絕" bash -c "! bash '$BOT' --repo o/r merge 7 --sha abc1234 2>/dev/null"
@@ -110,11 +111,11 @@ check "merge GitHub 說 unstable 拒絕" bash -c "bash '$BOT' --repo o/r merge 9
 : > "$TMP/sleep.log"
 check "merge closed 立即拒絕(不輪詢)" bash -c "PATH='$TMP/slbin:$PATH' bash '$BOT' --repo o/r merge 10 --sha $A40 2>&1 | grep -q '不是 open' && [ ! -s '$TMP/sleep.log' ]"
 check "外部 CI App 的 check suite(還沒 run)算 CI" bash -c "bash '$BOT' --repo o/r merge 22 --sha $(sha_of e) 2>&1 | grep -q '外部 App 的 check suite@eeeeeeeeeeee(1)'"
-check "只有 GitHub Actions 的空 check suite 不算 CI" [ "$(bash "$BOT" --repo o/r merge 11 --sha "$(sha_of 1)")" = "$B40" ]
+check "只有 GitHub Actions 的空 check suite 不算 CI" [ "$(bash "$BOT" --repo o/r merge 11 --sha "$(sha_of 1)" 2>/dev/null)" = "$B40" ]
 check "base 分支有 workflow 就不自動合併" bash -c "bash '$BOT' --repo o/r merge 20 --sha $(sha_of c) 2>&1 | grep -q '.github/workflows@abababababab'"
 check "workflow 查詢回應不是 JSON 時拒絕(fail closed)" bash -c "bash '$BOT' --repo o/r merge 21 --sha $(sha_of d) 2>&1 | grep -q '不是預期的 JSON'"
 check "base 分支 commit 有外部 CI status 就不自動合併" bash -c "bash '$BOT' --repo o/r merge 23 --sha $(sha_of 0) 2>&1 | grep -q 'commit status@acacacacacac(1)'"
-check "Actions 關閉(runs 404)不算 CI" [ "$(bash "$BOT" --repo o/r merge 19 --sha "$(sha_of 9)")" = "$B40" ]
+check "Actions 關閉(runs 404)不算 CI" [ "$(bash "$BOT" --repo o/r merge 19 --sha "$(sha_of 9)" 2>/dev/null)" = "$B40" ]
 check "有 check run 就不自動合併" bash -c "bash '$BOT' --repo o/r merge 12 --sha $(sha_of 2) 2>&1 | grep -q 'check run@222222222222(1)'"
 check "有 commit status 就不自動合併" bash -c "bash '$BOT' --repo o/r merge 13 --sha $(sha_of 3) 2>&1 | grep -q 'commit status@333333333333(1)'"
 check "有 workflow run 就不自動合併" bash -c "bash '$BOT' --repo o/r merge 14 --sha $(sha_of 4) 2>&1 | grep -q 'workflow run@444444444444(1)'"
@@ -125,6 +126,111 @@ check "合併前最後一次才出現的 CI 也擋" bash -c "bash '$BOT' --repo 
 : > "$TMP/sleep.log"
 (PATH="$TMP/slbin:$PATH" bash "$BOT" --repo o/r merge 7 --sha "$A40" >/dev/null 2>&1)
 check "沒有 CI 時也先等 15 秒(3 次 sleep)確認" [ "$(wc -l < "$TMP/sleep.log")" -eq 3 ]
+
+# --- 合併後刪除功能分支 ---
+DLOG="$TMP/mock/deletes.log"
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 7 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "預設刪遠端分支:stdout 仍只有 merge SHA" [ "$RC" -eq 0 -a "$OUT" = "$B40" ]
+check "預設刪遠端分支:呼叫 DELETE refs" grep -qx 'feat/pr7' "$DLOG"
+check "預設刪遠端分支:stderr 印結果" grep -qx 'deleted remote branch: feat/pr7' "$TMP/m.err"
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 7 --sha "$A40" --keep-branch 2>"$TMP/m.err"); RC=$?
+check "--keep-branch 不刪遠端" [ "$RC" -eq 0 -a "$OUT" = "$B40" -a ! -s "$DLOG" ]
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 31 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "fork PR 不刪遠端" [ "$RC" -eq 0 -a "$OUT" = "$B40" -a ! -s "$DLOG" ]
+check "fork PR 印說明" grep -q '來自 fork' "$TMP/m.err"
+OUT=$(bash "$BOT" --repo o/r merge 32 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "DELETE 失敗只警告、結束碼 0" [ "$RC" -eq 0 -a "$OUT" = "$B40" ]
+check "DELETE 失敗印警告" grep -q '刪除遠端分支 feat/fail 失敗' "$TMP/m.err"
+check "DELETE 失敗警告含狀態碼與 message" grep -q 'HTTP 500 Server Error' "$TMP/m.err"
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 33 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "遠端分支已不存在(查分支 404)不呼叫 DELETE" bash -c "[ $RC -eq 0 ] && [ ! -s '$DLOG' ] && grep -q 'already gone: feat/gone' '$TMP/m.err' && ! grep -q 'deleted remote' '$TMP/m.err'"
+for n_ref in 34:develop 35:release/x; do
+  : > "$DLOG"
+  OUT=$(bash "$BOT" --repo o/r merge "${n_ref%%:*}" --sha "$A40" 2>"$TMP/m.err"); RC=$?
+  check "長期分支 ${n_ref#*:} 不刪" bash -c "[ $RC -eq 0 ] && [ '$OUT' = '$B40' ] && [ ! -s '$DLOG' ] && grep -q '長期分支' '$TMP/m.err'"
+done
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 36 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "受保護分支不刪" bash -c "[ $RC -eq 0 ] && [ ! -s '$DLOG' ] && grep -q '受保護,不刪' '$TMP/m.err'"
+OUT=$(bash "$BOT" --repo o/r merge 37 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "DELETE 422 且分支仍在 → 警告、不印 deleted、結束碼 0" bash -c "[ $RC -eq 0 ] && grep -q '警告.*HTTP 422 Cannot delete' '$TMP/m.err' && ! grep -qE 'deleted remote|already gone' '$TMP/m.err'"
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 38 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "查分支失敗不刪" bash -c "[ $RC -eq 0 ] && [ ! -s '$DLOG' ] && grep -q '查不到遠端分支 feat/qerr 的狀態(HTTP 500' '$TMP/m.err'"
+OUT=$(bash "$BOT" --repo o/r merge 39 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "DELETE 422 但再查 404 → 已不存在" bash -c "[ $RC -eq 0 ] && grep -q 'already gone: feat/race' '$TMP/m.err' && ! grep -q 警告 '$TMP/m.err'"
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 40 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "還有以它為 base 的 open PR 時不刪遠端" bash -c "[ $RC -eq 0 ] && [ ! -s '$DLOG' ] && grep -q 'open PR(#41)' '$TMP/m.err'"
+: > "$DLOG"
+OUT=$(bash "$BOT" --repo o/r merge 41 --sha "$A40" 2>"$TMP/m.err"); RC=$?
+check "查相依 PR 失敗時不刪遠端" bash -c "[ $RC -eq 0 ] && [ ! -s '$DLOG' ] && grep -q '查不到以 feat/depq 為 base 的 PR(HTTP 500)' '$TMP/m.err'"
+
+# 本機分支:暫存 repo,PR 30 的 head SHA / ref 動態指定
+LR="$TMP/lrepo"; GE=(env GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t)
+git init -q -b develop "$LR" 2>/dev/null || { git init -q "$LR" && git -C "$LR" symbolic-ref HEAD refs/heads/develop; }
+"${GE[@]}" git -C "$LR" commit -q --allow-empty -m base
+git -C "$LR" remote add origin https://github.com/o/r.git   # 本機分支只在 origin 等於 --repo 時才刪
+newbr() {   # newbr <分支>:從 develop 開分支並加一個 commit,印出 tip
+  git -C "$LR" branch -f "$1" develop
+  local tree; tree=$(git -C "$LR" rev-parse "develop^{tree}")
+  local c; c=$("${GE[@]}" git -C "$LR" commit-tree "$tree" -p develop -m "$1")
+  git -C "$LR" update-ref "refs/heads/$1" "$c"; printf '%s' "$c"
+}
+pr30() { printf '{"sha":"%s","ref":"%s"}' "$1" "$2" > "$TMP/mock/pr30.json"; }
+lmerge() { (cd "$LR" && bash "$BOT" --repo o/r merge 30 --sha "$1" "${@:2}" 2>"$TMP/m.err"); }
+
+S=$(newbr feat/l1); pr30 "$S" feat/l1; : > "$DLOG"
+OUT=$(lmerge "$S"); RC=$?
+check "本機:未 checkout 的分支預設刪除" bash -c "[ $RC -eq 0 ] && [ '$OUT' = '$B40' ] && ! git -C '$LR' rev-parse -q --verify refs/heads/feat/l1 >/dev/null"
+check "本機:同時刪遠端" grep -qx 'feat/l1' "$DLOG"
+check "本機:stderr 印 deleted local branch" grep -qx 'deleted local branch: feat/l1' "$TMP/m.err"
+
+S=$(newbr feat/lo); pr30 "$S" feat/lo
+git -C "$LR" remote set-url origin https://github.com/someone/fork.git
+OUT=$(lmerge "$S"); RC=$?
+git -C "$LR" remote set-url origin https://github.com/o/r.git
+check "本機:目前目錄的 origin 不是 --repo 時不刪本機分支" bash -c "[ $RC -eq 0 ] && git -C '$LR' rev-parse -q --verify refs/heads/feat/lo >/dev/null && grep -q 'origin(someone/fork)不是 o/r' '$TMP/m.err'"
+
+S=$(newbr feat/l2); pr30 "$S" feat/l2; : > "$DLOG"
+OUT=$(lmerge "$S" --keep-branch); RC=$?
+check "本機:--keep-branch 不刪" bash -c "[ $RC -eq 0 ] && git -C '$LR' rev-parse -q --verify refs/heads/feat/l2 >/dev/null && [ ! -s '$DLOG' ]"
+
+S=$(newbr feat/l3); pr30 "$S" feat/l3
+git -C "$LR" update-ref refs/heads/feat/l3 "$("${GE[@]}" git -C "$LR" commit-tree "$(git -C "$LR" rev-parse "develop^{tree}")" -p "$S" -m extra)"
+OUT=$(lmerge "$S"); RC=$?
+check "本機:tip 不等於 sha 不刪" bash -c "[ $RC -eq 0 ] && git -C '$LR' rev-parse -q --verify refs/heads/feat/l3 >/dev/null && grep -q '不是 review 過的' '$TMP/m.err'"
+
+S=$(newbr feat/l4); pr30 "$S" feat/l4; git -C "$LR" switch -q feat/l4
+OUT=$(lmerge "$S"); RC=$?
+check "本機:目前分支且乾淨 → 切回預設分支後刪除" bash -c "[ $RC -eq 0 ] && [ \"\$(git -C '$LR' symbolic-ref --short HEAD)\" = develop ] && ! git -C '$LR' rev-parse -q --verify refs/heads/feat/l4 >/dev/null"
+check "本機:切回後提醒 git pull" grep -q '請 git pull' "$TMP/m.err"
+
+S=$(newbr feat/l5); pr30 "$S" feat/l5; git -C "$LR" switch -q feat/l5; echo dirty > "$LR/dirty.txt"
+OUT=$(lmerge "$S"); RC=$?
+check "本機:有未 commit 修改不刪" bash -c "[ $RC -eq 0 ] && [ \"\$(git -C '$LR' symbolic-ref --short HEAD)\" = feat/l5 ] && git -C '$LR' rev-parse -q --verify refs/heads/feat/l5 >/dev/null && grep -q '未 commit' '$TMP/m.err'"
+rm -f "$LR/dirty.txt"; git -C "$LR" switch -q develop
+
+S=$(newbr feat/l6); pr30 "$S" feat/l6; git -C "$LR" worktree add -q "$TMP/lwt" feat/l6
+OUT=$(lmerge "$S"); RC=$?
+check "本機:被其他 worktree checkout 不刪" bash -c "[ $RC -eq 0 ] && git -C '$LR' rev-parse -q --verify refs/heads/feat/l6 >/dev/null && grep -q '其他 worktree' '$TMP/m.err'"
+git -C "$LR" worktree remove --force "$TMP/lwt"
+
+git -C "$LR" switch -q -c release-1 2>/dev/null; git -C "$LR" switch -q develop
+pr30 "$(git -C "$LR" rev-parse release-1)" release-1; : > "$DLOG"
+OUT=$(lmerge "$(git -C "$LR" rev-parse release-1)"); RC=$?
+check "本機:長期分支 release-1 不刪(tip 等於 sha 也不刪)" bash -c "[ $RC -eq 0 ] && git -C '$LR' rev-parse -q --verify refs/heads/release-1 >/dev/null && [ ! -s '$DLOG' ]"
+pr30 "$(git -C "$LR" rev-parse develop)" develop
+OUT=$(lmerge "$(git -C "$LR" rev-parse develop)"); RC=$?
+check "本機:develop 不刪" bash -c "[ $RC -eq 0 ] && git -C '$LR' rev-parse -q --verify refs/heads/develop >/dev/null"
+
+pr30 "$A40" 'feat/a+b#1'; : > "$DLOG"
+OUT=$(lmerge "$A40"); RC=$?
+check "遠端分支名特殊字元 URL encode(斜線保留)" bash -c "[ $RC -eq 0 ] && grep -qx 'feat/a%2Bb%231' '$DLOG'"
 export PATH=$REAL_PATH
 
 # --- push 用的 git 參數 ---

@@ -162,6 +162,7 @@ skills:
 12. 狀態:全部符合 → PASS;有任何一張重出 2 次仍不符合、逾時、分鏡格數不一致、達生成上限、某個動作兩輪都不合格、台詞重錄 2 次仍不合格、ElevenLabs 額度不足 / 重試用完、張數或字元達上限、Codex 沒出圖 / 遇到額度上限 / 用了白名單以外的工具 → ISSUES(已完成的保留);需要使用者決定 → BLOCKED。回報格式符合範例。
 
 ## 限制
+- 背景工作:用 Bash 的 `run_in_background` 跑的工作,一定等到完成通知再回報;回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
 - 只寫 `art/`;暫存只放 `<tmp>`。例外:`actions.mjs` 會刪本次 Codex thread 的 `$CODEX_HOME/generated_images/<id>/`。**不要讀、印出或 cat `~/.elevenlabs/.env` 與任何金鑰。**
 - 網路只連:ComfyUI(透過 kit);風格試作時簡報給的參考網址(只截圖)。不把圖傳到 ComfyUI 以外的任何地方。例外(只在有同意旗標時):角色動作經 `actions.mjs`(`codex exec`)把底圖送到 OpenAI;角色語音經 `voice.mjs` 連 ElevenLabs。不自己呼叫 codex 或 ElevenLabs,一律透過 kit。
 - 只上傳角色 ref、構圖草圖,以及簡報旗標「使用者授權上傳參考圖」列出的檔案(kit `upload`,放 temp);去背在生成的同一個 workflow 裡做(不為了去背另外上傳生成圖)。不在 ComfyUI 主機安裝 / 下載模型或節點、不改設定、不刪檔案(去背只用 `background_removal` 列出、模型檔已在主機上的選項);workflow 只用 `PreviewImage` / `PreviewAudio`。

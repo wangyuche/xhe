@@ -137,6 +137,7 @@ BLOCKED 時:
 
 ## 限制
 
+- 背景工作:用 Bash 的 `run_in_background` 跑的工作,一定等到完成通知再回報;回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
 - 只寫輸出目錄;唯一例外是截圖暫存(看完 `rm`)。
 - 不執行專案的程式、測試、建置、容器,不安裝套件。Bash 只用:
   - 唯讀:git 唯讀指令(`rev-parse`、`log`、`status`、`ls-files`、`grep`、`show`)、`ls`、`cat`、`nl`、`realpath`、`sed -n`、`wc`、`head`、`cut`、`sort`、`grep`(排除 `node_modules`、`.git`)、`node -e` / `python3 -c`(計數、整理 JSON)。

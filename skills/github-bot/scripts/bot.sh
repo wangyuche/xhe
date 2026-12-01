@@ -5,9 +5,13 @@
 #   bot.sh commit <git commit 參數...>      以 bot 身分 git commit
 #   bot.sh push <分支>                      把 HEAD 推到遠端 <分支>(拒絕預設分支、main、master,不 force)
 #   bot.sh pr --head <分支> [--base <分支>] --title <標題> [--body-file <檔>]
-#   bot.sh merge <PR 號碼> --sha <review 過的 head SHA> [--method merge|squash|rebase]
+#   bot.sh merge <PR 號碼> --sha <review 過的 head SHA> [--method merge|squash|rebase] [--keep-branch]
 #                                           只合併沒有任何 CI 的 repo / commit;有 CI 就拒絕
 #                                           SHA 不符(review 後又有新 commit)GitHub 會拒絕
+#                                           stdout 只印 merge commit SHA;合併後預設刪除功能分支
+#                                           (不刪預設 / main / master / develop / staging / prod / release 等長期分支;
+#                                           遠端:非 fork、未受保護,DELETE 204 才算刪除;本機:tip 等於 --sha 才刪),
+#                                           結果印到 stderr;--keep-branch 不刪
 # 共用選項(放在子指令前):--repo owner/repo(預設取 origin)
 # 設定:~/.config/github-bot/config(或 GITHUB_BOT_CONFIG),三擇一,優先序 GH_USER > TOKEN_FILE > App:
 #   GH_USER=<機器人帳號>   token 從 gh 鑰匙圈取(gh auth token --user)
@@ -39,7 +43,7 @@ trap 'cleanup; exit 129' HUP
 # need_val <旗標> <剩餘參數數> <值>:缺值、或值剛好是本工具的旗標名(漏寫值)時報錯;其他 -- 開頭的值照收
 need_val() {
   [[ $2 -ge 2 ]] || die "$1 後面要接值"
-  case ${3-} in --repo|--head|--base|--title|--body-file|--sha|--method) die "$1 後面要接值" ;; esac
+  case ${3-} in --repo|--head|--base|--title|--body-file|--sha|--method|--keep-branch) die "$1 後面要接值" ;; esac
 }
 
 # 去掉前後空白與成對引號:  "~/x"  →  ~/x
@@ -119,7 +123,21 @@ jwt() {
 # api <METHOD> <path> <bearer> [json body]  —— token 經 stdin 給 curl,不出現在 ps;
 # 回應不落地(不寫暫存檔),中斷也不會留下含 token 的檔案
 api() {
-  local method=$1 path=$2 bearer=$3 body=${4:-} resp code
+  local method=$1 path=$2 resp code
+  resp=$(api_raw "$@") || exit 1
+  code=${resp##*$'\n'}; resp=${resp%$'\n'*}
+  if [[ $code != 2* ]]; then
+    echo "bot.sh: $method $path → HTTP $code" >&2
+    [[ $code == 301 || $code == 307 ]] && echo "bot.sh: repo 已改名或移轉,請更新 origin 或 --repo" >&2
+    jq -r '.message // empty, (.errors[]? | tostring)' <<<"$resp" >&2 2>/dev/null || printf '%s\n' "$resp" >&2
+    exit 1
+  fi
+  printf '%s\n' "$resp"
+}
+
+# api_raw:同 api 的請求,但不判斷狀態碼;印出「回應內文\nHTTP 狀態碼」(連線失敗才失敗)
+api_raw() {
+  local method=$1 path=$2 bearer=$3 body=${4:-} resp
   [[ -n $bearer ]] || die "內部錯誤:$method $path 沒有 token"
   local -a data=()
   if [[ -n $body ]]; then                        # 內文寫檔再給 curl:不出現在 ps,也不受 ARG_MAX 限制
@@ -135,13 +153,6 @@ api() {
     } | curl -q -sS --connect-timeout 10 --max-time 60 -K - -X "$method" -w '\n%{http_code}' \
           ${data[@]+"${data[@]}"} "$API$path"
   ) || die "連不到 $API$path"
-  code=${resp##*$'\n'}; resp=${resp%$'\n'*}
-  if [[ $code != 2* ]]; then
-    echo "bot.sh: $method $path → HTTP $code" >&2
-    [[ $code == 301 || $code == 307 ]] && echo "bot.sh: repo 已改名或移轉,請更新 origin 或 --repo" >&2
-    jq -r '.message // empty, (.errors[]? | tostring)' <<<"$resp" >&2 2>/dev/null || printf '%s\n' "$resp" >&2
-    exit 1
-  fi
   printf '%s\n' "$resp"
 }
 
@@ -459,14 +470,145 @@ require_no_ci() {
   done
 }
 
+# remote_branch_state <encoded 分支> <token>:印出「HTTP 狀態碼 protected message」(查詢連線失敗印 000)
+remote_branch_state() {
+  local resp code
+  resp=$( (api_raw GET "/repos/$REPO/branches/$1" "$2") 2>/dev/null) || { echo "000 ? 連不到 API"; return 0; }
+  code=${resp##*$'\n'}; resp=${resp%$'\n'*}
+  printf '%s %s %s\n' "$code" \
+    "$(jq -r 'if type=="object" and has("protected") then (.protected|tostring) else "?" end' <<<"$resp" 2>/dev/null || echo '?')" \
+    "$(jq -r 'if type=="object" then (.message // "") else "" end' <<<"$resp" 2>/dev/null | head -n 1)"
+}
+
+# 刪除遠端分支:先確認存在且未受保護;DELETE 回 204 才算刪除;否則再查一次,404 才算已不存在。
+# 任何失敗只印到 stderr,回傳 0
+delete_remote_branch() {
+  local ref=$1 t=$2 enc st code prot msg resp
+  enc=$(jq -rn --arg v "$ref" '$v | split("/") | map(@uri) | join("/")')   # 斜線原樣保留,其他特殊字元 encode
+  st=$(remote_branch_state "$enc" "$t"); code=${st%% *}; st=${st#* }; prot=${st%% *}; msg=${st#* }
+  case $code in
+    200) ;;
+    404) echo "remote branch already gone: $ref(遠端已不存在)" >&2; return 0 ;;
+    *)   echo "bot.sh: 查不到遠端分支 $ref 的狀態(HTTP $code${msg:+ $msg}),不刪遠端分支" >&2; return 0 ;;
+  esac
+  case $prot in
+    false) ;;
+    true) echo "bot.sh: 遠端分支 $ref 受保護,不刪" >&2; return 0 ;;
+    *)    echo "bot.sh: 無法判斷遠端分支 $ref 是否受保護,不刪" >&2; return 0 ;;
+  esac
+  # 還有以它為 base 的 open PR(疊在上面的 PR)就不刪:直接刪 ref 可能讓那些 PR 被關閉
+  local q deps
+  q=$(jq -rn --arg v "$ref" '$v|@uri')
+  resp=$( (api_raw GET "/repos/$REPO/pulls?state=open&base=$q&per_page=100" "$t") 2>/dev/null) || resp=$'\n000'
+  code=${resp##*$'\n'}; resp=${resp%$'\n'*}
+  if [[ $code != 200 ]] || ! deps=$(jq -er 'if type=="array" then (map("#\(.number)")|join(" ")) else error end' <<<"$resp" 2>/dev/null); then
+    echo "bot.sh: 查不到以 $ref 為 base 的 PR(HTTP $code),不刪遠端分支" >&2; return 0
+  fi
+  if [[ -n $deps ]]; then
+    echo "bot.sh: 還有以 $ref 為 base 的 open PR($deps),不刪遠端分支;請先把那些 PR 改指到其他分支" >&2; return 0
+  fi
+  resp=$( (api_raw DELETE "/repos/$REPO/git/refs/heads/$enc" "$t") 2>/dev/null) || resp=$'\n000'
+  code=${resp##*$'\n'}; resp=${resp%$'\n'*}
+  if [[ $code == 204 ]]; then
+    echo "deleted remote branch: $ref" >&2; return 0
+  fi
+  msg=$(jq -r 'if type=="object" then (.message // "") else "" end' <<<"$resp" 2>/dev/null | head -n 1) || msg=""
+  local after; after=$(remote_branch_state "$enc" "$t")
+  if [[ ${after%% *} == 404 ]]; then
+    echo "remote branch already gone: $ref(遠端已不存在)" >&2
+  else
+    echo "bot.sh: 警告:刪除遠端分支 $ref 失敗(HTTP $code${msg:+ $msg});合併已完成,請自行刪除" >&2
+  fi
+  return 0
+}
+
+# 合併後刪除功能分支。任何失敗都只印到 stderr、回傳 0(合併已完成,不能讓 merge 以失敗結束)。
+# delete_merged_branch <PR json> <review 過的 SHA> <token>
+delete_merged_branch() {
+  local pr=$1 sha=$2 t=$3 ref head_repo base_repo def info
+  ref=$(jq -r '.head.ref // empty' <<<"$pr" 2>/dev/null) || ref=""
+  if [[ -z $ref ]] || ! git check-ref-format --branch "$ref" >/dev/null 2>&1 || [[ $ref == -* ]]; then
+    echo "bot.sh: PR 回應的 head 分支名稱不合法或缺少($ref),不刪分支" >&2; return 0
+  fi
+  def=""
+  if info=$(api GET "/repos/$REPO" "$t" 2>"$SCRATCH/def.err"); then
+    def=$(jq -r '.default_branch // empty' <<<"$info" 2>/dev/null) || def=""
+  fi
+  if [[ -z $def ]]; then
+    echo "bot.sh: 查不到預設分支,不刪分支 $ref(請自行刪除)" >&2; return 0
+  fi
+  # 長期分支一律不刪(遠端與本機):預設分支與常見的主線 / 環境 / release 分支
+  case $ref in
+    "$def"|main|master|develop|development|dev|staging|stage|production|prod|release|release/*|release-*)
+      echo "bot.sh: $ref 是預設或長期分支,不刪(遠端與本機)" >&2; return 0 ;;
+  esac
+
+  # 遠端:只刪同一個 repo 的分支(fork 的分支不是我們的)
+  head_repo=$(jq -r '.head.repo.full_name // empty' <<<"$pr" 2>/dev/null) || head_repo=""
+  base_repo=$(jq -r '.base.repo.full_name // empty' <<<"$pr" 2>/dev/null) || base_repo=""
+  if [[ -z $head_repo || $head_repo != "$base_repo" ]]; then
+    echo "bot.sh: PR 來自 fork(${head_repo:-已刪除的 repo}),不刪遠端分支 $ref" >&2
+  else
+    delete_remote_branch "$ref" "$t"
+  fi
+
+  # 本機:只刪 tip 等於 review 過的 SHA 的同名分支(確保沒有未合併的本機 commit)
+  git rev-parse --git-dir >/dev/null 2>&1 || return 0
+  # 目前目錄的 origin 必須就是 $REPO(用 --repo 指定別的 repo 時,不動目前目錄的本機分支)
+  local here_repo; here_repo=$(parse_repo "$(git remote get-url origin 2>/dev/null)") || here_repo=""
+  if [[ $(printf '%s' "$here_repo" | tr '[:upper:]' '[:lower:]') != "$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')" ]]; then
+    echo "bot.sh: 目前目錄的 origin(${here_repo:-無法辨識})不是 $REPO,不刪本機分支 $ref" >&2; return 0
+  fi
+  local tip; tip=$(git rev-parse -q --verify "refs/heads/$ref^{commit}" 2>/dev/null) || return 0
+  if [[ $tip != "$sha" ]]; then
+    echo "bot.sh: 不刪本機分支 $ref:tip ${tip:0:12} 不是 review 過的 ${sha:0:12}(可能有未合併的本機 commit)" >&2; return 0
+  fi
+  local line wt="" here n_other=0 n_here=0 wl
+  here=$(cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" && pwd -P) || here=""
+  wl=$(git worktree list --porcelain 2>/dev/null) || { echo "bot.sh: 讀不到 worktree 清單,不刪本機分支 $ref" >&2; return 0; }
+  while IFS= read -r line; do
+    case $line in
+      "worktree "*) wt=${line#worktree } ;;
+      "branch refs/heads/$ref")
+        local p; p=$(cd "$wt" 2>/dev/null && pwd -P) || p=$wt
+        if [[ -n $here && $p == "$here" ]]; then n_here=$((n_here + 1)); else n_other=$((n_other + 1)); fi ;;
+    esac
+  done <<<"$wl"
+  if [[ $n_other -gt 0 ]]; then
+    echo "bot.sh: 不刪本機分支 $ref:被其他 worktree checkout" >&2; return 0
+  fi
+  if [[ $n_here -gt 0 ]]; then
+    local st; st=$(git status --porcelain 2>/dev/null) || { echo "bot.sh: 讀不到工作目錄狀態,不刪本機分支 $ref" >&2; return 0; }
+    if [[ -n $st ]]; then
+      echo "bot.sh: 不刪本機分支 $ref:目前 checkout 中且有未 commit 的修改" >&2; return 0
+    fi
+    if ! git rev-parse -q --verify "refs/heads/$def^{commit}" >/dev/null 2>&1; then
+      echo "bot.sh: 不刪本機分支 $ref:目前 checkout 中且本機沒有預設分支 $def 可切回" >&2; return 0
+    fi
+    if ! git switch -q "$def" 2>"$SCRATCH/switch.err"; then
+      sed 's/^/  /' "$SCRATCH/switch.err" >&2
+      echo "bot.sh: 不刪本機分支 $ref:無法切回 $def" >&2; return 0
+    fi
+    echo "switched to $def(本機 $def 可能落後遠端,請 git pull)" >&2
+  fi
+  if git branch -q -D "$ref" >/dev/null 2>"$SCRATCH/branch.err"; then
+    echo "deleted local branch: $ref" >&2
+  else
+    sed 's/^/  /' "$SCRATCH/branch.err" >&2
+    echo "bot.sh: 警告:刪除本機分支 $ref 失敗" >&2
+  fi
+  return 0
+}
+
 cmd_merge() {
-  local num=${1:-} sha="" method=merge
-  [[ $num =~ ^[0-9]+$ ]] || die "用法:bot.sh merge <PR 號碼> --sha <SHA> [--method merge|squash|rebase] "
+  local num=${1:-} sha="" method=merge keep=0
+  [[ $num =~ ^[0-9]+$ ]] || die "用法:bot.sh merge <PR 號碼> --sha <SHA> [--method merge|squash|rebase] [--keep-branch]"
   shift
   while [[ $# -gt 0 ]]; do
     case $1 in
       --sha) need_val "$1" $# "${2-}"; sha=$2; shift 2 ;;
       --method) need_val "$1" $# "${2-}"; method=$2; shift 2 ;;
+      --keep-branch) keep=1; shift ;;
       *) die "merge 不認得參數 $1" ;;
     esac
   done
@@ -502,7 +644,9 @@ cmd_merge() {
   local r
   r=$(api PUT "/repos/$REPO/pulls/$num/merge" "$t" \
     "$(jq -nc --arg s "$sha" --arg m "$method" '{sha:$s, merge_method:$m}')")
-  jfield .sha "$r"
+  local msha; msha=$(jfield .sha "$r") || exit 1
+  printf '%s\n' "$msha"                       # stdout 只有 merge commit SHA(呼叫端靠它)
+  [[ $keep -eq 1 ]] || delete_merged_branch "$pr" "$sha" "$t" || true
 }
 
 [[ ${1:-} == --repo ]] && { need_val --repo $# "${2-}"; [[ -n $2 ]] || die "--repo 不能是空的"; REPO=${2%.git}; shift 2; }

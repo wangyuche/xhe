@@ -45,22 +45,18 @@
 安裝(全域連結,在倉庫根目錄執行):
 
 ```bash
-mkdir -p ~/.claude/agents
-ln -s "$(pwd)/agents/tw-stock-analyst.md" ~/.claude/agents/tw-stock-analyst.md
-mkdir -p ~/.claude/skills
-ln -s "$(pwd)/skills/tw-stock-calc" ~/.claude/skills/tw-stock-calc   # agent 依賴的計算腳本
-ln -s "$(pwd)/agents/mac-widget-builder.md" ~/.claude/agents/mac-widget-builder.md
-ln -s "$(pwd)/skills/mac-widget-kit" ~/.claude/skills/mac-widget-kit  # widget 骨架與腳本
+bash scripts/link-all.sh            # 把所有 agent、skill 與 global/CLAUDE.md 連到 ~/.claude(只補缺少的,不覆寫)
+bash scripts/link-all.sh --check    # 只檢查;缺少、指錯、斷掉的連結結束碼 1
+bash scripts/link-all.sh --prune    # 另外刪除指向 xhe 但目標已不存在的連結(含 ~/.claude/CLAUDE.md),再重新連結
 ```
+
+`global/CLAUDE.md` 是所有專案共用的全域規則(繁體中文回覆、測試後清理、背景工作、環境值不進 git、任務結束回報 git 狀態),連到 `~/.claude/CLAUDE.md`。新增或改名 agent / skill 後重跑一次 `link-all.sh`。下面各組只列額外需要的工具與設定。
 
 `tw-stock-analyst` 需要在 host 核准規格中列出的網域;可選擇設定環境變數 `FINMIND_TOKEN` 提高 FinMind 額度(免 token 額度用完時 FinMind 回 402,報告會標「無資料(FinMind 額度用完)」)。
 
 ### 台股(tw-bottom-signal、audio-transcribe、fugle.sh)
 
-
 ```bash
-ln -s "$(pwd)/skills/tw-bottom-signal" ~/.claude/skills/tw-bottom-signal   # 底部訊號(需要下面的 fugle.sh)
-ln -s "$(pwd)/skills/audio-transcribe" ~/.claude/skills/audio-transcribe   # 法說會錄音轉文字
 brew install ffmpeg whisper-cpp
 mkdir -p ~/.cache/whisper && curl -L -o ~/.cache/whisper/ggml-large-v3-turbo.bin \
   https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
@@ -85,20 +81,13 @@ else printf '%s\n' "$HDR" | curl -s -m 20 -K - "$URL"; rc=$?; echo; exit $rc; fi
 
 網站 agent 組(安裝與流程):
 
-```bash
-for a in acceptance-designer frontend-owner backend-owner integration-verifier; do ln -s "$(pwd)/agents/$a.md" ~/.claude/agents/$a.md; done
-for k in web-dev-kit stack-react stack-nextjs stack-go; do ln -s "$(pwd)/skills/$k" ~/.claude/skills/$k; done
-```
-
-需要 Node.js ≥ 24.18、Go ≥ 1.26(`brew install node go`)、Google Chrome;PostgreSQL 選用 Docker。流程:(新前端先由主 agent 問使用者風格,派 frontend-owner「模式:僅設計規範」寫 `design/DESIGN.md` 並 commit;不需要時派工寫「不需要設計規範」)→ acceptance-designer 起草情境 → 使用者回答待決問題 → (平行時先 backend-owner「模式:僅契約」)→ frontend-owner / backend-owner 各在獨立 worktree 實作 → 主 agent commit 到 `agent/<agent>/<task>` 分支 → 單位 verifier → 合併到整合分支 → integration-verifier PASS → 主 agent 開 MR / PR 並以驗證過的 SHA 合併(GitLab:`glab mr merge <MR> --sha <SHA>`,SHA 不符會被拒絕;沒有遠端時本地合併);刪分支、force-push、部署仍先問使用者。GitLab:建一個專用機器人使用者(例如 `claude-bot`,Regular、非 admin),以 Developer 加入網站專案或 group,用它的 Personal Access Token(scopes 只有 `api` + `write_repository`)執行 `glab auth login`;一個 glab 登入即可跨專案。各專案 `main` 設為 No one 可 push、Developers + Maintainers 可 merge。自我測試:`bash skills/web-dev-kit/tests/run.sh`、`bash skills/stack-go/tests/run.sh`、`bash skills/stack-nextjs/tests/run.sh`。
+需要 Node.js ≥ 24.18、Go ≥ 1.26(`brew install node go`)、Google Chrome;PostgreSQL 選用 Docker。流程:(新前端先由主 agent 問使用者風格,派 frontend-owner「模式:僅設計規範」寫 `design/DESIGN.md` 並 commit;不需要時派工寫「不需要設計規範」)→ acceptance-designer 起草情境 → 使用者回答待決問題 → (平行時先 backend-owner「模式:僅契約」)→ frontend-owner / backend-owner 各在獨立 worktree 實作 → 主 agent commit 到 `agent/<agent>/<task>` 分支 → 單位 verifier → 合併到整合分支 → integration-verifier PASS → 主 agent 用 gitlab-bot / github-bot 開 MR / PR,並以驗證過的 SHA 合併(`bash ~/.claude/skills/gitlab-bot/scripts/bot.sh merge <MR> --sha <SHA>`,SHA 不符會被拒絕;沒有遠端時本地合併);bot 的 `merge` 預設刪除已合併的功能分支(遠端與本機,長期分支與受保護分支不刪);force-push、部署仍先問使用者。GitLab:建一個專用機器人使用者(例如 `claude-bot`,Regular、非 admin),以 Developer 加入網站專案或 group,用它的 Personal Access Token(scopes 只有 `api` + `write_repository`)存進 macOS 鑰匙圈給 gitlab-bot 使用(`security add-generic-password -s gitlab-bot -a <主機> -w`,詳見 `skills/gitlab-bot/SKILL.md`);同一主機的所有專案共用這一筆。各專案 `main` 設為 No one 可 push、Developers + Maintainers 可 merge。自我測試:`bash skills/web-dev-kit/tests/run.sh`、`bash skills/stack-go/tests/run.sh`、`bash skills/stack-nextjs/tests/run.sh`。
 
 `mac-widget-builder` 預設把 widget 寫到 `~/Widgets/<名稱>/`(倉庫外),需要在 host 核准寫入;各 widget 的資料來源網域也要核准。骨架自我測試:`bash skills/mac-widget-kit/tests/run.sh`。
 
 短影音(`short-video-maker` 用 `short-video-kit`,錄網頁時另用 `web-dev-kit`,AI 素材與主題模式另用 `game-art-kit` 與區網 ComfyUI,設定同下方「遊戲美術」;ComfyUI 不可用時 repo / 影片模式照常運作):
 
 ```bash
-ln -s "$(pwd)/agents/short-video-maker.md" ~/.claude/agents/short-video-maker.md
-ln -s "$(pwd)/skills/short-video-kit" ~/.claude/skills/short-video-kit
 brew install ffmpeg                       # 必要
 brew install whisper-cpp                  # 影片模式(轉文字)才需要,另需模型檔:
 mkdir -p ~/.cache/whisper && curl -L -o ~/.cache/whisper/ggml-large-v3-turbo.bin \
@@ -111,8 +100,6 @@ brew install yt-dlp                       # 選用:影片網址輸入
 遊戲美術(game-concept-artist + game-art-kit,另需 web-dev-kit 截參考網址):
 
 ```bash
-ln -s "$(pwd)/agents/game-concept-artist.md" ~/.claude/agents/game-concept-artist.md
-ln -s "$(pwd)/skills/game-art-kit" ~/.claude/skills/game-art-kit
 mkdir -p ~/.config/game-art-kit && echo 'COMFYUI_URL=http://<ComfyUI 主機>:8188' > ~/.config/game-art-kit/config   # 本機設定,不進 git
 ```
 
@@ -120,48 +107,23 @@ ComfyUI 要用 `--listen` 啟動;macOS 要允許終端機 app 的「本機網路
 
 遊戲前端(game-frontend-owner + stack-pixi,另需 web-dev-kit、game-art-kit(素材 schema)、acceptance-designer):
 
-```bash
-ln -s "$(pwd)/agents/game-frontend-owner.md" ~/.claude/agents/game-frontend-owner.md
-ln -s "$(pwd)/skills/stack-pixi" ~/.claude/skills/stack-pixi
-```
-
 需要 Node.js ≥ 22(專案有指定 node 版本時,本機主版本 ≥ 專案指定的)、Google Chrome(Playwright 用系統 Chrome,不另外下載瀏覽器)。流程:acceptance-designer(簡報寫「遊戲前端」)起草情境 → game-frontend-owner 實作;缺素材時它寫 `assets.needs.json`,主 agent 交給 game-concept-artist 的「遊戲素材」模式,素材合併後再派 game-frontend-owner 接素材。自我測試:`bash skills/stack-pixi/tests/run.sh`(需要網路)。
 
 資料庫審查(db-reviewer + db-review-kit):
-
-```bash
-ln -s "$(pwd)/agents/db-reviewer.md" ~/.claude/agents/db-reviewer.md
-ln -s "$(pwd)/skills/db-review-kit" ~/.claude/skills/db-review-kit
-```
 
 需要本機 Docker(只接受本機 socket;遠端 `DOCKER_HOST` / context 會被拒絕)與 Go(≥ 專案 go.mod;goose CLI 與整合測試都用本機 Go,沿用 `~/go/pkg/mod` 模組快取)。主 agent 在合併 migration 或資料設計前派 db-reviewer;各專案的 DB 審查設定放 `<專案>/.claude/db-review.md`(只有固定標題,沒有預設值;沒有時 db-reviewer 會附設定草稿)。自我測試:`bash skills/db-review-kit/tests/run.sh`(會用 `postgres:18-alpine`,本來沒有就拉、測完刪除)。
 
 GCP / GKE(gcp-guardian + gcp-ops-kit):
 
-```bash
-ln -s "$(pwd)/agents/gcp-guardian.md" ~/.claude/agents/gcp-guardian.md
-ln -s "$(pwd)/skills/gcp-ops-kit" ~/.claude/skills/gcp-ops-kit
-```
-
 需要 python3、node、ruby(macOS 內建,用來解析 YAML);審查 / 計畫 / 變更另需使用者自己安裝 `gcloud`(`brew install --cask gcloud-cli`)與 `gke-gcloud-auth-plugin`,用自己的 gcloud 帳號時先 `gcloud auth login` 即可,不用設定檔(一旦建立設定檔,要用帳號模式就得寫 `GG_AUTH=user`,否則視為 SA 模式);要用 SA 金鑰才建立 `~/.config/gcp-guardian/config`(權限 600,內容 `GG_SA_KEY_FILE=<SA 金鑰絕對路徑>`,金鑰也要 600;或用自己的 gcloud 帳號:`GG_AUTH=user` + `GG_ACCOUNT=<帳號>`,先自己 `gcloud auth login`;選填 `GG_DEFAULT_PROJECT`、`GG_REPORT_DIR`)。YAML 審查不需要 GCP。報告存本機 `~/gcp-guardian-reports/`,不進 git。流程:審查 / 計畫 → 使用者看報告逐條核准(「核准 C1、C3」)→ 主 agent 在計畫 run 目錄寫 `approval.json`(sha256 + 編號 + 使用者原話;gcp-guardian 自己寫不了)→ 帶 plan.json、sha256 與旗標「使用者已核准變更 C1, C3」派變更模式。自我測試:`skills/gcp-ops-kit/scripts/selftest.sh`(只用假 gcloud / kubectl)。
 
 產品規格網頁(product-spec-writer + spec-site-kit):
-
-```bash
-ln -s "$(pwd)/agents/product-spec-writer.md" ~/.claude/agents/product-spec-writer.md
-ln -s "$(pwd)/skills/spec-site-kit" ~/.claude/skills/spec-site-kit
-```
 
 需要 Node.js ≥ 22、git、Google Chrome(截圖用 web-dev-kit 的 `shot.mjs`,以 `file://` 開頁面)。網頁寫進各專案的 `docs/spec-site/`,commit 由主 agent 用 github-bot / gitlab-bot 做。功能超過 80 項時依模組分批派工(各批寫 `parts/<模組>.json`,最後一批合併)。自我測試:`bash skills/spec-site-kit/tests/run.sh`。
 
 ## 安裝 skill(全域連結)
 
-把 skill 連到全域的 `~/.claude/skills`,所有專案都能用。連結要用絕對路徑:
-
-```bash
-mkdir -p ~/.claude/skills
-ln -s "$(pwd)/skills/agent-forge" ~/.claude/skills/agent-forge   # 在倉庫根目錄執行
-```
+把 skill 連到全域的 `~/.claude/skills`,所有專案都能用:執行上面的 `bash scripts/link-all.sh` 即可(用絕對路徑連結)。
 
 不要再在專案的 `.claude/skills/` 建同名連結,否則會出現兩份 `agent-forge`。
 
@@ -174,13 +136,11 @@ ln -s "$(pwd)/skills/agent-forge" ~/.claude/skills/agent-forge   # 在倉庫根�
 GitHub 機器人(`github-bot`,設定步驟見 `skills/github-bot/SKILL.md`):
 
 ```bash
-ln -s "$(pwd)/skills/github-bot" ~/.claude/skills/github-bot
 bash skills/github-bot/tests/run.sh
 ```
 
 GitLab 機器人(`gitlab-bot`,設定步驟見 `skills/gitlab-bot/SKILL.md`):
 
 ```bash
-ln -s "$(pwd)/skills/gitlab-bot" ~/.claude/skills/gitlab-bot
 bash skills/gitlab-bot/tests/run.sh
 ```

@@ -36,6 +36,16 @@ MR 情境(iid → 說明),head SHA 預設 a*40:
   22 head 7*40:head pipeline success,但外部 commit status(jenkins)failed → 結束碼 2
   23 head 8*40:head pipeline 是舊 head 的(sha 不同、ref 是分支)→ 等;不等時結束碼 4
   24 head a*40:沒有 CI 檔,MR 有 merged results pipeline(ref refs/merge-requests/24/merge,sha 是合併用的 commit)success → 可合併
+  來源分支刪除(MR 都帶 source_branch、source_project_id、target_project_id;預設 feat/<iid>、42、42):
+  25 fork MR(source_project_id 77)→ 不應送 should_remove_source_branch:true
+  26 來源分支 feat/stuck 合併後仍在(GitLab 沒刪)→ 只警告
+  27 來源分支是 develop(目標 main;長期分支)→ 不應送 true
+  28 來源分支 feat/prot 受保護 → 不應送 true
+  29 查來源分支 feat/err 回 500 → 不應送 true
+  30 來源分支 release/x(長期分支)→ 不應送 true
+  來源分支(feat/*、release/*)查詢時存在且未受保護,合併時送 true 後才 404。
+  合併 PUT 的 body(含 should_remove_source_branch)寫進請求紀錄;送 true 時把來源分支記為已刪除。
+  情境 {"mr_override": {"<iid>": {"sha": ..., "source_branch": ...}}} 覆寫 MR 欄位(本機分支測試用真的 commit SHA)。
 tag:v1.0.0 已存在,其他 404;POST repository/tags 回 201。merge_base:2*40 在 develop / main 上,3*40(withci)不在。
 分支 → commit:develop / main → 2*40,withci → 3*40(有 .gitlab-ci.yml),tgtci → 1*40;其他 404。
 專案預設回傳 Maintainer 看得到的 CI 欄位(ci_config_path "",兩個布林 false);
@@ -59,8 +69,9 @@ WEB = "https://gitlab.example.test/grp/proj"
 PROJ = "/projects/grp%2Fproj"
 
 
-def mr(iid, sha=A, target="develop", state="opened", status="mergeable", conflicts=False, desc="ok"):
-    return {"iid": iid, "sha": sha, "state": state, "source_branch": f"feat/{iid}", "target_branch": target,
+def mr(iid, sha=A, target="develop", state="opened", status="mergeable", conflicts=False, desc="ok", source=None, src_pid=42):
+    return {"iid": iid, "sha": sha, "state": state, "source_branch": source or f"feat/{iid}", "target_branch": target,
+            "source_project_id": src_pid, "target_project_id": 42,
             "has_conflicts": conflicts, "detailed_merge_status": status, "merge_status": "can_be_merged",
             "description": desc, "web_url": f"{WEB}/-/merge_requests/{iid}"}
 
@@ -89,7 +100,17 @@ MRS = {
     22: mr(22, sha="7" * 40),
     23: mr(23, sha="8" * 40),
     24: mr(24),
+    25: mr(25, src_pid=77),
+    26: mr(26, source="feat/stuck"),
+    27: mr(27, source="develop", target="main"),
+    28: mr(28, source="feat/prot"),
+    29: mr(29, source="feat/err"),
+    30: mr(30, source="release/x"),
+    31: mr(31, source="feat/stacked"),  # 還有以它為目標的 open MR !41 → 不應送 true
+    32: mr(32, source="feat/depq"),     # 查相依 MR 回 500 → 不應送 true
 }
+STUCK = {"feat/stuck"}  # 合併後 GitLab 沒刪的來源分支
+DELETED = set()  # 合併時送 should_remove_source_branch:true 而被刪的分支
 S4, S5, S6, S7, S8 = "4" * 40, "5" * 40, "6" * 40, "7" * 40, "8" * 40
 CI_FILE_REFS = {C, T3, S4, S5, S6, S7, S8}
 PIPELINES = {D: [{"id": 1, "status": "running"}],
@@ -113,6 +134,14 @@ MR_PIPELINES = {14: [{"id": 7, "status": "running"}], 24: [{"id": 40, "status": 
 LATE = {}  # sha → pipelines 查詢次數
 RECHECK = {}  # iid → 帶 recheck 的 GET 次數
 REBASED = {}  # iid → rebase 後 GET 次數
+
+
+def get_mr(iid):
+    if iid not in MRS:
+        return None
+    m = dict(MRS[iid])
+    m.update(scenario().get("mr_override", {}).get(str(iid), {}))
+    return m
 
 
 def scenario():
@@ -184,7 +213,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"id": 1, "name": "xhe-bot", "scopes": scopes, "active": True,
                                    "revoked": False, "expires_at": "2027-01-31"})
         if p in (PROJ, "/projects/42"):
-            proj = {"id": 42, "path_with_namespace": "grp/proj", "default_branch": "develop",
+            proj = {"id": 42, "path_with_namespace": "grp/proj", "default_branch": scenario().get("default_branch", "develop"),
                     "web_url": WEB, "permissions": {"project_access": {"access_level": 30}}}
             sc = scenario()
             proj.update({"ci_config_path": "", "auto_devops_enabled": False, "only_allow_merge_if_pipeline_succeeds": False})
@@ -212,10 +241,20 @@ class H(BaseHTTPRequestHandler):
             # 既有 MR:feat/existing → develop;查別的 target_branch 時不算
             if q.get("state") == ["opened"] and q.get("source_branch") == ["feat/existing"] and q.get("target_branch", ["develop"]) == ["develop"]:
                 return self.send(200, [{"iid": 5, "web_url": f"{WEB}/-/merge_requests/5"}])
+            if q.get("state") == ["opened"] and "source_branch" not in q:
+                tb = q.get("target_branch", [""])[0]
+                if tb == "feat/depq":  # 查相依 MR 失敗
+                    return self.send(500, {"message": "500 Internal Server Error"})
+                if tb == "feat/stacked":  # 還有以 feat/stacked 為目標的 MR !41
+                    return self.send(200, [{"iid": 41}])
             return self.send(200, [])
         if rest.startswith("repository/branches/"):
             b = unquote(rest[len("repository/branches/"):])
-            if b not in BRANCHES:
+            if b == "feat/err":
+                return self.send(500, {"message": "500 Internal Server Error"})
+            if b in STUCK or (b.startswith(("feat/", "release/")) and b not in DELETED):
+                return self.send(200, {"name": b, "protected": b == "feat/prot", "commit": {"id": A}})
+            if b not in BRANCHES or b in DELETED:
                 return self.send(404, {"message": "404 Branch Not Found"})
             return self.send(200, {"name": b, "commit": {"id": BRANCHES[b]}})
         if rest.startswith("merge_requests/") and rest.endswith("/pipelines"):
@@ -227,7 +266,7 @@ class H(BaseHTTPRequestHandler):
             iid = int(rest.split("/")[1])
             if iid not in MRS:
                 return self.send(404, {"message": "404 Not found"})
-            m = dict(MRS[iid])
+            m = get_mr(iid)
             if iid in REBASED:
                 REBASED[iid] += 1
                 if REBASED[iid] >= 3:
@@ -293,6 +332,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/__reset":
             RECHECK.clear()
             LATE.clear()
+            DELETED.clear()
             return self.send(200, {})
         if self.token() is None:
             return self.send(401, {"message": "401 Unauthorized"})
@@ -324,10 +364,12 @@ class H(BaseHTTPRequestHandler):
             return self.send(202, {"rebase_in_progress": True})
         if p.startswith(PROJ + "/merge_requests/") and p.endswith("/merge"):
             iid = int(p.split("/")[-2])
-            m = MRS.get(iid)
+            m = get_mr(iid)
             d = json.loads(b or "{}")
             if not m or d.get("sha") != m["sha"]:
                 return self.send(409, {"message": "SHA does not match HEAD of source branch"})
+            if d.get("should_remove_source_branch") is True and m["source_branch"] not in STUCK:
+                DELETED.add(m["source_branch"])
             return self.send(200, {"state": "merged", "web_url": m["web_url"], "merge_commit_sha": "b" * 40})
         self.send(404, {"message": "404 Not Found " + p})
 

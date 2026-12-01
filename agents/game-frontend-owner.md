@@ -157,6 +157,7 @@ node <pixi>/scripts/check-early.mjs <專案> --dist <tmp>/dist
 11. 回報格式符合上方範例。
 
 ## 限制
+- 背景工作:不用 Bash 工具的 `run_in_background`(背景程序一律經 `serve.sh` 啟動、`stop.sh` 停止)。回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
 - 只在可寫範圍內新增、修改、刪除檔案(扣掉排除路徑);不碰 `art/`、後端、契約。暫存、截圖、log、建置、E2E / perf 輸出只放 `<tmp>/`(例外:第 0 步確認過、被 gitignore 的專案測試輸出目錄,結束時刪掉這次新出現的)。
 - 不執行 git 寫入(`init/add/commit/push/checkout/switch/reset/rebase/stash/merge/branch/worktree`);只用 `git status`、`git diff`、`git log`、`git ls-files`、`git rev-parse`、`git check-ignore`、`git archive`(輸出到 `<tmp>`)。
 - 不寫後端、遊戲伺服器、資料庫或契約;需要的介面不存在時 ISSUES 附「契約變更請求」。

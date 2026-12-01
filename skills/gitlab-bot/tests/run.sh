@@ -163,7 +163,7 @@ REAL_PATH=$PATH; export PATH="$TMP/fastbin:$PATH"
 reset_mock() { curl -sS -X POST "$MOCK/__reset" >/dev/null; : > "$TMP/sleep.log"; }
 
 check "mock 確實重現 bug a(jq 直接解析 MR 2 失敗)" bash -c "printf 'PRIVATE-TOKEN: glpat-full\n' | curl -sS -H @- -o '$TMP/raw2.json' '$MOCK/api/v4/projects/grp%2Fproj/merge_requests/2' && grep -q \$'\\x01' '$TMP/raw2.json' && ! jq . '$TMP/raw2.json' >/dev/null 2>&1"
-check "沒有 CI 時合併,印 merge commit" bash -c "bash '$BOT' merge 1 --sha $A40 | grep -qx 'merge_commit_sha: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'"
+check "沒有 CI 時合併,印 merge commit" bash -c "bash '$BOT' merge 1 --sha $A40 2>/dev/null | grep -qx 'merge_commit_sha: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'"
 check "控制字元 JSON 不會讓 jq 失敗(bug a)" bash -c "bash '$BOT' merge 2 --sha $A40 2>&1 | grep -q '^merged: .*/merge_requests/2$'"
 reset_mock
 OUT=$(bash "$BOT" merge 3 --sha "$A40" 2>&1)
@@ -231,6 +231,72 @@ S=$(printf '8%.0s' $(seq 40)); : > "$TMP/req.log"
 check "merge !23(head pipeline 是舊 head 的)以結束碼 4 拒絕" bash -c "bash '$BOT' merge 23 --sha $S 2>'$TMP/err'; [ \$? -eq 4 ] && grep -q '還不是' '$TMP/err' && ! grep -q '^PUT' '$TMP/req.log'"
 : > "$TMP/req.log"
 check "merge !24(merged results pipeline 通過)合併" bash -c "bash '$BOT' merge 24 --sha $A40 2>'$TMP/err' | grep -q '^merged: .*/merge_requests/24$'"
+
+# --- 合併後刪除來源分支 ---
+putbody() { grep "^PUT .*/merge_requests/$1/merge " "$TMP/req.log" | tail -1 | sed 's/^PUT [^ ]* //'; }
+reset_mock; : > "$TMP/req.log"
+OUT=$(bash "$BOT" merge 1 --sha "$A40" 2>"$TMP/err"); rc=$?
+check "merge 預設送 should_remove_source_branch:true" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == true' <<<'$(putbody 1)' >/dev/null"
+check "merge 預設:stdout 仍只有 merged / merge_commit_sha 兩行" bash -c "[ \$(wc -l <<<\"\$1\") -eq 2 ] && grep -q '^merged: ' <<<\"\$1\" && grep -q '^merge_commit_sha: ' <<<\"\$1\"" _ "$OUT"
+check "merge 預設:確認遠端來源分支已刪(stderr)" grep -q '已刪除遠端來源分支 feat/1' "$TMP/err"
+: > "$TMP/req.log"
+bash "$BOT" merge 1 --sha "$A40" --keep-branch >/dev/null 2>"$TMP/err"; rc=$?
+check "merge --keep-branch 送 should_remove_source_branch:false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody 1)' >/dev/null && ! grep -q '刪除' '$TMP/err'"
+: > "$TMP/req.log"
+bash "$BOT" merge 25 --sha "$A40" >/dev/null 2>"$TMP/err"; rc=$?
+check "fork MR 送 should_remove_source_branch:false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody 25)' >/dev/null && grep -q 'fork' '$TMP/err'"
+: > "$TMP/req.log"
+bash "$BOT" merge 27 --sha "$A40" >/dev/null 2>"$TMP/err"; rc=$?
+check "來源分支是預設分支時送 should_remove_source_branch:false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody 27)' >/dev/null && grep -q '預設 / 長期分支' '$TMP/err'"
+echo '{"default_branch": "main"}' > "$TMP/scenario.json"; : > "$TMP/req.log"
+bash "$BOT" merge 27 --sha "$A40" >/dev/null 2>"$TMP/err"; rc=$?
+check "develop(不是預設分支的長期分支)→ main:送 false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody 27)' >/dev/null && grep -q 'develop 是預設 / 長期分支' '$TMP/err'"
+echo '{}' > "$TMP/scenario.json"
+for t in "30 release/x 是預設 / 長期分支" "28 feat/prot 是受保護分支" "29 查不到來源分支 feat/err 是否受保護" "31 還有以 feat/stacked 為目標的 open MR(!41)" "32 查不到以 feat/depq 為目標的 MR"; do
+  set -- $t; iid=$1; shift; msg="$*"; : > "$TMP/req.log"
+  bash "$BOT" merge "$iid" --sha "$A40" >/dev/null 2>"$TMP/err"; rc=$?
+  check "merge !$iid($msg)送 should_remove_source_branch:false" bash -c "[ $rc -eq 0 ] && jq -e '.should_remove_source_branch == false' <<<'$(putbody "$iid")' >/dev/null && grep -qF '$msg' '$TMP/err'"
+done
+: > "$TMP/err"
+OUT=$(bash "$BOT" merge 26 --sha "$A40" 2>"$TMP/err"); rc=$?
+check "遠端分支沒被刪時只警告,merge 仍結束碼 0" bash -c "[ $rc -eq 0 ] && grep -q '^merged: .*/merge_requests/26$' <<<'$OUT' && grep -q '警告:遠端來源分支 feat/stuck 還在' '$TMP/err'"
+
+# 本機分支:用暫存 repo(真的 commit SHA),MR 1 的 sha / source_branch 由情境覆寫
+LB="$TMP/lb"; GC=(-c user.name=t -c user.email=t@t)
+LBR=feat/lb
+mklb() {  # mklb:重建暫存 repo,develop 與 $LBR 兩個分支,目前在 develop;印 $LBR 的 SHA
+  rm -rf "$LB" "$LB-wt"; { git init -q -b develop "$LB" 2>/dev/null || { git init -q "$LB" && git -C "$LB" symbolic-ref HEAD refs/heads/develop; }; }
+  git -C "$LB" remote add origin https://gitlab.example.test/grp/proj.git
+  git -C "$LB" "${GC[@]}" commit -q --allow-empty -m base
+  git -C "$LB" switch -q -c "$LBR"; git -C "$LB" "${GC[@]}" commit -q --allow-empty -m feat
+  git -C "$LB" switch -q develop; git -C "$LB" rev-parse "$LBR"
+}
+lbmerge() {  # lbmerge <sha> [參數…]:在暫存 repo 合併 MR 1(source_branch=feat/lb, sha=<sha>)
+  local s=$1; shift
+  printf '{"mr_override": {"1": {"sha": "%s", "source_branch": "%s"}}}' "$s" "$LBR" > "$TMP/scenario.json"
+  reset_mock; (cd "$LB" && bash "$BOT" merge 1 --sha "$s" "$@" >"$TMP/lbout" 2>"$TMP/err"); local r=$?
+  echo '{}' > "$TMP/scenario.json"; return $r
+}
+S=$(mklb); lbmerge "$S"; rc=$?
+check "本機分支 tip 等於 sha、沒被 checkout → 刪除" bash -c "[ $rc -eq 0 ] && ! git -C '$LB' show-ref -q --verify refs/heads/feat/lb && grep -q '已刪除本機分支 feat/lb' '$TMP/err' && [ \$(wc -l < '$TMP/lbout') -eq 2 ]"
+S=$(mklb); lbmerge "$S" --keep-branch; rc=$?
+check "--keep-branch 時本機分支保留" bash -c "[ $rc -eq 0 ] && git -C '$LB' show-ref -q --verify refs/heads/feat/lb"
+S=$(mklb); git -C "$LB" switch -q feat/lb; git -C "$LB" "${GC[@]}" commit -q --allow-empty -m local-only; git -C "$LB" switch -q develop
+lbmerge "$S"; rc=$?
+check "本機分支 tip 不等於 sha → 不刪並說明" bash -c "[ $rc -eq 0 ] && git -C '$LB' show-ref -q --verify refs/heads/feat/lb && grep -q '不是合併的' '$TMP/err'"
+S=$(mklb); git -C "$LB" switch -q feat/lb
+lbmerge "$S"; rc=$?
+check "目前分支且工作目錄乾淨 → 切回預設分支後刪除並提醒更新" bash -c "[ $rc -eq 0 ] && [ \"\$(git -C '$LB' symbolic-ref --short HEAD)\" = develop ] && ! git -C '$LB' show-ref -q --verify refs/heads/feat/lb && grep -q '本機 develop 可能落後遠端' '$TMP/err'"
+S=$(mklb); git -C "$LB" switch -q feat/lb; echo dirty > "$LB/x"
+lbmerge "$S"; rc=$?
+check "目前分支有未 commit 修改 → 不刪、不切換" bash -c "[ $rc -eq 0 ] && [ \"\$(git -C '$LB' symbolic-ref --short HEAD)\" = feat/lb ] && [ -f '$LB/x' ] && grep -q '未 commit' '$TMP/err'"
+S=$(mklb); git -C "$LB" worktree add -q "$LB-wt" feat/lb 2>/dev/null
+lbmerge "$S"; rc=$?
+check "被其他 worktree checkout → 不刪" bash -c "[ $rc -eq 0 ] && git -C '$LB' show-ref -q --verify refs/heads/feat/lb && grep -q '其他 worktree' '$TMP/err'"
+LBR=release/x; S=$(mklb); lbmerge "$S"; rc=$?
+check "本機長期分支 release/x 不刪(遠端也送 false)" bash -c "[ $rc -eq 0 ] && git -C '$LB' show-ref -q --verify refs/heads/release/x && grep -q '本機分支 release/x 是預設 / 長期分支' '$TMP/err' && jq -e '.should_remove_source_branch == false' <<<\"\$(grep '^PUT .*/merge_requests/1/merge ' '$TMP/req.log' | tail -1 | sed 's/^PUT [^ ]* //')\" >/dev/null"
+LBR=feat/lb
+rm -rf "$LB" "$LB-wt"
 
 # --- jobs / log / retry ---
 check "jobs 列出 job 與 allow_failure" bash -c "out=\$(bash '$BOT' jobs 50); grep -qx $'501\ttest\tgo-test\tfailed' <<<\"\$out\" && grep -q 'lint.*(allow_failure)' <<<\"\$out\""

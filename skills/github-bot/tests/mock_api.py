@@ -1,5 +1,6 @@
-"""測試用假 GitHub API。用法:python3 -I mock_api.py <port 檔>"""
-import json, sys
+"""測試用假 GitHub API。用法:python3 -I mock_api.py <port 檔> <狀態目錄>
+狀態目錄:pr30.json({"sha":..., "ref":...},測試動態寫入,給本機分支情境用);deletes.log(收到的 DELETE 路徑)"""
+import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOKEN = "ghs_testtoken"
@@ -25,7 +26,31 @@ PRS = {
     21: ("d" * 40, "clean", "open"),  # workflows 查詢回 200 但不是 JSON
     22: ("e" * 40, "clean", "open"),  # 外部 CI App 的 check suite(還沒有 run)
     23: ("0" * 40, "clean", "open"),  # base 分支的 commit 有外部 CI status(只在 main 跑的 CI)
+    31: (A, "clean", "open"),         # fork 來的 PR → 不刪遠端分支
+    32: (A, "clean", "open"),         # 刪除遠端分支回 500 → 只警告
+    33: (A, "clean", "open"),         # 遠端分支已不存在(查分支 404)→ 不呼叫 DELETE
+    34: (A, "clean", "open"),         # head 是 develop(release PR)→ 長期分支不刪
+    35: (A, "clean", "open"),         # head 是 release/x → 不刪
+    36: (A, "clean", "open"),         # 分支受保護(protected: true)→ 不刪
+    37: (A, "clean", "open"),         # 規則擋刪除:DELETE 422、分支仍在 → 警告
+    38: (A, "clean", "open"),         # 查分支 500 → 不刪
+    39: (A, "clean", "open"),         # DELETE 422,但再查已 404(同時被刪)→ 已不存在
+    40: (A, "clean", "open"),         # 還有以 feat/stacked 為 base 的 open PR #41 → 不刪遠端
+    41: (A, "clean", "open"),         # 查相依 PR 回 500 → 不刪遠端
 }
+# 合併後刪分支情境:PR 號碼 → head ref(沒列的用 feat/pr<n>);head repo(沒列的同 base repo)
+HEAD_REFS = {32: "feat/fail", 33: "feat/gone", 34: "develop", 35: "release/x", 36: "feat/prot",
+             37: "feat/rule", 38: "feat/qerr", 39: "feat/race", 40: "feat/stacked", 41: "feat/depq"}
+HEAD_REPOS = {31: "someone/r"}
+MERGEABLE = (7, 11, 19, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41)
+DELETED = set()
+STATE = sys.argv[2] if len(sys.argv) > 2 else None
+
+
+def pr30():
+    """PR 30:head SHA / ref 由測試寫進狀態目錄(對應暫存 repo 裡真的 commit)"""
+    with open(os.path.join(STATE, "pr30.json")) as f:
+        return json.load(f)
 BASES = {20: "withci", 23: "ciext"}
 BASE_SHAS = {"develop": "f" * 40, "withci": "ab" * 20, "ciext": "ac" * 20}
 # 每個 SHA 的 CI 計數:suites, runs, statuses, workflow runs
@@ -121,12 +146,31 @@ class H(BaseHTTPRequestHandler):
             if q.get("head") == ["o:feat/existing"] and q.get("base") == ["develop"]:
                 return self.send(200, [{"html_url": "https://github.com/o/r/pull/5"}])
             return self.send(200, [])
+        if p.startswith("/repos/o/r/pulls?state=open&base=") and self.authed():
+            from urllib.parse import parse_qs, urlsplit
+            base = parse_qs(urlsplit(p).query).get("base", [""])[0]
+            if base == "feat/depq":
+                return self.send(500, {"message": "Server Error"})
+            return self.send(200, [{"number": 41}] if base == "feat/stacked" else [])
         if p.startswith("/repos/o/r/pulls/") and self.authed():
             n = int(p.rsplit("/", 1)[1])
+            if n == 30:
+                d = pr30()
+                PRS[30] = (d["sha"], "clean", "open")
+                HEAD_REFS[30] = d["ref"]
             if n in PRS:
                 sha, st, state = PRS[n]
-                return self.send(200, {"state": state, "mergeable_state": st, "head": {"sha": sha},
-                                       "base": {"ref": BASES.get(n, "develop")}})
+                return self.send(200, {"state": state, "mergeable_state": st,
+                                       "head": {"sha": sha, "ref": HEAD_REFS.get(n, f"feat/pr{n}"),
+                                                "repo": {"full_name": HEAD_REPOS.get(n, "o/r")}},
+                                       "base": {"ref": BASES.get(n, "develop"), "repo": {"full_name": "o/r"}}})
+        if p.startswith("/repos/o/r/branches/") and self.authed():
+            ref = p[len("/repos/o/r/branches/"):]
+            if ref == "feat/qerr":
+                return self.send(500, {"message": "Server Error"})
+            if ref == "feat/gone" or ref in DELETED:
+                return self.send(404, {"message": "Branch not found"})
+            return self.send(200, {"name": ref, "protected": ref == "feat/prot"})
         if p == "/repos/o/nodef" and self.authed():
             return self.send(200, {})
         if p == "/repos/o/moved":
@@ -150,14 +194,35 @@ class H(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         body = self.body()
-        for n in (11, 19):
-            if self.path == f"/repos/o/r/pulls/{n}/merge" and self.authed() and body.get("sha") == PRS[n][0]:
+        for n in MERGEABLE:
+            if n != 7 and self.path == f"/repos/o/r/pulls/{n}/merge" and self.authed() and n in PRS \
+                    and body.get("sha") == PRS[n][0]:
                 return self.send(200, {"merged": True, "sha": "b" * 40})
         if self.path == "/repos/o/r/pulls/7/merge" and self.authed():
             if body != {"sha": A, "merge_method": "merge"}:
                 return self.send(422, {"message": "bad merge body"})
             return self.send(200, {"merged": True, "sha": "b" * 40})
         self.send(401, {"message": "bad request " + self.path})
+
+
+    def do_DELETE(self):
+        p = self.path
+        if p.startswith("/repos/o/r/git/refs/heads/") and self.authed():
+            if STATE:
+                with open(os.path.join(STATE, "deletes.log"), "a") as f:
+                    f.write(p[len("/repos/o/r/git/refs/heads/"):] + "\n")
+            ref = p[len("/repos/o/r/git/refs/heads/"):]
+            if ref == "feat/fail":
+                return self.send(500, {"message": "Server Error"})
+            if ref == "feat/rule":
+                return self.send(422, {"message": "Cannot delete this protected branch"})
+            if ref == "feat/race":
+                DELETED.add(ref)
+                return self.send(422, {"message": "Reference does not exist"})
+            DELETED.discard(ref)
+            self.send_response(204); self.send_header("Content-Length", "0"); self.end_headers()
+            return
+        self.send(401, {"message": "bad request " + p})
 
 
 srv = HTTPServer(("127.0.0.1", 0), H)

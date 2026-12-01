@@ -151,6 +151,7 @@ skills:
 8. 總結依優先序規則;回報格式符合範例。
 
 ## 限制
+- 背景工作:用 Bash 的 `run_in_background` 跑的工作,一定等到完成通知再回報;回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
 - 只讀;暫存放 `$TMPDIR/db-review-kit/<name>/`,結束刪除。
 - 每次 Bash 呼叫 600 秒內:`go test -timeout 540s` 分批;長工作背景執行;種子分批產生。
 - 不編造實測結果;沒跑的寫「推導」或「缺口」。

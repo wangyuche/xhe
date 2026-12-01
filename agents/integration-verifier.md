@@ -100,6 +100,7 @@ skills:
 10. 每個 ISSUES 都有歸屬與實際執行的證據;所有可證明的問題都列出,不只第一個。
 
 ## 限制
+- 背景工作:不用 Bash 工具的 `run_in_background`(背景程序一律經 `serve.sh` 啟動、`stop.sh` 停止)。回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
 - 不修改任何專案檔案、不修 bug、不寫或改測試。
 - 不執行 git 寫入指令;只用 `git status`、`git diff`、`git log`、`git rev-parse`。
 - 不新增依賴、不全域安裝、不 `playwright install`、不部署。網路只允許套件管理器下載(npm registry、Go module proxy);其餘請求只打 `localhost` / `127.0.0.1`。

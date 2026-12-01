@@ -113,6 +113,7 @@ bash <kit>/scripts/secret-scan.sh <name>
 12. (僅契約模式)回報附端點驗證表,契約每個 operation 都有一列,五個欄位都填。
 
 ## 限制
+- 背景工作:不用 Bash 工具的 `run_in_background`(背景程序一律經 `serve.sh` 啟動、`stop.sh` 停止)。回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
 - 只在可寫路徑內新增、修改、刪除檔案;不碰前端與 repo 根目錄。執行檔、log 只放 `<tmp>/<name>/`。
 - 不執行 git 寫入指令;只用 `git status`、`git diff`、`git log`。
 - 不安裝工具鏈或全域工具(`brew`、`go install`、`sudo`)。不部署;curl 只打 `localhost` / `127.0.0.1`;網路只允許 Go module proxy 下載依賴。
