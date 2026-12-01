@@ -85,8 +85,8 @@ TOKEN=$(get_token)
 # api <METHOD> <路徑> [JSON body]:token 經 stdin 傳給 curl,不出現在指令列;失敗印 GitLab 訊息
 api() {
   local method=$1 path=$2 body=${3-} out=$SCRATCH/resp code
-  # 逾時:連線 10 秒、整個請求 60 秒(合併 PUT 可能要幾十秒,不能用太短的上限)
-  local args=(-q -sS --connect-timeout 10 --max-time 60 -o "$out" -w '%{http_code}' -X "$method" -H @- "$API$path")
+  # 逾時:連線 10 秒、整個請求預設 60 秒;合併 PUT 由呼叫端設 API_MAX_TIME 放寬(大 repo 合併可能更久)
+  local args=(-q -sS --connect-timeout 10 --max-time "${API_MAX_TIME:-60}" -o "$out" -w '%{http_code}' -X "$method" -H @- "$API$path")
   [[ -n $body ]] && args+=(-H 'Content-Type: application/json' --data-binary "$body")
   : >"$out"   # 空回應時 curl 不會截斷,先清空,避免讀到上一個呼叫的內容
   code=$(printf 'PRIVATE-TOKEN: %s\n' "$TOKEN" | curl "${args[@]}") || die "連不到 $API"
@@ -346,7 +346,9 @@ delete_local_branch() {
   fi
   [[ -n $def ]] && git show-ref --verify -q "refs/heads/$def" \
     || { echo "bot.sh: 本機分支 $br 不刪:目前 checkout 中,且本機沒有預設分支 ${def:-(未知)} 可切換" >&2; return 0; }
-  [[ -z $(git status --porcelain 2>/dev/null) ]] \
+  local st
+  st=$(git status --porcelain 2>/dev/null) || { echo "bot.sh: 本機分支 $br 不刪:讀不到工作目錄狀態(git status 失敗)" >&2; return 0; }
+  [[ -z $st ]] \
     || { echo "bot.sh: 本機分支 $br 不刪:目前 checkout 中,工作目錄有未 commit 的修改或未追蹤檔案" >&2; return 0; }
   git switch -q "$def" >/dev/null 2>&1 \
     || { echo "bot.sh: 本機分支 $br 不刪:無法切換到 $def(可能被其他 worktree checkout)" >&2; return 0; }
@@ -475,7 +477,7 @@ case $cmd in
       else rm_src=true
       fi
     fi
-    r=$(api PUT "/projects/$PID_ENC/merge_requests/$iid/merge" \
+    r=$(API_MAX_TIME=600 api PUT "/projects/$PID_ENC/merge_requests/$iid/merge" \
           "$(jq -n --arg s "$sha" --argjson rm "$rm_src" '{sha:$s, should_remove_source_branch:$rm}')")
     jq -r '"merged: \(.web_url)\nmerge_commit_sha: \(.merge_commit_sha // .squash_commit_sha // "(fast-forward)")"' <<<"$r"
     # 以下只是清理:合併已完成,任何失敗只在 stderr 警告,不改變結束碼

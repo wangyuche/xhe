@@ -47,7 +47,7 @@
 ```bash
 bash scripts/link-all.sh            # 把所有 agent、skill 與 global/CLAUDE.md 連到 ~/.claude(只補缺少的,不覆寫)
 bash scripts/link-all.sh --check    # 只檢查;缺少、指錯、斷掉的連結結束碼 1
-bash scripts/link-all.sh --prune    # 另外刪除指向 xhe 但目標已不存在的連結
+bash scripts/link-all.sh --prune    # 另外刪除指向 xhe 但目標已不存在的連結(含 ~/.claude/CLAUDE.md),再重新連結
 ```
 
 `global/CLAUDE.md` 是所有專案共用的全域規則(繁體中文回覆、測試後清理、背景工作、環境值不進 git、任務結束回報 git 狀態),連到 `~/.claude/CLAUDE.md`。新增或改名 agent / skill 後重跑一次 `link-all.sh`。下面各組只列額外需要的工具與設定。
@@ -81,7 +81,7 @@ else printf '%s\n' "$HDR" | curl -s -m 20 -K - "$URL"; rc=$?; echo; exit $rc; fi
 
 網站 agent 組(安裝與流程):
 
-需要 Node.js ≥ 24.18、Go ≥ 1.26(`brew install node go`)、Google Chrome;PostgreSQL 選用 Docker。流程:(新前端先由主 agent 問使用者風格,派 frontend-owner「模式:僅設計規範」寫 `design/DESIGN.md` 並 commit;不需要時派工寫「不需要設計規範」)→ acceptance-designer 起草情境 → 使用者回答待決問題 → (平行時先 backend-owner「模式:僅契約」)→ frontend-owner / backend-owner 各在獨立 worktree 實作 → 主 agent commit 到 `agent/<agent>/<task>` 分支 → 單位 verifier → 合併到整合分支 → integration-verifier PASS → 主 agent 用 gitlab-bot / github-bot 開 MR / PR,並以驗證過的 SHA 合併(`bash ~/.claude/skills/gitlab-bot/scripts/bot.sh merge <MR> --sha <SHA>`,SHA 不符會被拒絕;沒有遠端時本地合併);bot 的 `merge` 預設刪除已合併的功能分支(遠端與本機,長期分支與受保護分支不刪);force-push、部署仍先問使用者。GitLab:建一個專用機器人使用者(例如 `claude-bot`,Regular、非 admin),以 Developer 加入網站專案或 group,用它的 Personal Access Token(scopes 只有 `api` + `write_repository`)執行 `glab auth login`;一個 glab 登入即可跨專案。各專案 `main` 設為 No one 可 push、Developers + Maintainers 可 merge。自我測試:`bash skills/web-dev-kit/tests/run.sh`、`bash skills/stack-go/tests/run.sh`、`bash skills/stack-nextjs/tests/run.sh`。
+需要 Node.js ≥ 24.18、Go ≥ 1.26(`brew install node go`)、Google Chrome;PostgreSQL 選用 Docker。流程:(新前端先由主 agent 問使用者風格,派 frontend-owner「模式:僅設計規範」寫 `design/DESIGN.md` 並 commit;不需要時派工寫「不需要設計規範」)→ acceptance-designer 起草情境 → 使用者回答待決問題 → (平行時先 backend-owner「模式:僅契約」)→ frontend-owner / backend-owner 各在獨立 worktree 實作 → 主 agent commit 到 `agent/<agent>/<task>` 分支 → 單位 verifier → 合併到整合分支 → integration-verifier PASS → 主 agent 用 gitlab-bot / github-bot 開 MR / PR,並以驗證過的 SHA 合併(`bash ~/.claude/skills/gitlab-bot/scripts/bot.sh merge <MR> --sha <SHA>`,SHA 不符會被拒絕;沒有遠端時本地合併);bot 的 `merge` 預設刪除已合併的功能分支(遠端與本機,長期分支與受保護分支不刪);force-push、部署仍先問使用者。GitLab:建一個專用機器人使用者(例如 `claude-bot`,Regular、非 admin),以 Developer 加入網站專案或 group,用它的 Personal Access Token(scopes 只有 `api` + `write_repository`)存進 macOS 鑰匙圈給 gitlab-bot 使用(`security add-generic-password -s gitlab-bot -a <主機> -w`,詳見 `skills/gitlab-bot/SKILL.md`);同一主機的所有專案共用這一筆。各專案 `main` 設為 No one 可 push、Developers + Maintainers 可 merge。自我測試:`bash skills/web-dev-kit/tests/run.sh`、`bash skills/stack-go/tests/run.sh`、`bash skills/stack-nextjs/tests/run.sh`。
 
 `mac-widget-builder` 預設把 widget 寫到 `~/Widgets/<名稱>/`(倉庫外),需要在 host 核准寫入;各 widget 的資料來源網域也要核准。骨架自我測試:`bash skills/mac-widget-kit/tests/run.sh`。
 

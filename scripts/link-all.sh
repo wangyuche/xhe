@@ -7,7 +7,8 @@
 #               skills/<名稱>/     → ~/.claude/skills/<名稱>(只限有 SKILL.md 的目錄)
 #               global/CLAUDE.md   → ~/.claude/CLAUDE.md
 #   --check    只檢查、不修改;有任何缺少、指錯或斷掉的連結時結束碼 1
-#   --prune    另外刪除 ~/.claude/agents、~/.claude/skills 裡「指向這個 repo 但目標已不存在」的斷掉連結
+#   --prune    另外刪除 ~/.claude/agents、~/.claude/skills 與 ~/.claude/CLAUDE.md 中「指向這個 repo 但目標已不存在」的斷掉連結,
+#              刪掉後重新建立正確的連結
 #              (指向別處的連結與實體檔案一律不動)
 #
 # 已存在的實體檔案 / 目錄、指向別處的連結都不會被覆寫,只列為「衝突」,由使用者決定。
@@ -31,8 +32,14 @@ created=0 ok=0 bad=0 pruned=0
 # rp <路徑>:實體路徑(沒有 realpath 指令的舊 macOS 用 cd -P 退回);失敗印空字串
 rp() {
   if command -v realpath >/dev/null 2>&1; then realpath "$1" 2>/dev/null || true; return; fi
-  if [[ -d $1 ]]; then (cd -P "$1" 2>/dev/null && pwd -P) || true
-  else (cd -P "$(dirname "$1")" 2>/dev/null && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")") || true; fi
+  local p=$1 t n=0
+  while [[ -L $p && $n -lt 40 ]]; do   # 逐層追連結(相對路徑以連結所在目錄為基準)
+    t=$(readlink "$p") || return 0
+    [[ $t == /* ]] && p=$t || p=$(dirname "$p")/$t
+    n=$((n + 1))
+  done
+  if [[ -d $p ]]; then (cd -P "$p" 2>/dev/null && pwd -P) || true
+  else (cd -P "$(dirname "$p")" 2>/dev/null && printf '%s/%s\n' "$(pwd -P)" "$(basename "$p")") || true; fi
 }
 
 # into_repo <連結>:斷掉的連結的目標是否在這個 repo 裡(目標不存在,用上層目錄轉實體路徑判斷)
