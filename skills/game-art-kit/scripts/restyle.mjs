@@ -38,7 +38,7 @@ import { tmpdir } from 'node:os';
 import { BudgetError, LockError, appendJsonItem, updateJsonItems, withLock } from './budget.mjs';
 import { codexImage, loginMode, CodexMissing, NOT_CHATGPT } from './codex.mjs';
 import { decodePng } from './sprite.mjs';
-import { planSources, pixelHash, ROLES_FILE } from './stems.mjs';
+import { planSources, pixelHash, ROLES_FILE, stemHits } from './stems.mjs';
 import { validate } from '../schemas/validate.mjs';
 
 class Fail extends Error { constructor(m, c = 2, extra) { super(m); this.code = c; this.extra = extra; } }
@@ -186,6 +186,8 @@ export async function trial(planPath, { n, outDir, budget, limit, run, art: artA
 export async function gen(planPath, { item: id, ref, outDir, budget, limit, run, art: artArg, timeout = 540, redo = false }) {
   const plan = loadPlan(planPath), art = artOf(planPath, artArg), o = checkOutDir(art, outDir);
   const item = itemOf(plan, id), style = loadStyle(art);
+  // style.json 的文字也會進每個提示詞:同樣不得用原檔名的詞(plan 的 source_stems / allowed_stems)
+  { const stems = new Set(plan.source_stems ?? []), allowed = plan.allowed_stems ?? []; const bad = ['style', 'palette', 'line', 'avoid'].flatMap(k => typeof style[k] === 'string' ? stemHits(style[k], stems, allowed).map(w => `${k}:${w}`) : []); if (bad.length) die(`style.json 用了原素材檔名裡的詞 ${bad.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems)`); }
   const anchor = join(art, 'restyle', 'anchor.png');
   if (!ref) die('缺 --ref art/restyle/anchor.png');
   if (!existsSync(anchor)) die('沒有 art/restyle/anchor.png:先 pick 選定試作');
@@ -303,6 +305,7 @@ export function audit({ art: artArg, plan: planPath, allowMissing = false }) {
   if (!existsSync(art)) { if (!allowMissing) die(`找不到 ${art}(art/ 還不存在時加 --allow-missing)`); return { ok: true, missing: true, scanned: 0, fingerprints: 0, hits: [] }; }
   const plan = readJson(planPath ?? die('缺 --plan'), 'plan');
   const fps = new Set((plan.source_fingerprints ?? []).map(f => f?.sha256).filter(Boolean));
+  if (!fps.size) die('plan 沒有 source_fingerprints:audit 沒有東西可比對(用 restyle.mjs plan-sources --inventory 產生並寫進 plan)');
   const hits = []; let scanned = 0;
   const walk = (d) => {
     for (const name of readdirSync(d)) {
@@ -332,7 +335,7 @@ export function cleanup({ stage, item, tmp, art: artArg }) {
     // 允許 stage 本身或底下:…/out/<x>-restyle/stage[/…]
     if (i < 2 || !/-restyle$/.test(parts[i - 1]) || parts[i - 2] !== 'out') die(`--stage 只能是 art/out/*-restyle/stage 底下的路徑(收到 ${stage})`);
     // 必須在這個專案的 art/out 底下(--art 預設 = 目前目錄的 art/)
-    const artOut = real(join(artArg ?? 'art', 'out'));
+    const artOut = realish(join(artArg ?? 'art', 'out'));
     // stage 已經不存在時,用最近存在的上層轉實體路徑(/tmp → /private/tmp 這類連結才比得起來)
     if (parts.slice(0, i - 1).join(sep) !== artOut) die(`--stage 不在這個專案的 ${artOut} 底下(收到 ${stage});用 --art 指定專案的 art/`);
     if (existsSync(s)) {

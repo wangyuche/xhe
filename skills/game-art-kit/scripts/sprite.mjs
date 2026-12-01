@@ -431,11 +431,13 @@ export function measureSlices(img, density) {
   const off = box.filter(o => !match(o)).length / box.length;
   if (off > 0.03) errs.push(`中段不是素色(中間 20% 有 ${(off * 100).toFixed(1)}% 像素離中位色 > ${SLICE_TOL}):中間有圖案,不能九宮格拉伸,重出`);
   // 從中段往外掃:連續 2 px 不是中段色 → 邊框內緣;回傳從邊算起的厚度
-  const scan = (len, at) => { const mid = len >> 1; for (let i = mid; i >= 1; i--) if (!match(at(i)) && !match(at(i - 1))) return i + 1; return match(at(0)) ? 0 : 1; };
+  const scan = (len, at) => { const mid = len >> 1; for (let i = mid; i >= 2; i--) if (!match(at(i)) && !match(at(i - 1)) && !match(at(i - 2))) return i + 1; return !match(at(1)) && !match(at(0)) ? 2 : match(at(0)) ? 0 : 1; };
   const rows = [], cols = []; for (let y = by0; y < by1; y++) rows.push(y); for (let x = bx0; x < bx1; x++) cols.push(x);
-  // 中段(30%–70%)有任何不是中段色的像素的列 / 欄不拿來量:中間的小斑點不會被當成邊框(中段的 3% 容許和上面的素色檢查一致)
-  const rowPlain = (y) => { for (let x = Math.floor(W * 0.3); x < Math.ceil(W * 0.7); x++) if (!match((y * W + x) * 4)) return false; return true; };
-  const colPlain = (x) => { for (let y = Math.floor(H * 0.3); y < Math.ceil(H * 0.7); y++) if (!match((y * W + x) * 4)) return false; return true; };
+  // 中段(30%–70%)不是中段色的像素超過 3% 的列 / 欄不拿來量(和上面的素色檢查同一個容許值);
+  // 拿來量的列 / 欄,從中間往外掃時要「連續 3 px 不是中段色」才算邊框內緣,零星雜點不會被當成邊框
+  const plainRatio = (n, at) => { let off = 0; for (let i = 0; i < n; i++) if (!match(at(i))) off++; return off / Math.max(1, n) <= 0.03; };
+  const rowPlain = (y) => { const a = Math.floor(W * 0.3), b = Math.ceil(W * 0.7); return plainRatio(b - a, i => (y * W + a + i) * 4); };
+  const colPlain = (x) => { const a = Math.floor(H * 0.3), b = Math.ceil(H * 0.7); return plainRatio(b - a, i => ((a + i) * W + x) * 4); };
   const L = (ys) => Math.max(0, ...ys.map(y => scan(W, i => (y * W + i) * 4))), R = (ys) => Math.max(0, ...ys.map(y => scan(W, i => (y * W + (W - 1 - i)) * 4)));
   const T = (xs) => Math.max(0, ...xs.map(x => scan(H, i => (i * W + x) * 4))), B = (xs) => Math.max(0, ...xs.map(x => scan(H, i => ((H - 1 - i) * W + x) * 4)));
   // 先用中段量邊框,再把範圍擴到邊框以內的所有列 / 欄:四角的花飾若比邊框厚(往內凸出),切線也要在它外側

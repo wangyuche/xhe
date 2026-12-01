@@ -177,7 +177,7 @@ function planSemantic(obj, inventory, errs) {
       const [t, r, b, l] = a.nineSlice ?? [0, 0, 0, 0];
       if (t + b >= a.stretch_to[1] || l + r >= a.stretch_to[0]) errs.push(`${p}: stretch_to 放不下 nineSlice 的四邊`);
     }
-    if (typeof a.id === 'string' && /-(\d+|slices)$/.test(a.id)) errs.push(`${p}: id 不能以 -數字 或 -slices 結尾(和後處理的檔名衝突),改用 . 分段,例如 ui.btn.2`);
+    if (typeof a.id === 'string' && (/-(\d+|slices)$/.test(a.id) || /\.clean$/.test(a.id))) errs.push(`${p}: id 不能以 -數字、-slices 或 .clean 結尾(和後處理的檔名衝突),改用 . 分段,例如 ui.btn.2`);
     if (a.role === 'logo' && !obj.title) errs.push(`${p}: logo 要有 plan.title(簡報的「新標題」);沒給新標題的 logo 列進 skipped`);
   });
   // 本機 / 區網網址不進 git(scrub-check 也會命中):改寫成 "<local>"
@@ -199,6 +199,8 @@ function planSemantic(obj, inventory, errs) {
     ...items.map((a, i) => [`items[${i}](${a?.id}).subject`, a?.subject]),
     ...(Array.isArray(obj.skipped) ? obj.skipped : []).map((s, i) => [`skipped[${i}].what`, s?.what]),
     ...(Array.isArray(obj.trials) ? obj.trials : []).map((t, i) => [`trials[${i}].interpretation`, t?.interpretation]),
+    ['title', obj.title], // logo 的字
+    ...items.flatMap((a, i) => [[`items[${i}].id`, a?.id], [`items[${i}].group`, a?.group]]), // 會變成 art/assets 的檔名
   ];
   for (const [where, text] of texts) {
     if (typeof text !== 'string') continue;
