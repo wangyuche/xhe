@@ -6,8 +6,11 @@
 #   bot.sh push <分支>                      把 HEAD 推到遠端 <分支>(拒絕預設分支、main、master,不 force)
 #   bot.sh mr --head <分支> [--base <分支>] --title <標題> [--body-file <檔>]
 #                                           開 MR,印出網址;該分支已有 open MR 就印既有網址
-#   bot.sh merge <MR iid> --sha <review 過的 head SHA> [--wait-ci <分鐘>]
+#   bot.sh merge <MR iid> --sha <review 過的 head SHA> [--wait-ci <分鐘>] [--keep-branch]
 #                                           沒有 CI:確認 15 秒內沒有晚登記的 CI 才合併。
+#                                           合併後預設刪除來源分支:遠端(同專案、非預設分支才請 GitLab 刪,fork 不刪)與
+#                                           本機同名分支(tip 等於 --sha 才刪;目前 checkout 中且工作目錄乾淨時先切回預設分支);
+#                                           --keep-branch 完全不刪。刪除結果印 stderr,刪除失敗不影響結束碼。
 #                                           有 CI:這個 head 的 pipeline / commit status 全部通過才合併;
 #                                           還在跑時等到 --wait-ci 分鐘(預設 0 = 不等)。
 #                                           結束碼:2 = CI 失敗 / 無法判定、4 = CI 還在跑(等不到)
@@ -309,6 +312,39 @@ check_mr() {
   [[ $(jq -r .has_conflicts <<<"$m") == false ]] || die "MR 有衝突"
 }
 
+# delete_local_branch <分支> <預設分支>:合併後刪除本機同名分支(只在 tip 等於 review 過的 $sha 時);訊息都印 stderr
+delete_local_branch() {
+  local br=$1 def=$2 tip wt="" line holders=() cur=0
+  git show-ref --verify -q "refs/heads/$br" || return 0
+  [[ $br != "$def" ]] || { echo "bot.sh: 本機分支 $br 是預設分支,不刪" >&2; return 0; }
+  tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || return 0
+  [[ $tip == "$sha" ]] || { echo "bot.sh: 本機分支 $br 不刪:tip $tip 不是合併的 $sha(有沒推的 commit 或沒更新)" >&2; return 0; }
+  while IFS= read -r line; do
+    case $line in
+      "worktree "*) wt=${line#worktree } ;;
+      "branch refs/heads/$br") holders+=("$wt") ;;
+    esac
+  done < <(git worktree list --porcelain 2>/dev/null)
+  [[ $(git symbolic-ref -q HEAD 2>/dev/null) == "refs/heads/$br" ]] && cur=1
+  if [[ ${#holders[@]} -eq 0 && $cur == 0 ]]; then
+    git branch -q -D "$br" >/dev/null 2>&1 && echo "bot.sh: 已刪除本機分支 $br" >&2 \
+      || echo "bot.sh: 警告:刪除本機分支 $br 失敗" >&2
+    return 0
+  fi
+  if [[ $cur == 0 || ${#holders[@]} -gt 1 ]]; then
+    echo "bot.sh: 本機分支 $br 不刪:被其他 worktree checkout($(printf '%s ' "${holders[@]}"))" >&2; return 0
+  fi
+  [[ -n $def ]] && git show-ref --verify -q "refs/heads/$def" \
+    || { echo "bot.sh: 本機分支 $br 不刪:目前 checkout 中,且本機沒有預設分支 ${def:-(未知)} 可切換" >&2; return 0; }
+  [[ -z $(git status --porcelain 2>/dev/null) ]] \
+    || { echo "bot.sh: 本機分支 $br 不刪:目前 checkout 中,工作目錄有未 commit 的修改或未追蹤檔案" >&2; return 0; }
+  git switch -q "$def" >/dev/null 2>&1 \
+    || { echo "bot.sh: 本機分支 $br 不刪:無法切換到 $def(可能被其他 worktree checkout)" >&2; return 0; }
+  git branch -q -D "$br" >/dev/null 2>&1 && echo "bot.sh: 已切換到 $def 並刪除本機分支 $br" >&2 \
+    || echo "bot.sh: 警告:已切換到 $def,但刪除本機分支 $br 失敗" >&2
+  echo "bot.sh: 本機 $def 可能落後遠端,可用 bot.sh fetch 或 git pull 更新" >&2
+}
+
 need() { [[ $# -ge 2 && -n $2 && $2 != --* ]] || die "$1 後面要接值"; }
 
 cmd=${1-}; shift || true
@@ -357,11 +393,12 @@ case $cmd in
   merge)
     iid=${1-}; shift || true
     [[ $iid =~ ^[0-9]+$ ]] || die "用法:bot.sh merge <MR iid> --sha <SHA>"
-    sha="" WAIT_CI=0
+    sha="" WAIT_CI=0 KEEP=0
     while [[ $# -gt 0 ]]; do
       case $1 in
         --sha) need "$@"; sha=$2; shift 2 ;;
         --wait-ci) need "$@"; WAIT_CI=$2; shift 2 ;;
+        --keep-branch) KEEP=1; shift ;;
         *) die "不認得的參數:$1" ;;
       esac
     done
@@ -407,8 +444,37 @@ case $cmd in
       ci_signals "$sha" "$tgt"   # 合併前再確認一次(等待期間才登記的 CI:不合併,下次執行會走 pipeline 檢查)
       [[ ${#CI_FOUND[@]} -eq 0 ]] || { printf 'bot.sh: 合併前才出現 CI,不合併(重新執行會等 CI):\n' >&2; printf '  - %s\n' "${CI_FOUND[@]}" >&2; exit 4; }
     fi
-    r=$(api PUT "/projects/$PID_ENC/merge_requests/$iid/merge" "$(jq -n --arg s "$sha" '{sha:$s, should_remove_source_branch:false}')")
-    jq -r '"merged: \(.web_url)\nmerge_commit_sha: \(.merge_commit_sha // .squash_commit_sha // "(fast-forward)")"' <<<"$r" ;;
+    # 來源分支:預設請 GitLab 合併後刪除;--keep-branch、fork MR(來源專案 ≠ 目標專案)、來源是預設分支時不刪
+    src=$(jq -r '.source_branch // empty' <<<"$m")
+    def=$(project_json | jq -r '.default_branch // empty') || def=""
+    rm_src=false
+    if [[ $KEEP == 0 ]]; then
+      if [[ -z $src || -z $def ]]; then echo "bot.sh: 查不到來源分支或預設分支,不刪遠端來源分支" >&2
+      elif [[ $src == "$def" ]]; then echo "bot.sh: 來源分支 $src 是預設分支,不刪" >&2
+      elif ! jq -e '(.source_project_id // null) != null and .source_project_id == .target_project_id' >/dev/null <<<"$m"; then
+        echo "bot.sh: 來源分支在其他專案(fork),不刪遠端來源分支" >&2
+      else rm_src=true
+      fi
+    fi
+    r=$(api PUT "/projects/$PID_ENC/merge_requests/$iid/merge" \
+          "$(jq -n --arg s "$sha" --argjson rm "$rm_src" '{sha:$s, should_remove_source_branch:$rm}')")
+    jq -r '"merged: \(.web_url)\nmerge_commit_sha: \(.merge_commit_sha // .squash_commit_sha // "(fast-forward)")"' <<<"$r"
+    # 以下只是清理:合併已完成,任何失敗只在 stderr 警告,不改變結束碼
+    if [[ $rm_src == true ]]; then
+      sq=$(jq -rn --arg b "$src" '$b|@uri') code=000
+      for _ in 1 2 3 4 5; do   # GitLab 合併後非同步刪分支,最多等約 8 秒
+        code=$(printf 'PRIVATE-TOKEN: %s\n' "$TOKEN" | curl -q -sS -o /dev/null -w '%{http_code}' -H @- \
+          "$API/projects/$PID_ENC/repository/branches/$sq" 2>/dev/null) || code=000
+        [[ $code == 2* ]] || break
+        sleep 2
+      done
+      case $code in
+        404) echo "bot.sh: 已刪除遠端來源分支 $src" >&2 ;;
+        2*) echo "bot.sh: 警告:遠端來源分支 $src 還在(GitLab 可能稍後才刪,或沒有刪除權限)" >&2 ;;
+        *) echo "bot.sh: 警告:無法確認遠端來源分支 $src 是否已刪除(HTTP $code)" >&2 ;;
+      esac
+    fi
+    [[ $KEEP == 0 && -n $src ]] && delete_local_branch "$src" "$def" || true ;;
   jobs)
     [[ $# -eq 1 && $1 =~ ^[0-9]+$ ]] || die "用法:bot.sh jobs <pipeline id>"
     api GET "/projects/$PID_ENC/pipelines/$1/jobs?per_page=100&include_retried=false" \

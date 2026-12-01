@@ -67,7 +67,8 @@ git add <檔案>
 bash $BOT commit -m "訊息"                      # 以 bot 身分 commit(其他 git commit 參數照傳)
 bash $BOT push <功能分支>                        # 推 HEAD 到遠端同名分支
 bash $BOT pr --head <功能分支> --title "標題" --body-file <內文.md>   # 印出 PR 網址;--base 預設為預設分支
-bash $BOT merge <號碼> --sha <review 過的完整 SHA>  # 合併;印出 merge commit SHA
+bash $BOT merge <號碼> --sha <review 過的完整 SHA>  # 合併;stdout 印出 merge commit SHA,之後預設刪除功能分支
+bash $BOT merge <號碼> --sha <SHA> --keep-branch    # 合併但保留功能分支(遠端與本機都不刪)
 GH_TOKEN=$(bash $BOT token) gh pr view <號碼>   # 其他 gh 操作需要時再借 token
 ```
 
@@ -89,7 +90,10 @@ GH_TOKEN=$(bash $BOT token) gh pr view <號碼>   # 其他 gh 操作需要時再
    - **bot 只自動合併沒有任何 CI 的 repo / commit**:PR head 或 base 分支最新 commit 的 `.github/workflows` 有任何檔案,或這兩個 commit 任一有 check run、commit status、GitHub Actions workflow run、其他 App(非 GitHub Actions)的 check suite(還沒有 run 也算;GitHub Actions 的空 suite 不算,repo 關掉 Actions 也不算),就拒絕並列出偵測到的項目——這時**不合併,回報使用者**,由使用者看過 CI 後自己合併。
    - 會等 15 秒(4 次查詢)確認沒有晚登記的外部 CI,合併前再確認一次;查詢失敗一律拒絕。
    - PR 非 open、head 不是該 SHA、有衝突、GitHub 回報 unstable / blocked / behind 也拒絕。
-5. 回報使用者:PR 網址、review 結論(各發現怎麼處理)、merge commit SHA。合併後的功能分支、force-push、改歷史仍先問使用者。
+   - **合併成功後預設刪除功能分支**(使用者要保留才加 `--keep-branch`),結果逐行印到 stderr(`deleted remote branch: x`、`deleted local branch: x` 或不刪的原因),stdout 仍只有 merge commit SHA:
+     - 遠端:只刪同一個 repo 的分支(fork 來的 PR 不刪),不刪 repo 預設分支、`main`、`master`;分支已不存在(404 / 422)視為已刪除;其他失敗只印警告,merge 仍以成功結束(請手動刪)。
+     - 本機(在目前 repo):同名分支的 tip 必須等於 `--sha`(沒有未合併的本機 commit)才刪。沒被任何 worktree checkout → 直接 `git branch -D`;正被目前 worktree checkout、工作目錄乾淨且本機有預設分支 → 先 `git switch <預設分支>` 再刪,並提醒本機預設分支可能落後遠端、要 `git pull`;被其他 worktree checkout、有未 commit 修改、tip 不同、沒有本機預設分支 → 不刪並說明原因。
+5. 回報使用者:PR 網址、review 結論(各發現怎麼處理)、merge commit SHA、分支刪除結果(含沒刪的原因;切回預設分支時提醒 `git pull`)。force-push、改歷史仍先問使用者。
 
 `main` 的分支規則若要求 approval,作者不能核准自己的 PR,合併會被擋;要讓 bot 自己合併,規則只開「Require a pull request」、approvals 設 0。
 

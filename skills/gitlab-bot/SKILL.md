@@ -31,12 +31,13 @@ git add <檔案>
 bash $BOT commit -m "訊息"              # 以 token 擁有者身分 commit(其他 git commit 參數照傳)
 bash $BOT push <功能分支>                # 推 HEAD 到遠端同名分支
 bash $BOT mr --head <功能分支> --title "標題" --body-file <內文.md>   # 印 MR 網址;--base 預設為預設分支
-bash $BOT merge <MR iid> --sha <review 過的完整 SHA>
+bash $BOT merge <MR iid> --sha <review 過的完整 SHA> [--keep-branch]   # 預設合併後刪除遠端與本機來源分支
 bash $BOT tag v1.2.3 --sha <預設分支上的完整 SHA> [-m 訊息]   # 發版 tag(GitLab API 建 annotated tag;已存在或不在預設分支就拒絕)
 ```
 
 - tag 只接受 `vX.Y.Z`,SHA 必須已在預設分支上(合併後的 merge commit),不覆寫、不刪 tag;tag 受保護時 token 擁有者要有建立權限。
-- push 拒絕 `main`、`master`、預設分支,不支援 force;改歷史先問使用者。
+- push 拒絕 `main`、`master`、預設分支,不支援 force;force-push、改歷史仍先問使用者。
+- merge 成功後**預設刪除來源分支**,不用再問使用者(要保留就加 `--keep-branch`)。
 - token 不進指令列、環境變數、remote URL 或 `.git/config`:API 經 stdin 給 curl,push 時只在 0700 暫存目錄的 0600 檔給 credential helper 讀,結束即刪;helper 只綁 origin 的主機(`credential.https://<主機>.helper`),不會送給別的主機。push 不讀全域/系統 git 設定(保留 safe.directory)、HOME 換成空目錄、停用 hooks、不遞迴推 submodule(`--no-recurse-submodules`),並移除 proxy、TLS(含 `SSLKEYLOGFILE`)、SSH、trace(含 trace2)類環境變數;repo 的任何設定檔(local、worktree、include)有 `url.*`、`credential.*`、`http.*`(`postBuffer`、`version`、`lowSpeedLimit`、`lowSpeedTime`、`maxRequests`、`minSessions` 除外)、`remote.<網址>.*`(例如 pushurl)、`core.sshCommand` 就拒絕。
 - 平行任務在各自 worktree 執行即可(worktree 共用 origin)。
 
@@ -58,6 +59,13 @@ bash $BOT tag v1.2.3 --sha <預設分支上的完整 SHA> [-m 訊息]   # 發版
    - 已知限制:最後一次確認到送出合併之間(約 1 秒)若 CI 狀態改變不會發現;合併後目標分支的 pipeline 不在檢查範圍。
    - CI 失敗時看原因:`bash $BOT jobs <pipeline id>`(job 與狀態)、`bash $BOT log <job id> [行數]`(log 最後幾行,去色碼)。
      確定是和這次變更無關的不穩定測試才 `bash $BOT retry <pipeline id>` 重跑,並回報是哪個測試、要另外修。
+   - **合併後刪除來源分支**(預設;`--keep-branch` 完全不刪,遠端送 `should_remove_source_branch:false`):
+     - 遠端:MR 來源專案等於目標專案(不是 fork)且來源分支不是預設分支時,合併請求帶 `should_remove_source_branch:true`,
+       之後查分支確認是否已刪(GitLab 非同步刪,最多等約 8 秒);fork MR、來源是預設分支時送 `false`。
+     - 本機:目前 repo 有同名分支且 tip 等於 `--sha` 才處理:沒被任何 worktree checkout → `git branch -D`;
+       正被目前 worktree checkout、工作目錄乾淨(含未追蹤檔)、本機有預設分支 → `git switch <預設分支>` 後刪除,並提醒本機預設分支
+       可能落後遠端(`bash $BOT fetch` 或 `git pull`);其他情況(tip 不同、有未 commit 修改、被其他 worktree checkout)不刪並印原因。
+     - 刪除結果只印到 stderr,stdout 仍是 `merged:` / `merge_commit_sha:` 兩行;刪除失敗只警告,不影響結束碼(合併已完成)。
    - MR 落後目標分支(例如修正已經合進目標分支)時 `bash $BOT rebase <iid>`:由 GitLab 伺服器 rebase(同網頁按鈕,本機不 force-push),印出新的 head SHA;之後要重新 review / 等 CI,合併時用新的 SHA。
 5. 回報:MR 網址、review 結論、merge commit SHA。使用者沒授權自動合併時,停在第 3 步回報即可。
 
@@ -68,7 +76,7 @@ bash skills/gitlab-bot/tests/run.sh
 ```
 
 離線執行(只需 bash、python3、jq、git、curl):`tests/mock_api.py` 是只聽 127.0.0.1 的假 GitLab API,push 推到暫存的本機 bare repo。
-涵蓋 identity / project 的 scope 檢查、push 拒絕規則(含 pushurl、worktree / include 設定)、helper 綁主機、不遞迴 submodule 與 token 不落地、mr 建立與沿用、merge 的各種情況(沒有 CI、晚登記的 CI、缺欄位、查詢失敗;有 CI 時 pipeline 通過 / 失敗 / 還在跑後等到通過、舊失敗重跑成功、外部 commit status 失敗、舊 head 的 pipeline、merged results),以及兩個真實踩過的 bug:
+涵蓋 identity / project 的 scope 檢查、push 拒絕規則(含 pushurl、worktree / include 設定)、helper 綁主機、不遞迴 submodule 與 token 不落地、mr 建立與沿用、merge 的各種情況(沒有 CI、晚登記的 CI、缺欄位、查詢失敗;有 CI 時 pipeline 通過 / 失敗 / 還在跑後等到通過、舊失敗重跑成功、外部 commit status 失敗、舊 head 的 pipeline、merged results;合併後刪除來源分支:預設 / `--keep-branch` / fork / 預設分支的 `should_remove_source_branch`、遠端沒刪只警告、本機分支刪除 / tip 不符 / 目前分支切回預設分支 / 有未 commit 修改 / 被其他 worktree checkout),以及兩個真實踩過的 bug:
 回應 JSON 字串含未跳脫控制字元(jq 直接解析會失敗)、`detailed_merge_status` 先 `unchecked` / `checking` 才變 `mergeable`;
 並在暫存複本上拿掉對應修正做反向驗證。
 

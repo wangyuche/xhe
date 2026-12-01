@@ -1,5 +1,6 @@
-"""測試用假 GitHub API。用法:python3 -I mock_api.py <port 檔>"""
-import json, sys
+"""測試用假 GitHub API。用法:python3 -I mock_api.py <port 檔> <狀態目錄>
+狀態目錄:pr30.json({"sha":..., "ref":...},測試動態寫入,給本機分支情境用);deletes.log(收到的 DELETE 路徑)"""
+import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOKEN = "ghs_testtoken"
@@ -25,7 +26,21 @@ PRS = {
     21: ("d" * 40, "clean", "open"),  # workflows 查詢回 200 但不是 JSON
     22: ("e" * 40, "clean", "open"),  # 外部 CI App 的 check suite(還沒有 run)
     23: ("0" * 40, "clean", "open"),  # base 分支的 commit 有外部 CI status(只在 main 跑的 CI)
+    31: (A, "clean", "open"),         # fork 來的 PR → 不刪遠端分支
+    32: (A, "clean", "open"),         # 刪除遠端分支回 500 → 只警告
+    33: (A, "clean", "open"),         # 遠端分支已被刪(422)→ 當成已刪除
 }
+# 合併後刪分支情境:PR 號碼 → head ref(沒列的用 feat/pr<n>);head repo(沒列的同 base repo)
+HEAD_REFS = {32: "feat/fail", 33: "feat/gone"}
+HEAD_REPOS = {31: "someone/r"}
+MERGEABLE = (7, 11, 19, 30, 31, 32, 33)
+STATE = sys.argv[2] if len(sys.argv) > 2 else None
+
+
+def pr30():
+    """PR 30:head SHA / ref 由測試寫進狀態目錄(對應暫存 repo 裡真的 commit)"""
+    with open(os.path.join(STATE, "pr30.json")) as f:
+        return json.load(f)
 BASES = {20: "withci", 23: "ciext"}
 BASE_SHAS = {"develop": "f" * 40, "withci": "ab" * 20, "ciext": "ac" * 20}
 # 每個 SHA 的 CI 計數:suites, runs, statuses, workflow runs
@@ -123,10 +138,16 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, [])
         if p.startswith("/repos/o/r/pulls/") and self.authed():
             n = int(p.rsplit("/", 1)[1])
+            if n == 30:
+                d = pr30()
+                PRS[30] = (d["sha"], "clean", "open")
+                HEAD_REFS[30] = d["ref"]
             if n in PRS:
                 sha, st, state = PRS[n]
-                return self.send(200, {"state": state, "mergeable_state": st, "head": {"sha": sha},
-                                       "base": {"ref": BASES.get(n, "develop")}})
+                return self.send(200, {"state": state, "mergeable_state": st,
+                                       "head": {"sha": sha, "ref": HEAD_REFS.get(n, f"feat/pr{n}"),
+                                                "repo": {"full_name": HEAD_REPOS.get(n, "o/r")}},
+                                       "base": {"ref": BASES.get(n, "develop"), "repo": {"full_name": "o/r"}}})
         if p == "/repos/o/nodef" and self.authed():
             return self.send(200, {})
         if p == "/repos/o/moved":
@@ -150,14 +171,31 @@ class H(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         body = self.body()
-        for n in (11, 19):
-            if self.path == f"/repos/o/r/pulls/{n}/merge" and self.authed() and body.get("sha") == PRS[n][0]:
+        for n in MERGEABLE:
+            if n != 7 and self.path == f"/repos/o/r/pulls/{n}/merge" and self.authed() and n in PRS \
+                    and body.get("sha") == PRS[n][0]:
                 return self.send(200, {"merged": True, "sha": "b" * 40})
         if self.path == "/repos/o/r/pulls/7/merge" and self.authed():
             if body != {"sha": A, "merge_method": "merge"}:
                 return self.send(422, {"message": "bad merge body"})
             return self.send(200, {"merged": True, "sha": "b" * 40})
         self.send(401, {"message": "bad request " + self.path})
+
+
+    def do_DELETE(self):
+        p = self.path
+        if p.startswith("/repos/o/r/git/refs/heads/") and self.authed():
+            if STATE:
+                with open(os.path.join(STATE, "deletes.log"), "a") as f:
+                    f.write(p[len("/repos/o/r/git/refs/heads/"):] + "\n")
+            ref = p[len("/repos/o/r/git/refs/heads/"):]
+            if ref == "feat/fail":
+                return self.send(500, {"message": "Server Error"})
+            if ref == "feat/gone":
+                return self.send(422, {"message": "Reference does not exist"})
+            self.send_response(204); self.send_header("Content-Length", "0"); self.end_headers()
+            return
+        self.send(401, {"message": "bad request " + p})
 
 
 srv = HTTPServer(("127.0.0.1", 0), H)
