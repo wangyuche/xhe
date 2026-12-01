@@ -181,6 +181,8 @@ function planSemantic(obj, inventory, errs) {
     if (a.role === 'logo' && !obj.title) errs.push(`${p}: logo 要有 plan.title(簡報的「新標題」);沒給新標題的 logo 列進 skipped`);
   });
   // 本機 / 區網網址不進 git(scrub-check 也會命中):改寫成 "<local>"
+  // 只存 origin + 路徑:查詢字串、# 與帳密常帶 token / 玩家帳號(環境值不進 git)
+  if (typeof obj.source_url === 'string' && obj.source_url !== '<local>') { try { const x = new URL(obj.source_url); if (x.search || x.hash || x.username || x.password) errs.push(`source_url: 只寫 origin + 路徑(去掉 ? 之後的查詢字串、# 與帳密,常含 token / 帳號):改成 ${x.origin}${x.pathname}`); } catch { /* schema 已檢查格式 */ } }
   if (typeof obj.source_url === 'string' && obj.source_url !== '<local>' && isLocalUrl(obj.source_url)) errs.push(`source_url: 是本機或區網位址,不寫進 plan(環境值不進 git):改寫成 "<local>"`);
   // 原檔名詞幹
   const stems = new Set(Array.isArray(obj.source_stems) ? obj.source_stems : []);

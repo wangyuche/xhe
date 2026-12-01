@@ -433,10 +433,13 @@ export function measureSlices(img, density) {
   // 從中段往外掃:連續 2 px 不是中段色 → 邊框內緣;回傳從邊算起的厚度
   const scan = (len, at) => { const mid = len >> 1; for (let i = mid; i >= 1; i--) if (!match(at(i)) && !match(at(i - 1))) return i + 1; return match(at(0)) ? 0 : 1; };
   const rows = [], cols = []; for (let y = by0; y < by1; y++) rows.push(y); for (let x = bx0; x < bx1; x++) cols.push(x);
-  const left = Math.max(...rows.map(y => scan(W, i => (y * W + i) * 4)));
-  const right = Math.max(...rows.map(y => scan(W, i => (y * W + (W - 1 - i)) * 4)));
-  const top = Math.max(...cols.map(x => scan(H, i => (i * W + x) * 4)));
-  const bottom = Math.max(...cols.map(x => scan(H, i => ((H - 1 - i) * W + x) * 4)));
+  const L = (ys) => Math.max(0, ...ys.map(y => scan(W, i => (y * W + i) * 4))), R = (ys) => Math.max(0, ...ys.map(y => scan(W, i => (y * W + (W - 1 - i)) * 4)));
+  const T = (xs) => Math.max(0, ...xs.map(x => scan(H, i => (i * W + x) * 4))), B = (xs) => Math.max(0, ...xs.map(x => scan(H, i => ((H - 1 - i) * W + x) * 4)));
+  // 先用中段量邊框,再把範圍擴到邊框以內的所有列 / 欄:四角的花飾若比邊框厚(往內凸出),切線也要在它外側
+  const l0 = L(rows), r0 = R(rows), t0 = T(cols), b0 = B(cols);
+  const range = (a, b) => { const v = []; for (let i = a; i < b; i++) v.push(i); return v; };
+  const innerRows = range(t0 + 1, H - b0 - 1), innerCols = range(l0 + 1, W - r0 - 1);
+  const left = Math.max(l0, L(innerRows)), right = Math.max(r0, R(innerRows)), top = Math.max(t0, T(innerCols)), bottom = Math.max(b0, B(innerCols));
   const border1x = { top, right, bottom, left };
   const nineSlice = [top, right, bottom, left].map(t => Math.ceil(t / density - 1e-9) + 2);
   const nineSlice1x = nineSlice.map(v => Math.round(v * density));
