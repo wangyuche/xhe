@@ -170,7 +170,7 @@ async function check() {
     sfx_clip: null,
     bgm_ckpt: pick(models.checkpoints, /ace.?step.?(v)?1[._]5/),
     // 影片:Wan 2.2 TI2V 5B(文生 / 圖生影片同一個模型),text encoder umt5,VAE 用 2.2 專用的
-    wan_ti2v_unet: pick(dm, /wan2\.?2.*ti2v/), wan_clip: pick(te, /umt5/), wan_vae: pick(vae, /wan2\.?2.?vae/),
+    wan_ti2v_unet: pick(dm, /wan2[._-]?2.*ti2v/), wan_clip: pick(te, /umt5/), wan_vae: pick(vae, /wan2[._-]?2.?vae/),
     // LTX-2.3:checkpoint 內含 VAE 與音訊 VAE;文字編碼用 Gemma 3 12B;8 步蒸餾 LoRA
     // dev 版配蒸餾 LoRA;主機只有已蒸餾的 checkpoint 時用它、LoRA 填 none(骨架會拿掉 LoRA 節點)
     ltx_ckpt: null, ltx_te: pick(te, /gemma.?3.?12b/), ltx_distill_lora: null,
@@ -328,16 +328,17 @@ function fill(skel, sets) {
   // not_none:不可填 none(必填 LoRA);same_none:成組參數要嘛都 none、要嘛都有;
   // between:{k: [下限參數或數字, 上限參數或數字]},下限 < 值 < 上限;max_if_none:{lora: {k: 上限}},該 LoRA 是 none 時 k 的上限
   const num = (x) => typeof x === 'number' ? x : Number(vals[x]);
-  for (const k of _meta?.not_none ?? []) if (vals[k] === 'none') die(`${k} 不可為 none(這個骨架必須用它,見 _meta.params)`, 2);
+  const isNone = (v) => String(v).toLowerCase() === 'none';   // 和下面拿掉 LoRA 節點的判斷一致(不分大小寫)
+  for (const k of _meta?.not_none ?? []) if (k in vals && isNone(vals[k])) die(`${k} 不可為 none(這個骨架必須用它,見 _meta.params)`, 2);
   for (const g of _meta?.same_none ?? []) {
-    const n = g.filter(k => vals[k] === 'none').length;
+    const n = g.filter(k => k in vals && isNone(vals[k])).length;
     if (n && n < g.filter(k => k in vals).length) die(`${g.join(' / ')} 要嘛都填 none、要嘛都填 LoRA`, 2);
   }
   for (const [k, [lo, hi]] of Object.entries(_meta?.between ?? {})) if (k in vals) {
     const x = Number(vals[k]), a = num(lo), b = num(hi);
     if (Number.isFinite(a) && Number.isFinite(b) && !(x > a && x < b)) die(`${k} = ${x} 必須大於 ${lo}(${a})且小於 ${hi}(${b})`, 2);
   }
-  for (const [lk, lim] of Object.entries(_meta?.max_if_none ?? {})) if (vals[lk] === 'none')
+  for (const [lk, lim] of Object.entries(_meta?.max_if_none ?? {})) if (lk in vals && isNone(vals[lk]))
     for (const [k, mx] of Object.entries(lim)) if (k in vals && Number(vals[k]) > mx) die(`${lk} = none(不用加速 LoRA)時 ${k} 上限 ${mx},否則會逾時;現在是 ${vals[k]}`, 2);
   const missing = new Set(), used = new Set();
   const walk = (v) => {
