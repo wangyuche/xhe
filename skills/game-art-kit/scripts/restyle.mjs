@@ -122,18 +122,19 @@ export const GAMEPLAY_TERMS = ['jackpot', 'ways', 'multiplier', 'respin', 'casca
 export const GAMEPLAY_SECTIONS = ['盤面', '中獎計算', '符號與賠率', '特殊符號', '特殊玩法', '押注', '流程', '無法從畫面判定'];
 // --deny 比對:英數詞用 stems.mjs 的 words() 分詞(camelCase、連字號都會切開),每個詞展開所有單數候選(-s / -es / -ies → -y),
 // 候選有交集就算同一個詞,比連續詞序列;多詞名稱連寫成單一個詞(TigerClaw → tigerclaw)也算(只在單一詞內比,不跨詞);
-// 含中日韓等非 ASCII 字的詞直接找子字串。名稱只有一個詞且是通用詞(Wild、Scatter、Bonus…,generic_words)→ 不比對,列在 ignored。
+// 含中日韓字的詞直接找子字串(重音拉丁字母先去重音,照英數詞比)。名稱只有一個詞且是通用詞(Wild、Scatter、Bonus…,generic_words)→ 不比對,列在 ignored。
 // 單數候選只留 3 個字母以上的(bus 不會變成 bu);原詞本身一定保留
 const cands = (w) => new Set([w, ...[w.endsWith('ies') ? w.slice(0, -3) + 'y' : w, w.endsWith('es') ? w.slice(0, -2) : w, w.endsWith('s') ? w.slice(0, -1) : w].filter(x => x.length >= 3)]);
 // 撇號先拿掉(Gonzo's → gonzos,單數候選含 gonzo),文字與名稱兩邊都做
-const noApos = (x) => String(x).replace(/['’ʼ`]/g, '');
+const noApos = (x) => String(x).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/['’ʼ`]/g, ''); // 也去重音(Pokémon = Pokemon)
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
 const same = (a, b) => { for (const x of a) if (b.has(x)) return true; return false; };
 export function denyHits(text, deny) {
-  const low = String(text).toLowerCase(), toks = words(noApos(text)).map(cands), generic = genericWords();
+  const low = noApos(text).toLowerCase(), toks = words(noApos(text)).map(cands), generic = genericWords();
   const hits = [], ignored = [], checked = [];
   deny.forEach((d0, i) => {
     const d = String(d0).trim(); if (!d) return;
-    if (/[^\x00-\x7f]/.test(d)) { checked.push(i + 1); if (low.includes(d.toLowerCase())) hits.push(i + 1); return; }
+    if (CJK.test(d)) { checked.push(i + 1); if (low.includes(noApos(d).toLowerCase())) hits.push(i + 1); return; } // 中日韓:子字串;其他(含重音拉丁字母)走下面的分詞比對
     const dw = words(noApos(d)); if (!dw.length) return;
     // 只略過「單一個通用詞」(WILD、Scatter);多詞名稱(Wild Bonus)照樣當片語比對
     if (dw.length === 1 && (generic.has(dw[0]) || [...cands(dw[0])].some(c => generic.has(c)))) { ignored.push(i + 1); return; }
@@ -184,11 +185,11 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
       if (dup.length) errs.push(`符號表的 id 重複:${dup.join(', ')}`);
     }
   }
-  // 網址:有協定的、// 開頭的、「主機名.網域/路徑」、www. 開頭的、常見頂級網域結尾的主機名(沒寫協定、沒有路徑的網域也擋;1.5x 這類數字不算)
+  // 網址:有協定的、// 開頭的、www. 開頭的、常見頂級網域結尾的主機名(有沒有路徑都擋;第一段要以字母開頭,1.5x、2.Wild/ 這類不算)
   // plan 的 item id(symbol.club、ui.bet…)長得像網域,先換掉再比;另擋 IPv4、localhost、*.local(區網位址不進 git)
-  const ids = new Set(plan.items.map(i => i.id)), urlScan = scan.replace(/[a-z0-9]+(\.[a-z0-9-]+)+/gi, (m) => ids.has(m) ? 'ITEMID' : m);
+  const ids = new Set(plan.items.map(i => i.id)), urlScan = scan.replace(/[a-z0-9]+(\.[a-z0-9-]+)+/gi, (m) => ids.has(m) || ids.has(m.replace(/-(\d+|slices)$|\.clean$/, '')) ? 'ITEMID' : m);
   if (/\b\d{1,3}(\.\d{1,3}){3}\b|\blocalhost\b|\b[a-z0-9-]+\.local\b/i.test(urlScan)) errs.push('不寫 IP、localhost 或 .local 位址(區網位址不進 git)');
-  else if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\/|\bwww\.[a-z0-9-]+\.|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|info|biz|app|dev|xyz|game|games|bet|casino|vip|cc|me|tv|online|site|club|fun)\b/i.test(urlScan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
+  else if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]|\bwww\.[a-z0-9-]+\.|\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|info|biz|app|dev|xyz|game|games|bet|casino|vip|cc|me|tv|online|site|club|fun)\b/i.test(urlScan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
   const hits = stemHits(scan, new Set(plan.source_stems ?? []), [...(plan.allowed_stems ?? []), ...GAMEPLAY_TERMS]);
   if (hits.length) errs.push(`用了原素材檔名裡的詞 ${hits.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems;註解裡也會檢查)`);
   const { hits: denied, ignored, checked } = denyHits(scan, deny);
@@ -257,7 +258,7 @@ async function generate({ art, outDir, budget, run, timeout, kind, id, n, file, 
     releaseEarly();
     if (!early.appended && early.placeholder) { try { if (statSync(early.placeholder).size === 0) rmSync(early.placeholder); } catch { /* */ } }
     // precheck 的拒絕(Fail)照原樣丟;記帳之後(佔檔名、寫 manifest,包括 manifest 的殘留鎖)失敗要說清楚已記 1 張
-    if (!reservedOk && e instanceof Fail) throw e;
+    if (!reservedOk && (e instanceof Fail || e instanceof LockError)) throw e; // 記帳前的鎖問題(殘留 / 等不到)照原樣丟,不說「可能已記 1 張」
     die(`佔檔名或寫 manifest 失敗(沒有送出 Codex,但累計檔可能已記 1 張):${e.message}`);
   }
   const update = (patch) => updateJsonItems(manifest, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, patch); return 1; });
