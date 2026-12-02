@@ -38,8 +38,10 @@ const NO_RMBG = process.env.FAKE_NO_RMBG === '1', NO_AUDIO = process.env.FAKE_NO
 const WAN14B_NOLORA = process.env.FAKE_WAN14B_NOLORA === '1';
 const WAN14B_DM = ['wan2.2_i2v_high_noise_14B_fp16.safetensors', 'wan2.2_i2v_low_noise_14B_fp16.safetensors', 'wan2.1_t2v_14B_fp16.safetensors'];
 const WAN14B_VAE = ['Wan2_1_VAE_bf16.safetensors', 'wan_2.1_vae.safetensors', 'wan_alpha_2.1_vae_alpha_channel.safetensors', 'wan_alpha_2.1_vae_rgb_channel.safetensors'];
-const WAN14B_LORA = ['wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors', ...(WAN14B_NOLORA ? [] : ['wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors']),
-  'lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16.safetensors', 'wan_alpha_2.1_rgba_lora.safetensors'];
+const LIGHTNING = process.env.FAKE_WAN22_LIGHTNING === '1', NO_T2V_LORA = process.env.FAKE_NO_T2V_LORA === '1';
+const WAN14B_LORA = [LIGHTNING ? 'Wan2.2-Lightning_I2V-A14B-4steps-lora_HIGH_fp16.safetensors' : 'wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors',
+  ...(WAN14B_NOLORA ? [] : [LIGHTNING ? 'Wan2.2-Lightning_I2V-A14B-4steps-lora_LOW_fp16.safetensors' : 'wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors']),
+  ...(NO_T2V_LORA ? [] : ['lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16.safetensors']), 'wan_alpha_2.1_rgba_lora.safetensors'];
 let MODELS = {
   diffusion_models: ['qwen_image_fp8_e4m3fn.safetensors', 'qwen_image_edit_2511_fp8mixed.safetensors', 'flux1-dev-fp8.safetensors', ...(NO_VIDEO ? [] : ['wan2.2_ti2v_5B_fp16.safetensors', ...WAN14B_DM])],
   text_encoders: ['qwen_2.5_vl_7b_fp8_scaled.safetensors', 'clip_l.safetensors', 't5xxl_fp8_e4m3fn.safetensors', 't5gemma_b_b_ul2.safetensors', ...(NO_VIDEO ? [] : ['umt5_xxl_fp8_e4m3fn_scaled.safetensors', 'gemma_3_12B_it_fp4_mixed.safetensors'])],

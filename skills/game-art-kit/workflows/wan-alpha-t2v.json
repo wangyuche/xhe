@@ -187,7 +187,7 @@
   "params": {
    "unet": "Wan 2.1 T2V 14B diffusion model(check 的 defaults.wan_alpha_unet)",
    "clip": "text encoder umt5(defaults.wan_clip)",
-   "lora": "lightx2v T2V 蒸餾 LoRA(defaults.wan_alpha_lightx2v);none = 不用(steps 要改大、cfg > 1)",
+   "lora": "lightx2v T2V 蒸餾 LoRA(defaults.wan_alpha_lightx2v);必填;主機沒有時 check 會把 wan-alpha-t2v 標為不可用",
    "lora_strength": "lightx2v LoRA 權重(1)",
    "alpha_lora": "Wan-Alpha RGBA LoRA(defaults.wan_alpha_lora;必填,不可 none)",
    "vae_rgb": "Wan-Alpha RGB 通道 VAE(defaults.wan_alpha_vae_rgb)",

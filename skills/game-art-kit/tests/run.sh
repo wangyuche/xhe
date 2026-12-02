@@ -179,6 +179,14 @@ grep -q listening "$W/fake8.out" || bad "第 8 個假 ComfyUI 沒有啟動" "$(c
 c8="$(C check --url "http://127.0.0.1:$P8" 2>&1)"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""
 echo "$c8" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));const w=d.workflows_available,f=d.defaults;process.exit(f.wan14b_lightx2v_high==="none"&&f.wan14b_lightx2v_low==="none"&&w["wan22-i2v-14b"]===true&&w["wan-alpha-t2v"]===false&&!d.video_models.includes(f.wan_alpha_unet)?0:1)' \
   && ok "check:lightx2v 只有一段 → 兩段都 none、wan22-i2v-14b 仍可用;缺 ImageToMask → wan-alpha-t2v 不可用" || bad "check wan14b 缺 LoRA / 缺節點" "$c8"
+P9=$((PORT - 6500))
+FAKE_WAN22_LIGHTNING=1 FAKE_NO_T2V_LORA=1 node "$K/tests/fake-comfy.mjs" "$P9" "$W/req9.log" > "$W/fake9.out" 2>&1 & PID2=$!
+for i in $(seq 1 50); do grep -q listening "$W/fake9.out" 2>/dev/null && break; sleep 0.1; done
+if ! grep -q listening "$W/fake9.out"; then bad "第 9 個假 ComfyUI 沒有啟動(埠 $P9)" "$(cat "$W/fake9.out")"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""; else
+c9="$(C check --url "http://127.0.0.1:$P9" 2>&1)"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""
+echo "$c9" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));const w=d.workflows_available,f=d.defaults;process.exit(/Lightning.*HIGH/.test(f.wan14b_lightx2v_high)&&/Lightning.*LOW/.test(f.wan14b_lightx2v_low)&&w["wan22-i2v-14b"]===true&&f.wan_alpha_lightx2v==="none"&&w["wan-alpha-t2v"]===false?0:1)' \
+  && ok "check:Lightning 命名的 Wan 2.2 LoRA 也認得;沒有 lightx2v T2V LoRA → wan-alpha-t2v 不可用" || bad "check Lightning / 無 T2V LoRA" "$c9"
+fi
 WB=(--set unet_high=h --set unet_low=l --set clip=c --set vae=v --set lora_strength=1 --set prompt=p --set negative=n --set width=480 --set height=480 --set length=33 --set seed=1 --set 'ref=x.png [temp]')
 r="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name s "${WB[@]}" --set lora_high=lh --set lora_low=ll --set steps=4 --set cfg=1 --set shift=5 --set split=2)" \
   && [ -s "$W/v14/s-3.png" ] && node -e 'const g=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const ks=Object.values(g).filter(v=>v&&v.class_type==="KSamplerAdvanced");

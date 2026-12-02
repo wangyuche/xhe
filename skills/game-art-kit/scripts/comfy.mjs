@@ -181,10 +181,12 @@ async function check() {
     // Wan-Alpha(文生透明影片):Wan 2.1 T2V 14B + RGBA LoRA + RGB / alpha 兩個 VAE;lightx2v T2V LoRA 沒有時 none
     wan_alpha_unet: pick(dm, /wan_?2[._]1.?t2v.?14b/), wan_alpha_lora: pick(lora, /wan.?alpha.*rgba/),
     wan_alpha_vae_rgb: pick(vae, /wan.?alpha.*rgb/), wan_alpha_vae_alpha: pick(vae, /wan.?alpha.*alpha.?channel/),
-    wan_alpha_lightx2v: pick(lora, /lightx2v.*t2v.*14b/) ?? 'none',
+    // 檔名詞序不固定(lightx2v_T2V_14B…、Wan21_T2V_14B_lightx2v…):只要同時含 lightx2v、t2v、14b
+    wan_alpha_lightx2v: pick(lora, /^(?=.*lightx2v)(?=.*t2v)(?=.*14b)/) ?? 'none',
   };
   {
-    const hi = pick(lora, /wan2\.?2.*i2v.*lightx2v.*high/), lo = pick(lora, /wan2\.?2.*i2v.*lightx2v.*low/);
+    // 詞序不固定(wan2.2_i2v_lightx2v_…_high_noise、Wan2.2-Lightning_I2V-A14B-…_HIGH)
+    const hi = pick(lora, /^(?=.*wan2[._-]?2)(?=.*i2v)(?=.*(lightx2v|lightning))(?=.*high)/), lo = pick(lora, /^(?=.*wan2[._-]?2)(?=.*i2v)(?=.*(lightx2v|lightning))(?=.*low)/);
     d.wan14b_lightx2v_high = hi && lo ? hi : 'none'; d.wan14b_lightx2v_low = hi && lo ? lo : 'none';
   }
   {
@@ -230,7 +232,8 @@ async function check() {
   workflows['wan22-i2v-14b'] = !!(d.wan14b_high_unet && d.wan14b_low_unet && d.wan_clip && d.wan14b_vae && ['UNETLoader', 'CLIPLoader', 'VAELoader', 'ModelSamplingSD3', 'CLIPTextEncode',
     'LoadImage', 'ImageScale', 'WanImageToVideo', 'KSamplerAdvanced', 'VAEDecode', 'PreviewImage', ...(d.wan14b_lightx2v_high === 'none' ? [] : ['LoraLoaderModelOnly'])].every(has));
   // Wan-Alpha 官方 ComfyUI 範例的 RGBA 存檔是自訂節點(會寫 output/);骨架改用核心節點 ImageToMask → InvertMask → JoinImageWithAlpha 合成,不需要自訂節點
-  workflows['wan-alpha-t2v'] = !!(d.wan_alpha_unet && d.wan_clip && d.wan_alpha_lora && d.wan_alpha_vae_rgb && d.wan_alpha_vae_alpha && ['UNETLoader', 'CLIPLoader', 'LoraLoaderModelOnly',
+  // 只驗證過 lightx2v 4 步設定;沒有 T2V LoRA 時不可用(不提供未實測的無 LoRA 參數)
+  workflows['wan-alpha-t2v'] = !!(d.wan_alpha_unet && d.wan_clip && d.wan_alpha_lora && d.wan_alpha_lightx2v !== 'none' && d.wan_alpha_vae_rgb && d.wan_alpha_vae_alpha && ['UNETLoader', 'CLIPLoader', 'LoraLoaderModelOnly',
     'ModelSamplingSD3', 'CLIPTextEncode', 'EmptyHunyuanLatentVideo', 'KSampler', 'VAELoader', 'VAEDecode', 'ImageToMask', 'InvertMask', 'JoinImageWithAlpha', 'PreviewImage'].every(has));
   workflows['ltx23-i2v'] = !!(d.ltx_ckpt && d.ltx_te && d.ltx_distill_lora && ['CheckpointLoaderSimple', 'LTXAVTextEncoderLoader', ...(d.ltx_distill_lora === 'none' ? [] : ['LoraLoaderModelOnly']), 'CLIPTextEncode', 'LTXVConditioning',
     'LoadImage', 'ImageScale', 'LTXVPreprocess', 'EmptyLTXVLatentVideo', 'LTXVImgToVideoInplace', 'LTXVAudioVAELoader', 'LTXVEmptyLatentAudio', 'LTXVConcatAVLatent',
