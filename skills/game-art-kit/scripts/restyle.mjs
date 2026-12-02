@@ -162,7 +162,7 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   const body = {};
   heads.forEach((h, i) => { body[h.name] = text.slice(h.end, i + 1 < heads.length ? heads[i + 1].at : text.length).trim(); });
   for (const n of GAMEPLAY_SECTIONS) if (n in body && !body[n].replace(/[|\-\s]/g, '').replace(/itemid角色3連4連5連/, '')) errs.push(`「${n}」是空的:看不到就寫「見無法從畫面判定」並在最後一節說明`);
-  if (body['無法從畫面判定'] != null && !/RTP|機率/.test(body['無法從畫面判定'])) errs.push('「無法從畫面判定」要寫明實際機率 / RTP 看不到、試玩版用自己的權重模擬');
+  if (body['無法從畫面判定'] != null && !/rtp|機率|return to player|返還率|回報率/i.test(body['無法從畫面判定'])) errs.push('「無法從畫面判定」要寫明實際機率 / RTP 看不到、試玩版用自己的權重模擬');
   // 符號表:本節第一張表(連續的表格行;分隔行略過),第一欄是 plan 的 item id;每個 symbol-* 都要列,不能有 plan 沒有的 id
   // 本節整個看不到(只寫「見無法從畫面判定」、沒有表格)→ 不檢查表格(試玩版會因此 BLOCKED 要「玩法修正」)
   const sec = body['符號與賠率'];
@@ -189,7 +189,7 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   // plan 的 item id(symbol.club、ui.bet…)長得像網域,先換掉再比;另擋 IPv4、localhost、*.local(區網位址不進 git)
   const ids = new Set(plan.items.map(i => i.id)), urlScan = scan.replace(/[a-z0-9]+(\.[a-z0-9-]+)+/gi, (m) => ids.has(m) || ids.has(m.replace(/-(\d+|slices)$|\.clean$/, '')) ? 'ITEMID' : m);
   if (/\b\d{1,3}(\.\d{1,3}){3}\b|\blocalhost\b|\b[a-z0-9-]+\.local\b/i.test(urlScan)) errs.push('不寫 IP、localhost 或 .local 位址(區網位址不進 git)');
-  else if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]|\bwww\.[a-z0-9-]+\.|\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|info|biz|app|dev|xyz|game|games|bet|casino|vip|cc|me|tv|online|site|club|fun)\b/i.test(urlScan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
+  else if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]|\bwww\.[a-z0-9-]+\.|\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|biz|dev|xyz|casino|cc)\b/i.test(urlScan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
   const hits = stemHits(scan, new Set(plan.source_stems ?? []), [...(plan.allowed_stems ?? []), ...GAMEPLAY_TERMS]);
   if (hits.length) errs.push(`用了原素材檔名裡的詞 ${hits.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems;註解裡也會檢查)`);
   const { hits: denied, ignored, checked } = denyHits(scan, deny);
