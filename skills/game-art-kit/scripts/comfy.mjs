@@ -129,8 +129,8 @@ function family(name) {
   if (/flux/.test(n)) return 'flux';
   if (/z.?image/.test(n)) return 'z-image';
   if (/wan.?alpha/.test(n)) return 'wan-alpha';
-  if (/wan2\.?2.*ti2v/.test(n)) return 'wan2.2-ti2v';
-  if (/wan2\.?2.*i2v/.test(n)) return 'wan2.2-i2v-14b';
+  if (/wan2[._-]?2.*ti2v/.test(n)) return 'wan2.2-ti2v';
+  if (/wan2[._-]?2.*i2v/.test(n)) return 'wan2.2-i2v-14b';
   if (/wan2\.?2.?vae/.test(n)) return 'wan2.2';
   if (/ltx.?2/.test(n)) return 'ltx-2';
   if (/wan_?2[._]1/.test(n)) return 'wan2.1';
@@ -175,7 +175,7 @@ async function check() {
     // dev 版配蒸餾 LoRA;主機只有已蒸餾的 checkpoint 時用它、LoRA 填 none(骨架會拿掉 LoRA 節點)
     ltx_ckpt: null, ltx_te: pick(te, /gemma.?3.?12b/), ltx_distill_lora: null,
     // Wan 2.2 I2V A14B:high noise / low noise 兩個模型、Wan 2.1 VAE;lightx2v 4 步 LoRA 兩個都在才用,否則 none(骨架拿掉 LoRA 節點)
-    wan14b_high_unet: pick(dm, /wan2\.?2.*i2v.*high.?noise.*14b/), wan14b_low_unet: pick(dm, /wan2\.?2.*i2v.*low.?noise.*14b/),
+    wan14b_high_unet: pick(dm, /^(?=.*wan2[._-]?2)(?=.*i2v)(?=.*14b)(?=.*high)/), wan14b_low_unet: pick(dm, /^(?=.*wan2[._-]?2)(?=.*i2v)(?=.*14b)(?=.*low)/),
     wan14b_vae: pick(vae, /^wan_2\.1_vae/) ?? pick(vae, /(^|[\\/])wan_?2[._]1_vae/i),
     wan14b_lightx2v_high: null, wan14b_lightx2v_low: null,
     // Wan-Alpha(文生透明影片):Wan 2.1 T2V 14B + RGBA LoRA + RGB / alpha 兩個 VAE;lightx2v T2V LoRA 沒有時 none
