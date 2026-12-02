@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 無依賴的最小 JSON Schema 驗證器(只支援本目錄兩份 schema 用到的關鍵字),外加素材介面的語意檢查。
 // 用法:node validate.mjs needs|assets <檔案.json> [--root <art/assets 目錄>]
-//       node validate.mjs plan <art/restyle/plan.json> [--inventory <inventory.json>]
+//       node validate.mjs plan <art/restyle/plan.json> [--inventory <inventory.json>]...(可多個,合併比對)
 //   plan(素材改風格):格式 + 語意(source_url 是本機 / 區網位址 → 要改寫成 "<local>"、nineSlice 在尺寸內、stretch_to 的項目交付比例 = 生成比例(差 ≤ 3%)、logo 要有 title)
 //   + 原檔名詞幹:subject / skipped.what / trials.interpretation 的每個詞(去通用詞、去 allowed_stems)雜湊後和 source_stems 比對,命中列出詞;
 //   --inventory:另用盤點結果重算詞幹一起比對,並檢查 plan 的 source_fingerprints / source_stems 沒有漏(漏了 → 用 restyle.mjs plan-sources 重產)。
@@ -225,12 +225,17 @@ const isMain = (() => { try { return !!process.argv[1] && realpathSync(process.a
 if (isMain) {
   const [kind, file, ...rest] = process.argv.slice(2);
   const ri = rest.indexOf('--root'); const root = ri >= 0 ? rest[ri + 1] : undefined;
-  const ii = rest.indexOf('--inventory'); const invFile = ii >= 0 ? rest[ii + 1] : undefined;
-  if (!['needs', 'assets', 'plan'].includes(kind) || !file || (ri >= 0 && !root) || (ii >= 0 && !invFile) || (ii >= 0 && kind !== 'plan') || (ri >= 0 && kind === 'plan')) {
-    console.error('用法:node validate.mjs needs|assets <檔案.json> [--root <art/assets 目錄>] | plan <plan.json> [--inventory <inventory.json>]'); process.exit(2);
+  // --inventory 可給多次(盤點 + 說明頁那幾次):合併後一起比對
+  const invFiles = []; let invBad = false; rest.forEach((a, k) => { if (a === '--inventory') { const v = rest[k + 1]; if (!v || v.startsWith('--')) invBad = true; else invFiles.push(v); } });
+  const ii = invFiles.length ? 0 : -1, invFile = invFiles[0];
+  if (!['needs', 'assets', 'plan'].includes(kind) || !file || (ri >= 0 && !root) || invBad || (ii >= 0 && kind !== 'plan') || (ri >= 0 && kind === 'plan')) {
+    console.error('用法:node validate.mjs needs|assets <檔案.json> [--root <art/assets 目錄>] | plan <plan.json> [--inventory <inventory.json>]...'); process.exit(2);
   }
   let inventory;
-  if (invFile) { try { inventory = JSON.parse(readFileSync(invFile, 'utf8')); } catch (e) { console.error(`讀不到 inventory:${e.message}`); process.exit(2); } }
+  if (invFile) {
+    let invs; try { invs = invFiles.map(f => JSON.parse(readFileSync(f, 'utf8'))); } catch (e) { console.error(`讀不到 inventory:${e.message}`); process.exit(2); }
+    inventory = { url: invs[0].url, final_url: invs[0].final_url, images: invs.flatMap(v => v.images ?? []), atlases: invs.flatMap(v => v.atlases ?? []), extra_urls: invs.slice(1).flatMap(v => [v.url, v.final_url]) };
+  }
   let obj;
   try { obj = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { console.log(JSON.stringify({ ok: false, errors: [`讀不到或不是 JSON:${e.message}`] })); process.exit(1); }
   const errors = validate(kind, obj, { root, inventory });
