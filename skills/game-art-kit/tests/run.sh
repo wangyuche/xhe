@@ -177,8 +177,8 @@ FAKE_WAN14B_NOLORA=1 FAKE_NO_IMAGETOMASK=1 node "$K/tests/fake-comfy.mjs" "$P8" 
 for i in $(seq 1 50); do grep -q listening "$W/fake8.out" 2>/dev/null && break; sleep 0.1; done
 if ! grep -q listening "$W/fake8.out"; then bad "第 8 個假 ComfyUI 沒有啟動(埠 $P8)" "$(cat "$W/fake8.out")"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""; else
 c8="$(C check --url "http://127.0.0.1:$P8" 2>&1)"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""
-echo "$c8" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));const w=d.workflows_available,f=d.defaults;process.exit(f.wan14b_lightx2v_high==="none"&&f.wan14b_lightx2v_low==="none"&&w["wan22-i2v-14b"]===true&&w["wan-alpha-t2v"]===false&&!d.video_models.includes(f.wan_alpha_unet)?0:1)' \
-  && ok "check:lightx2v 只有一段 → 兩段都 none、wan22-i2v-14b 仍可用;缺 ImageToMask → wan-alpha-t2v 不可用" || bad "check wan14b 缺 LoRA / 缺節點" "$c8"
+echo "$c8" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));const w=d.workflows_available,f=d.defaults;process.exit(f.wan14b_lightx2v_high==="none"&&f.wan14b_lightx2v_low==="none"&&w["wan22-i2v-14b"]===false&&w["wan-alpha-t2v"]===false&&!d.video_models.includes(f.wan_alpha_unet)?0:1)' \
+  && ok "check:lightx2v 只有一段 → 兩段都 none、wan22-i2v-14b 不可用;缺 ImageToMask → wan-alpha-t2v 不可用" || bad "check wan14b 缺 LoRA / 缺節點" "$c8"
 fi
 P9=$((PORT - 6500))
 FAKE_WAN22_LIGHTNING=1 FAKE_NO_T2V_LORA=1 node "$K/tests/fake-comfy.mjs" "$P9" "$W/req9.log" > "$W/fake9.out" 2>&1 & PID2=$!

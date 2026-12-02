@@ -186,7 +186,10 @@ async function check() {
   };
   {
     // 詞序不固定(wan2.2_i2v_lightx2v_…_high_noise、Wan2.2-Lightning_I2V-A14B-…_HIGH)
-    const hi = pick(lora, /^(?=.*wan2[._-]?2)(?=.*i2v)(?=.*(lightx2v|lightning))(?=.*high)/), lo = pick(lora, /^(?=.*wan2[._-]?2)(?=.*i2v)(?=.*(lightx2v|lightning))(?=.*low)/);
+    const hi = pick(lora, /^(?=.*wan2[._-]?2)(?=.*i2v)(?=.*(lightx2v|lightning))(?=.*high)/);
+    // low 要和 high 同一組(把 high 換成 low 的同名檔),避免混用不同版本
+    const base = (n) => n.toLowerCase().split('/').pop();
+    const lo = hi ? lora.find(x => base(x) === base(hi).replace(/high/g, 'low')) ?? null : null;
     d.wan14b_lightx2v_high = hi && lo ? hi : 'none'; d.wan14b_lightx2v_low = hi && lo ? lo : 'none';
   }
   {
@@ -229,8 +232,9 @@ async function check() {
   workflows['stable-audio-sfx'] = !!(d.sfx_ckpt && d.sfx_clip && ['CheckpointLoaderSimple', 'CLIPLoader', 'ConditioningStableAudio', 'EmptyLatentAudio', 'VAEDecodeAudio', 'PreviewAudio'].every(has));
   const wanOk = !!(d.wan_ti2v_unet && d.wan_clip && d.wan_vae && ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'ModelSamplingSD3', 'Wan22ImageToVideoLatent', 'KSampler', 'VAEDecode', 'PreviewImage'].every(has));
   workflows['wan22-i2v'] = wanOk && has('LoadImage') && has('ImageScale');
-  workflows['wan22-i2v-14b'] = !!(d.wan14b_high_unet && d.wan14b_low_unet && d.wan_clip && d.wan14b_vae && ['UNETLoader', 'CLIPLoader', 'VAELoader', 'ModelSamplingSD3', 'CLIPTextEncode',
-    'LoadImage', 'ImageScale', 'WanImageToVideo', 'KSamplerAdvanced', 'VAEDecode', 'PreviewImage', ...(d.wan14b_lightx2v_high === 'none' ? [] : ['LoraLoaderModelOnly'])].every(has));
+  // 只有加速 LoRA(4 步)的時間在時限內;沒有成組 LoRA 時不可用(不用 LoRA 33 格約 290 秒,太貼近 --timeout 300)
+  workflows['wan22-i2v-14b'] = !!(d.wan14b_high_unet && d.wan14b_low_unet && d.wan_clip && d.wan14b_vae && d.wan14b_lightx2v_high !== 'none' && ['UNETLoader', 'CLIPLoader', 'VAELoader', 'ModelSamplingSD3', 'CLIPTextEncode',
+    'LoadImage', 'ImageScale', 'WanImageToVideo', 'KSamplerAdvanced', 'VAEDecode', 'PreviewImage', 'LoraLoaderModelOnly'].every(has));
   // Wan-Alpha 官方 ComfyUI 範例的 RGBA 存檔是自訂節點(會寫 output/);骨架改用核心節點 ImageToMask → InvertMask → JoinImageWithAlpha 合成,不需要自訂節點
   // 只驗證過 lightx2v 4 步設定;沒有 T2V LoRA 時不可用(不提供未實測的無 LoRA 參數)
   workflows['wan-alpha-t2v'] = !!(d.wan_alpha_unet && d.wan_clip && d.wan_alpha_lora && d.wan_alpha_lightx2v !== 'none' && d.wan_alpha_vae_rgb && d.wan_alpha_vae_alpha && ['UNETLoader', 'CLIPLoader', 'LoraLoaderModelOnly',
