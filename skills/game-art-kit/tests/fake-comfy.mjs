@@ -17,6 +17,8 @@ const NODES = ['UNETLoader', 'CLIPLoader', 'DualCLIPLoader', 'VAELoader', 'LoraL
   // 影片(Wan 2.2 TI2V、LTX-2.3)
   'ModelSamplingSD3', 'Wan22ImageToVideoLatent', 'LTXAVTextEncoderLoader', 'LTXVConditioning', 'LTXVPreprocess', 'EmptyLTXVLatentVideo', 'LTXVImgToVideoInplace',
   'LTXVAudioVAELoader', 'LTXVEmptyLatentAudio', 'LTXVConcatAVLatent', 'CFGGuider', 'KSamplerSelect', 'ManualSigmas', 'RandomNoise', 'SamplerCustomAdvanced', 'LTXVSeparateAVLatent', 'VAEDecodeTiled',
+  // 影片(Wan 2.2 I2V A14B、Wan-Alpha)
+  'WanImageToVideo', 'KSamplerAdvanced', 'EmptyHunyuanLatentVideo', ...(process.env.FAKE_NO_IMAGETOMASK === '1' ? [] : ['ImageToMask']),
   // 旁白(TTS Audio Suite 的 Qwen3-TTS)
   'Qwen3TTSEngineNode', 'UnifiedTTSTextNode', 'UnifiedVoiceDesignerNode'];
 const OUTPUT_NODES = new Set(['PreviewImage', 'PreviewAudio', 'SaveImage', 'SaveAudio', 'CheckpointSave']);
@@ -30,12 +32,18 @@ const COMBO = process.env.FAKE_COMBO === '1';
 const cb = (opts) => COMBO ? ['COMBO', { options: opts }] : [opts];
 const QWEN3_INPUT = { required: { model_variant: cb(['TTS - Base 1.7B (Voice Clone)', 'TTS - CustomVoice 1.7B (Presets + Instruction)', ...(NO_TTS ? [] : ['local:Qwen3-TTS-12Hz-1.7B-Base', 'local:Qwen3-TTS-12Hz-1.7B-CustomVoice', 'local:Qwen3-TTS-12Hz-1.7B-VoiceDesign'])]) },
   optional: { runtime_mode: cb(['Main Environment', ...(TTS_MAIN_ONLY ? [] : ['⚠️ Shared Runtime'])]) } };
-// 環境變數 FAKE_NO_RMBG=1:沒有去背模型檔;FAKE_NO_AUDIO=1:沒有音訊模型;FAKE_NO_VIDEO=1:沒有影片模型
+// 環境變數 FAKE_NO_RMBG=1:沒有去背模型檔;FAKE_NO_AUDIO=1:沒有音訊模型;FAKE_NO_VIDEO=1:沒有影片模型;
+// FAKE_WAN14B_NOLORA=1:只有 high noise 的 lightx2v LoRA(缺 low noise → 兩個都 none);FAKE_NO_IMAGETOMASK=1:沒有 ImageToMask 節點(wan-alpha-t2v 不可用)
 const NO_RMBG = process.env.FAKE_NO_RMBG === '1', NO_AUDIO = process.env.FAKE_NO_AUDIO === '1', NO_VIDEO = process.env.FAKE_NO_VIDEO === '1', LTX_NOLORA = process.env.FAKE_LTX_NOLORA === '1', SEP = process.env.FAKE_WIN_PATHS === '1' ? '\\' : '/';
+const WAN14B_NOLORA = process.env.FAKE_WAN14B_NOLORA === '1';
+const WAN14B_DM = ['wan2.2_i2v_high_noise_14B_fp16.safetensors', 'wan2.2_i2v_low_noise_14B_fp16.safetensors', 'wan2.1_t2v_14B_fp16.safetensors'];
+const WAN14B_VAE = ['Wan2_1_VAE_bf16.safetensors', 'wan_2.1_vae.safetensors', 'wan_alpha_2.1_vae_alpha_channel.safetensors', 'wan_alpha_2.1_vae_rgb_channel.safetensors'];
+const WAN14B_LORA = ['wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors', ...(WAN14B_NOLORA ? [] : ['wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors']),
+  'lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16.safetensors', 'wan_alpha_2.1_rgba_lora.safetensors'];
 let MODELS = {
-  diffusion_models: ['qwen_image_fp8_e4m3fn.safetensors', 'qwen_image_edit_2511_fp8mixed.safetensors', 'flux1-dev-fp8.safetensors', ...(NO_VIDEO ? [] : ['wan2.2_ti2v_5B_fp16.safetensors'])],
+  diffusion_models: ['qwen_image_fp8_e4m3fn.safetensors', 'qwen_image_edit_2511_fp8mixed.safetensors', 'flux1-dev-fp8.safetensors', ...(NO_VIDEO ? [] : ['wan2.2_ti2v_5B_fp16.safetensors', ...WAN14B_DM])],
   text_encoders: ['qwen_2.5_vl_7b_fp8_scaled.safetensors', 'clip_l.safetensors', 't5xxl_fp8_e4m3fn.safetensors', 't5gemma_b_b_ul2.safetensors', ...(NO_VIDEO ? [] : ['umt5_xxl_fp8_e4m3fn_scaled.safetensors', 'gemma_3_12B_it_fp4_mixed.safetensors'])],
-  vae: ['qwen_image_vae.safetensors', 'ae.safetensors', ...(NO_VIDEO ? [] : ['wan2.2_vae.safetensors'])], loras: ['Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors', ...(NO_VIDEO || LTX_NOLORA ? [] : ['ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors'])],
+  vae: ['qwen_image_vae.safetensors', 'ae.safetensors', ...(NO_VIDEO ? [] : ['wan2.2_vae.safetensors', ...WAN14B_VAE])], loras: ['Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors', ...(NO_VIDEO || LTX_NOLORA ? [] : ['ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors']), ...(NO_VIDEO ? [] : WAN14B_LORA)],
   checkpoints: [...(NO_AUDIO ? [] : ['stable_audio_3_small_sfx.safetensors', 'ace_step_1.5_turbo_aio.safetensors', 'ace_step_v1_3.5b.safetensors']), ...(NO_VIDEO ? [] : ['ltx-2.3-22b-distilled-fp8.safetensors', 'ltx-2.3-22b-dev-fp8.safetensors'])], controlnet: [], clip_vision: [], style_models: [],
   // RMBG-2.0 檔案齊全;BEN 少權重檔、BEN2 少 BEN2.py → 不應列出
   rmbg: NO_RMBG ? [] : ['RMBG-2.0/model.safetensors', 'RMBG-2.0/config.json', 'RMBG-2.0/birefnet.py', 'RMBG-2.0/BiRefNet_config.py', 'RMBG-2.0/.cache/x.metadata', 'BEN/model.py', 'BEN2/BEN2_Base.pth'].map(f => f.replace(/\//g, SEP)), background_removal: [],
@@ -96,8 +104,9 @@ createServer(async (req, res) => {
     const bad = Object.entries(g).filter(([, v]) => !NODES.includes(v.class_type));
     if (bad.length) return send(res, 400, { error: { type: 'invalid_prompt' }, node_errors: Object.fromEntries(bad.map(([k, v]) => [k, { class_type: v.class_type, errors: [{ message: 'unknown node' }] }])) });
     const id = `fake-${++n}`;
-    const lat = Object.values(g).find(v => ['EmptySD3LatentImage', 'EmptyLTXVLatentVideo', 'Wan22ImageToVideoLatent'].includes(v.class_type))?.inputs ?? {};
-    const frames = Object.values(g).some(v => ['EmptyLTXVLatentVideo', 'Wan22ImageToVideoLatent'].includes(v.class_type)) ? 3 : 1; // 影片:逐格輸出 3 張
+    const VIDEO_LATENTS = ['EmptyLTXVLatentVideo', 'Wan22ImageToVideoLatent', 'WanImageToVideo', 'EmptyHunyuanLatentVideo'];
+    const lat = Object.values(g).find(v => ['EmptySD3LatentImage', ...VIDEO_LATENTS].includes(v.class_type))?.inputs ?? {};
+    const frames = Object.values(g).some(v => VIDEO_LATENTS.includes(v.class_type)) ? 3 : 1; // 影片:逐格輸出 3 張
     const text = JSON.stringify(g);
     const job = { frames, audio: Object.values(g).some(v => v.class_type === 'PreviewAudio'), alpha: Object.values(g).some(v => v.class_type === 'JoinImageWithAlpha'), w: lat.width ?? 64, h: lat.height ?? 64, done: false, error: /FAIL/.test(text), slow: /SLOW/.test(text), dropview: /DROPVIEW/.test(text), silent: /SILENT/.test(text), pending: /QUEUED/.test(text), queueErr: /QUEUEDOWN/.test(text) ? 1e9 : /QUEUEERR/.test(text) ? 3 : 0, histDrop: /FLAKYHIST/.test(text) ? 2 : 0 };
     jobs.set(id, job);

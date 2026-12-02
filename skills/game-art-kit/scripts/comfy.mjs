@@ -128,9 +128,12 @@ function family(name) {
   if (/flux.*redux/.test(n)) return 'flux-redux';
   if (/flux/.test(n)) return 'flux';
   if (/z.?image/.test(n)) return 'z-image';
+  if (/wan.?alpha/.test(n)) return 'wan-alpha';
   if (/wan2\.?2.*ti2v/.test(n)) return 'wan2.2-ti2v';
+  if (/wan2\.?2.*i2v/.test(n)) return 'wan2.2-i2v-14b';
   if (/wan2\.?2.?vae/.test(n)) return 'wan2.2';
   if (/ltx.?2/.test(n)) return 'ltx-2';
+  if (/wan_?2[._]1/.test(n)) return 'wan2.1';
   if (/t5xxl|umt5/.test(n)) return 't5';
   if (/sdxl|(^|[_-])xl([_.-])|pony|illustrious/.test(n)) return 'sdxl';
   if (/sd.?1\.?5|v1-5/.test(n)) return 'sd15';
@@ -171,7 +174,19 @@ async function check() {
     // LTX-2.3:checkpoint 內含 VAE 與音訊 VAE;文字編碼用 Gemma 3 12B;8 步蒸餾 LoRA
     // dev 版配蒸餾 LoRA;主機只有已蒸餾的 checkpoint 時用它、LoRA 填 none(骨架會拿掉 LoRA 節點)
     ltx_ckpt: null, ltx_te: pick(te, /gemma.?3.?12b/), ltx_distill_lora: null,
+    // Wan 2.2 I2V A14B:high noise / low noise 兩個模型、Wan 2.1 VAE;lightx2v 4 步 LoRA 兩個都在才用,否則 none(骨架拿掉 LoRA 節點)
+    wan14b_high_unet: pick(dm, /wan2\.?2.*i2v.*high.?noise.*14b/), wan14b_low_unet: pick(dm, /wan2\.?2.*i2v.*low.?noise.*14b/),
+    wan14b_vae: pick(vae, /^wan_2\.1_vae/) ?? pick(vae, /^wan2_1_vae/),
+    wan14b_lightx2v_high: null, wan14b_lightx2v_low: null,
+    // Wan-Alpha(文生透明影片):Wan 2.1 T2V 14B + RGBA LoRA + RGB / alpha 兩個 VAE;lightx2v T2V LoRA 沒有時 none
+    wan_alpha_unet: pick(dm, /wan_?2[._]1.?t2v.?14b/), wan_alpha_lora: pick(lora, /wan.?alpha.*rgba/),
+    wan_alpha_vae_rgb: pick(vae, /wan.?alpha.*rgb/), wan_alpha_vae_alpha: pick(vae, /wan.?alpha.*alpha.?channel/),
+    wan_alpha_lightx2v: pick(lora, /lightx2v.*t2v.*14b/) ?? 'none',
   };
+  {
+    const hi = pick(lora, /wan2\.?2.*i2v.*lightx2v.*high/), lo = pick(lora, /wan2\.?2.*i2v.*lightx2v.*low/);
+    d.wan14b_lightx2v_high = hi && lo ? hi : 'none'; d.wan14b_lightx2v_low = hi && lo ? lo : 'none';
+  }
   {
     const dev = pick(models.checkpoints, /ltx.?2\.?3.*dev(?!.*distill)/), distilled = pick(models.checkpoints, /ltx.?2\.?3.*distill/), lo = pick(lora, /ltx.?2\.?3.*distill/);
     if (dev && lo) { d.ltx_ckpt = dev; d.ltx_distill_lora = lo; }          // dev + 蒸餾 LoRA(實測組合)
@@ -212,6 +227,11 @@ async function check() {
   workflows['stable-audio-sfx'] = !!(d.sfx_ckpt && d.sfx_clip && ['CheckpointLoaderSimple', 'CLIPLoader', 'ConditioningStableAudio', 'EmptyLatentAudio', 'VAEDecodeAudio', 'PreviewAudio'].every(has));
   const wanOk = !!(d.wan_ti2v_unet && d.wan_clip && d.wan_vae && ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'ModelSamplingSD3', 'Wan22ImageToVideoLatent', 'KSampler', 'VAEDecode', 'PreviewImage'].every(has));
   workflows['wan22-i2v'] = wanOk && has('LoadImage') && has('ImageScale');
+  workflows['wan22-i2v-14b'] = !!(d.wan14b_high_unet && d.wan14b_low_unet && d.wan_clip && d.wan14b_vae && ['UNETLoader', 'CLIPLoader', 'VAELoader', 'ModelSamplingSD3', 'CLIPTextEncode',
+    'LoadImage', 'ImageScale', 'WanImageToVideo', 'KSamplerAdvanced', 'VAEDecode', 'PreviewImage', ...(d.wan14b_lightx2v_high === 'none' ? [] : ['LoraLoaderModelOnly'])].every(has));
+  // Wan-Alpha 官方 ComfyUI 範例的 RGBA 存檔是自訂節點(會寫 output/);骨架改用核心節點 ImageToMask → InvertMask → JoinImageWithAlpha 合成,不需要自訂節點
+  workflows['wan-alpha-t2v'] = !!(d.wan_alpha_unet && d.wan_clip && d.wan_alpha_lora && d.wan_alpha_vae_rgb && d.wan_alpha_vae_alpha && ['UNETLoader', 'CLIPLoader', 'LoraLoaderModelOnly',
+    'ModelSamplingSD3', 'CLIPTextEncode', 'EmptyHunyuanLatentVideo', 'KSampler', 'VAELoader', 'VAEDecode', 'ImageToMask', 'InvertMask', 'JoinImageWithAlpha', 'PreviewImage'].every(has));
   workflows['ltx23-i2v'] = !!(d.ltx_ckpt && d.ltx_te && d.ltx_distill_lora && ['CheckpointLoaderSimple', 'LTXAVTextEncoderLoader', ...(d.ltx_distill_lora === 'none' ? [] : ['LoraLoaderModelOnly']), 'CLIPTextEncode', 'LTXVConditioning',
     'LoadImage', 'ImageScale', 'LTXVPreprocess', 'EmptyLTXVLatentVideo', 'LTXVImgToVideoInplace', 'LTXVAudioVAELoader', 'LTXVEmptyLatentAudio', 'LTXVConcatAVLatent',
     'CFGGuider', 'KSamplerSelect', 'ManualSigmas', 'RandomNoise', 'SamplerCustomAdvanced', 'LTXVSeparateAVLatent', 'VAEDecodeTiled', 'PreviewImage'].every(has));
@@ -257,8 +277,8 @@ async function check() {
       bgm: workflows['ace-step-bgm'] ? [d.bgm_ckpt] : [],
       tts: [workflows['qwen3-tts-design'] && 'qwen3-tts-design', workflows['qwen3-tts'] && 'qwen3-tts'].filter(Boolean),
     },
-    // 影片骨架(只有圖生影片):ltx23-i2v 優先(5 秒約 110 秒),wan22-i2v 備援(5 秒約 340 秒)
-    video_models: [workflows['ltx23-i2v'] && d.ltx_ckpt, workflows['wan22-i2v'] && d.wan_ti2v_unet].filter(Boolean),
+    // 影片骨架:ltx23-i2v(快)、wan22-i2v-14b(大動作不變形)、wan22-i2v(備援)是圖生影片;wan-alpha-t2v 是文生透明影片
+    video_models: [workflows['ltx23-i2v'] && d.ltx_ckpt, workflows['wan22-i2v-14b'] && d.wan14b_high_unet, workflows['wan22-i2v'] && d.wan_ti2v_unet, workflows['wan-alpha-t2v'] && d.wan_alpha_unet].filter(Boolean),
     workflows_available: workflows,
     defaults: d,
   };
