@@ -179,10 +179,10 @@ async function check() {
     wan14b_vae: pick(vae, /^wan_2\.1_vae/) ?? pick(vae, /(^|[\\/])wan_?2[._]1_vae/i),
     wan14b_lightx2v_high: null, wan14b_lightx2v_low: null,
     // Wan-Alpha(文生透明影片):Wan 2.1 T2V 14B + RGBA LoRA + RGB / alpha 兩個 VAE;lightx2v T2V LoRA 沒有時 none
-    wan_alpha_unet: pick(dm, /wan_?2[._]1.?t2v.?14b/), wan_alpha_lora: pick(lora, /wan.?alpha.*rgba/),
+    wan_alpha_unet: pick(dm, /wan_?2[._]?1.?t2v.?14b/), wan_alpha_lora: pick(lora, /wan.?alpha.*rgba/),
     wan_alpha_vae_rgb: pick(vae, /wan.?alpha.*rgb/), wan_alpha_vae_alpha: pick(vae, /wan.?alpha.*alpha.?channel/),
     // 檔名詞序不固定(lightx2v_T2V_14B…、Wan21_T2V_14B_lightx2v…):只要同時含 lightx2v、t2v、14b
-    wan_alpha_lightx2v: pick(lora, /^(?=.*lightx2v)(?=.*t2v)(?=.*14b)/) ?? 'none',
+    wan_alpha_lightx2v: pick(lora, /^(?!.*(wan2[._-]?2|a14b))(?=.*lightx2v)(?=.*t2v)(?=.*14b)/) ?? 'none',   // 要 Wan 2.1 的;排除 Wan 2.2 A14B 的 T2V LoRA
   };
   {
     // 詞序不固定(wan2.2_i2v_lightx2v_…_high_noise、Wan2.2-Lightning_I2V-A14B-…_HIGH)
@@ -324,6 +324,21 @@ function fill(skel, sets) {
     const mx = _meta?.max?.[k];
     if (mx !== undefined && x > mx) die(`${k} = ${x} 超過這個骨架的上限 ${mx}(見骨架 _meta.params 的說明)`, 2);
   }
+  // 骨架宣告的參數組合限制(值不合理時會靜默出壞圖,所以先擋):
+  // not_none:不可填 none(必填 LoRA);same_none:成組參數要嘛都 none、要嘛都有;
+  // between:{k: [下限參數或數字, 上限參數或數字]},下限 < 值 < 上限;max_if_none:{lora: {k: 上限}},該 LoRA 是 none 時 k 的上限
+  const num = (x) => typeof x === 'number' ? x : Number(vals[x]);
+  for (const k of _meta?.not_none ?? []) if (vals[k] === 'none') die(`${k} 不可為 none(這個骨架必須用它,見 _meta.params)`, 2);
+  for (const g of _meta?.same_none ?? []) {
+    const n = g.filter(k => vals[k] === 'none').length;
+    if (n && n < g.filter(k => k in vals).length) die(`${g.join(' / ')} 要嘛都填 none、要嘛都填 LoRA`, 2);
+  }
+  for (const [k, [lo, hi]] of Object.entries(_meta?.between ?? {})) if (k in vals) {
+    const x = Number(vals[k]), a = num(lo), b = num(hi);
+    if (Number.isFinite(a) && Number.isFinite(b) && !(x > a && x < b)) die(`${k} = ${x} 必須大於 ${lo}(${a})且小於 ${hi}(${b})`, 2);
+  }
+  for (const [lk, lim] of Object.entries(_meta?.max_if_none ?? {})) if (vals[lk] === 'none')
+    for (const [k, mx] of Object.entries(lim)) if (k in vals && Number(vals[k]) > mx) die(`${lk} = none(不用加速 LoRA)時 ${k} 上限 ${mx},否則會逾時;現在是 ${vals[k]}`, 2);
   const missing = new Set(), used = new Set();
   const walk = (v) => {
     if (typeof v === 'string') {

@@ -214,6 +214,10 @@
   ],
   "max": {
    "length": 81
-  }
+  },
+  "not_none": [
+   "alpha_lora",
+   "lora"
+  ]
  }
 }

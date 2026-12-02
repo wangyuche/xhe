@@ -251,6 +251,23 @@
   ],
   "max": {
    "length": 81
+  },
+  "same_none": [
+   [
+    "lora_high",
+    "lora_low"
+   ]
+  ],
+  "between": {
+   "split": [
+    0,
+    "steps"
+   ]
+  },
+  "max_if_none": {
+   "lora_high": {
+    "length": 33
+   }
   }
  }
 }
