@@ -52,7 +52,7 @@ node <kit>/scripts/sprite.mjs slices <png> --density <d> --out <預覽.png>
 node <kit>/scripts/actions.mjs prompt|gen|masks|sheet …   # 角色動作(Codex,見下方「角色動作」)
 node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv …   # 素材改風格的盤點(Chrome,見下方「素材改風格」)
 #   --out 要是新的或空的目錄(不是就結束碼 2,不會刪任何東西);兩個視窗任一量不到 canvas 時 adaptive_canvas = null(無法判定)
-node <kit>/scripts/restyle.mjs pending|plan-sources|needs|prompt|trial|gen|verdict|pick|budget|audit|cleanup …   # 素材改風格(Codex,見下方)
+node <kit>/scripts/restyle.mjs pending|plan-sources|needs|prompt|trial|gen|verdict|pick|budget|audit|gameplay|cleanup …   # 素材改風格(Codex,見下方)
 node <kit>/scripts/voice.mjs design|pick|plan|lines|status|scan …   # 角色語音(ElevenLabs,見下方「角色語音」)
 node <kit>/scripts/audio.mjs process <下載的音訊> --type sfx|bgm|voice --duration <秒> --out <目錄> --name <id> [--loop]
 #   sfx:去頭尾靜音、裁到 ≤ duration、−16 LUFS(短於 0.4 秒改峰值正規化,輸出 normalized: peak,check 要加 --peak);bgm:裁到 duration(--loop 頭尾 0.5 秒交叉淡化,輸入要 ≥ duration + 0.5)、−18 LUFS;
@@ -151,43 +151,45 @@ node <kit>/scripts/voice.mjs scan   --art art          # 金鑰完全比對(只�
 
 ```bash
 # 1. 盤點(本機 Chrome headless、拋棄式 profile <out>/chrome + --disk-cache-size=1,結束(含錯誤 / SIGINT / SIGTERM)關 Chrome、刪 profile)
-node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv [--wait 15] [--click x,y]... [--mobile] [--load-timeout 30]
+node <kit>/scripts/inventory.mjs <網址> --out <tmp>/inv [--wait 15] [--click x,y[@秒]]... [--mobile] [--load-timeout 30]
 #   桌面 1280×720 + 1920×1080(--mobile:390×844 + 430×932,DPR 3)各載入一次;第一個視窗在 5 秒、wait/2、wait 截 shot-<n>.png
-#   (--click 在第一次截圖後依序點,剩下的截圖從點完起算);記主 canvas(面積最大)屬性寬高、clientWidth/Height、DPR,兩視窗屬性不同 → adaptive_canvas
+#   (--click 在第一次截圖後依序點,每點完等 @秒(0.5–60,預設 1;進入遊戲要載入時用例如 640,600@10),剩下的截圖從點完起算);記主 canvas(面積最大)屬性寬高、clientWidth/Height、DPR,兩視窗屬性不同 → adaptive_canvas
 #   圖片回應:網址去 query、MIME、bytes、寬高(PNG / JPEG / WebP / GIF 檔頭)、sha256、PNG 另有 pixel_sha256;
 #   圖集:TexturePacker / Pixi JSON(hash / array / textures[])、Spine .atlas(size / bounds、orig / offsets),frame 有像素雜湊(rotated 除外)
 #   → <out>/inventory.json。結束碼:0;2 用法 / 沒有 Chrome;3 打不開(主文件非 200、轉到別的網站(去 www. 後不是起始主機或它的子網域;IP 只比完全相同)、逾時);4 沒抓到點陣圖
-node <kit>/scripts/restyle.mjs plan-sources --inventory <tmp>/inv/inventory.json   # → source_fingerprints、source_stems(只有雜湊前 16 碼,不含檔名),貼進 plan.json
+node <kit>/scripts/restyle.mjs plan-sources --inventory <tmp>/inv/inventory.json [--inventory <tmp>/rules-<k>/inventory.json]... [--plan art/restyle/plan.json]   # 多次盤點合併(--plan 再併入 plan 現有值,只加不刪)→ source_fingerprints、source_stems(只有雜湊前 16 碼,不含檔名),貼進 plan.json
 node <kit>/schemas/validate.mjs plan art/restyle/plan.json [--inventory <tmp>/inv/inventory.json]
 node <kit>/scripts/restyle.mjs needs --plan art/restyle/plan.json                  # → art/restyle/assets.needs.json(通過 needs 驗證)
 node <kit>/scripts/restyle.mjs prompt --plan … --trial <n> | --item <id>           # 看提示詞
 # 2. 試作(不附任何圖)與選定
-node <kit>/scripts/restyle.mjs trial --plan … --n <1..3> --out-dir art/out/<日期>-restyle --budget art/restyle/budget.json --limit <M> --run <派工 id> [--redo]
+node <kit>/scripts/restyle.mjs trial --plan … --n <1..3> --out-dir art/out/<日期>-restyle --budget art/restyle/budget.json --run <派工 id> [--redo]
 node <kit>/scripts/restyle.mjs pick  --plan … --trial art/out/<日期>-restyle/trial-<n>.png [--repick]   # → art/restyle/anchor.png、style.json 的 trial
 # 3. 整套(只附 anchor.png,前言寫明它只代表畫風)
-node <kit>/scripts/restyle.mjs gen   --plan … --item <id> --ref art/restyle/anchor.png --out-dir art/out/<日期>-restyle --budget art/restyle/budget.json --limit <M> --run <派工 id> [--redo] [--timeout 540]
+node <kit>/scripts/restyle.mjs gen   --plan … --item <id> --ref art/restyle/anchor.png --out-dir art/out/<日期>-restyle --budget art/restyle/budget.json --run <派工 id> [--redo] [--timeout 540]
 node <kit>/scripts/restyle.mjs pending --plan art/restyle/plan.json --art art [--redo <id>]...   # 第二次派工第 0 步預估:這次要生成的 items / count、skipped、blocked(已 3 張);和 gen 的跳過判斷同一段程式,不送出
 node <kit>/scripts/restyle.mjs verdict --art art --out-dir art/out/<日期>-restyle --item <id> --n <n> accepted|rejected
-node <kit>/scripts/restyle.mjs budget --art art --limit <M>
+node <kit>/scripts/restyle.mjs budget --art art                       # 專案累計張數(不設上限,只記帳)
+node <kit>/scripts/restyle.mjs gameplay --plan art/restyle/plan.json [--deny <說明頁看到的原名稱>]...   # 玩法規格 art/restyle/gameplay.md(範本 templates/gameplay.md)檢查
 node <kit>/scripts/restyle.mjs audit  --art art --plan art/restyle/plan.json
 node <kit>/scripts/restyle.mjs cleanup --stage art/out/<日期>-restyle/stage [--item <id>] [--tmp $TMPDIR/game-art-kit/<name>/<派工 id>]
 ```
 
-- **檔案**:`art/restyle/plan.json`(`schemas/restyle-plan.schema.json`:`version`、`source_url`(本機 / 區網位址(localhost、`*.local`、127 / 10 / 192.168 / 172.16–31 / 169.254 / 100.64–127)一律寫固定字串 `"<local>"`,否則 `validate.mjs plan` 不通過:環境值不進 git,`scrub-check` 也會命中)、`captured_at`、`title`(選填,logo 的新遊戲名稱)、`design`、`scale`(1 / 2)、`scale_estimated`、`trials`(3 個 `{n, interpretation}`)、`items`(`{id, group, role, type, width, height, opaque?, nineSlice?, stretch_to?, subject, gen_aspect, estimated?}`)、`skipped`、`source_fingerprints`、`source_stems`、`allowed_stems`);`style.json`(`style`、`palette`、`line`、`avoid`、`source`、`trial`;`pick` 只寫 `trial`,其他欄位 agent 寫,`gen` 要求 `style` 不是空的);`anchor.png`;`budget.json`(`{used, limit, runs}`,kit 寫);過程目錄 `art/out/<日期>-restyle/`(後續派工沿用):`trial-<n>.png`、`<id>-<n>.png`、`manifest.json`(每張 `{uid, run, kind: trial|item, id, n, file, prompt, refs, anchor_sha, subject_sha, thread, reply, usage, violations, status, verdict, budget_used, budget_limit}`,不記本機絕對路徑)、`stage/`。
+- **檔案**:`art/restyle/plan.json`(`schemas/restyle-plan.schema.json`:`version`、`source_url`(本機 / 區網位址(localhost、`*.local`、127 / 10 / 192.168 / 172.16–31 / 169.254 / 100.64–127)一律寫固定字串 `"<local>"`,否則 `validate.mjs plan` 不通過:環境值不進 git,`scrub-check` 也會命中)、`captured_at`、`title`(選填,logo 的新遊戲名稱)、`design`、`scale`(1 / 2)、`scale_estimated`、`trials`(3 個 `{n, interpretation}`)、`items`(`{id, group, role, type, width, height, opaque?, nineSlice?, stretch_to?, subject, gen_aspect, estimated?}`)、`skipped`、`source_fingerprints`、`source_stems`、`allowed_stems`);`style.json`(`style`、`palette`、`line`、`avoid`、`source`、`trial`;`pick` 只寫 `trial`,其他欄位 agent 寫,`gen` 要求 `style` 不是空的);`anchor.png`;`budget.json`(`{used, runs}`,kit 寫;沒有上限)、`gameplay.md`(玩法規格,給試玩版照做);過程目錄 `art/out/<日期>-restyle/`(後續派工沿用):`trial-<n>.png`、`<id>-<n>.png`、`manifest.json`(每張 `{uid, run, kind: trial|item, id, n, file, prompt, refs, anchor_sha, subject_sha, thread, reply, usage, violations, status, verdict, budget_used}`,不記本機絕對路徑)、`stage/`。
 - **提示詞**:`templates/restyle-roles.json`:`task_trial`(不附圖)/ `task_ref`(附 anchor,只代表畫風、不照抄內容)+ `trial` 或各 role 範本 + `style.json` + subject + 生成比例(Codex 只出 1:1 / 2:3 / 3:2);`generic_words` 是拆詞幹時排除的通用詞(role 名稱拆出的詞自動加入;`gold`、`coin`、`star` 這類描述詞不在裡面,要用 `allowed_stems` 放行)。
 - **原檔名詞幹**:原圖 / 圖集網址的主機名與路徑、frame 名、頁面網址 → 非英數字切開、camelCase 與字母數字交界切開、小寫、長度 ≥ 3、非純數字、去通用詞 → sha256 前 16 碼(另加單數形)。`validate.mjs plan` 把 `subject` / `skipped.what` / `trials.interpretation` 的詞同樣處理後比對,命中列出詞;`allowed_stems` 放行。`--inventory` 另檢查 plan 的指紋 / 詞幹沒有漏。
-- **張數(專案層級)**:`trial` / `gen` 的 `--budget` 必須是 `art/restyle/budget.json`;送出前在鎖內讀累計(和所有 `art/out/*-restyle/manifest.json` 的 trial|item 筆數取大者)、檢查 +1 ≤ M、先記 1 張(送出失敗也算);manifest 先寫 `status: pending`,出圖後更新同一筆。M 可在後續派工改大(使用者提高),每次記在 `runs`。`budget` 核對兩者,不一致印 `consistent: false` 與 `diff`(結束碼 0)。
+- **張數(專案層級)**:`trial` / `gen` 的 `--budget` 必須是 `art/restyle/budget.json`;**不設上限**(使用者 2026-12-02 取消;帶 `--limit` → 結束碼 2):送出前在鎖內讀累計(和所有 `art/out/*-restyle/manifest.json` 的 trial|item 筆數取大者)、先記 1 張(送出失敗也算);manifest 先寫 `status: pending`,出圖後更新同一筆;每次記在 `runs`。`budget` 核對兩者,不一致印 `consistent: false` 與 `diff`(結束碼 0)。
 - **gen 的保護**:`--ref` 只能是 `art/restyle/anchor.png`;`pick` 只接受 manifest 裡 Codex 產生的試作(雜湊比對),原圖不可能變成 anchor;已有 anchor 換選要 `--repick`(否則結束碼 2,列受影響的 id 與張數)。該 id 最新一筆 `verdict: accepted` 且 `anchor_sha` / `subject_sha` 沒變、沒加 `--redo` → 跳過不送出。同 id 同雜湊已成功生成 3 張 → 結束碼 5。
+- **玩法規格**(`gameplay`):`art/restyle/gameplay.md` 照 `templates/gameplay.md` 寫(試玩版玩法照參考遊戲,用自己的話寫);檢查:`# 玩法規格` 與 8 個節標題(盤面、中獎計算、符號與賠率、特殊符號、特殊玩法、押注、流程、無法從畫面判定)依序、每節有內容(範本註解不算)、「符號與賠率」第一張表格的第一欄 = plan 每個 `symbol-*` 的 item id(不多不少;整節只寫「見無法從畫面判定」時不檢查表格)、「無法從畫面判定」寫到 RTP / 機率 / 返還率(不分大小寫)、全文(含註解)沒有網址與原檔名詞幹(`allowed_stems` 放行),也沒有 `--deny` 的詞(說明頁上的原遊戲名 / 符號名不在檔名裡,由 agent 從指令列傳入、不寫檔;英數分詞(camelCase / 連字號)、單複數、多詞名稱連寫成一個詞、去重音(Pokémon = Pokemon)都認得,含中日韓字的用子字串比對;撇號先拿掉(Gonzo's = Gonzos = Gonzo);只有一個詞且是老虎機通用符號名(Wild、Scatter、Bonus、Free Spins…,`SLOT_GENERIC`)的不比對,列在 `deny_ignored_generic`(多詞名稱如 Wild Bonus 照樣比對);單字名稱也和文中相鄰 1–4 個詞連寫比(Tigerclaw = Tiger Claw);只有 1 個中日韓字的名稱(發、福)會撞到一般用字,不比對,列在 `deny_ignored_short`(agent 要自己確認沒寫);符號表的賠率格要是數字、「無連線賠率」或「見無法從畫面判定」,不能空白;``` 區塊不當內容;錯誤只寫第幾個,不回顯);和範本一字不差的範本註解不做網址 / 詞幹 / deny 檢查(其他註解照查);沒寫協定的網域(`x.com/…`、`www.`、`//cdn…`、常見頂級網域結尾的 `vendor.com`)也算網址;玩法常用詞(jackpot、ways、multiplier、respin、cascade、grand / major / minor / mini、line、spin、bet…,`restyle.mjs` 的 `GAMEPLAY_TERMS`)只在 gameplay 檢查放行,其他檢查照樣當原檔名詞;plan 的 item id(`symbol.club`)不算網域;IP、localhost、`.local` 也擋;`deny_checked` 只算真的比對過的詞;不通過結束碼 1,印 `errors`。
 - **audit** / **scrub-check**:目錄不存在時結束碼 2;只有加 `--allow-missing`(第一次派工就 BLOCKED、`art/` 還沒建立)才通過(`missing: true`)。`art/` 下每張 png / jpg / jpeg / webp / gif 的檔案雜湊(含 gif;PNG 另算像素雜湊,重新編碼的複本與從圖集裁出的 frame 也認得)前 16 碼在 `source_fingerprints` → 結束碼 1。
 - **cleanup**:只刪 `art/out/*-restyle/stage` 底下(`--item` 只刪檔名 `<id>.<副檔名>`、`<id>.clean.<副檔名>`、`<id>-slices.<副檔名>`,不刪其他 item 的檔)與 `$TMPDIR/game-art-kit/` 底下,其他(含 `..` 跳出)結束碼 2;不用 `rm`。
-- **結束碼(restyle.mjs)**:0 成功;1 驗證 / audit 不通過;2 用法 / 設定 / 不是 ChatGPT 登入 / pick 需要 `--repick`;3 Codex 沒出圖(`"quota":true` = 額度上限,停止);4 逾時;5 同 id 同雜湊已 3 張;6 超過 M 張(沒送出);7 Codex 用了白名單以外的工具(不採用、停止)。
+- **結束碼(restyle.mjs)**:0 成功;1 驗證 / audit 不通過;2 用法 / 設定 / 不是 ChatGPT 登入 / pick 需要 `--repick`;3 Codex 沒出圖(`"quota":true` = 額度上限,停止);4 逾時;5 同 id 同雜湊已 3 張;7 Codex 用了白名單以外的工具(不採用、停止)。
 - **已知限制**:盤點只看得到頁面實際載入的檔案(加密包、WebGL 壓縮貼圖、跨網域 Worker 載入的抓不到 → 依截圖推定);rotated 的圖集 frame 沒有像素雜湊;`audit` 只防直接複製原檔或原像素(縮放、裁切過的不認得),截圖不進 `art/` 靠流程保證;沒消費 body 的 fetch 回應 Chrome 不會給內容(遊戲正常載入都會消費)。
 
-- **離線測試的假件**:`tests/fake-slot.mjs`(只聽 127.0.0.1)是假老虎機頁:`/slot/` 把背景、TexturePacker 圖集 frame、Spine 圖集 region、兩個按鈕、橫長面板 ui_panel.png 真的 drawImage 到 1280×720 canvas(截圖看得到),點 (100,100) 後才載入另一張;`/adaptive/` 自適應 canvas;`/redirect` 轉到別的主網域;`/noimg/` 沒有圖;`/missing` 404(內容見檔頭)。`tests/fake-codex.mjs` 依提示詞的 `Canvas:` 行出方 / 橫 / 直圖:背景不透明滿版、面板(nine-slice)邊框等寬中段素色、框(hollow)中段透明、其他是透明底實心塊,所以面板的 clean → fit --margin 0 → check --full-bleed → slices 能離線走通。
+- **離線測試的假件**:`tests/fake-slot.mjs`(只聽 127.0.0.1)是假老虎機頁:`/slot/` 把背景、TexturePacker 圖集 frame、Spine 圖集 region、兩個按鈕、橫長面板 ui_panel.png 真的 drawImage 到 1280×720 canvas(截圖看得到),點 (100,100) 後才載入另一張;右上 (1230,40) 的「i」打開說明頁(賠率表 / 規則兩頁,只畫文字);`/adaptive/` 自適應 canvas;`/redirect` 轉到別的主網域;`/noimg/` 沒有圖;`/missing` 404(內容見檔頭)。`tests/fake-codex.mjs` 依提示詞的 `Canvas:` 行出方 / 橫 / 直圖:背景不透明滿版、面板(nine-slice)邊框等寬中段素色、框(hollow)中段透明、其他是透明底實心塊,所以面板的 clean → fit --margin 0 → check --full-bleed → slices 能離線走通。
 
 ## 付費用量累計(`budget.mjs`)
 
-角色動作的張數(M)與角色語音的字元(N)都記在本次派工專屬的累計檔(`$TMPDIR/game-art-kit/<name>/<派工 id>/budget.json`;素材改風格例外,是專案層級的 `art/restyle/budget.json`,見上);每次送出前檢查「累計 + 本次 ≤ 上限」,超過不送(結束碼 6)。manifest 每筆記派工 id 與當時累計值。
+角色動作的張數(M)與角色語音的字元(N)都記在本次派工專屬的累計檔(`$TMPDIR/game-art-kit/<name>/<派工 id>/budget.json`),每次送出前檢查「累計 + 本次 ≤ 上限」,超過不送(結束碼 6)。素材改風格例外:專案層級的 `art/restyle/budget.json`,**不設上限**、只記帳(見上)。manifest 每筆記派工 id 與當時累計值。
 
 ## 遊戲素材介面(`schemas/`)
 

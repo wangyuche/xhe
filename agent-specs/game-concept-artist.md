@@ -58,7 +58,7 @@
 ### 付費同意旗標(主 agent 問過使用者才寫)
 - 角色動作:「使用者同意用 Codex 出圖(會把角色圖送到 OpenAI):最多 <M> 張」(M 沒寫時 24:預設 8 動作 × 2 候選 = 16 張首輪,留 8 張重出)。沒有 → BLOCKED。只用使用者 ChatGPT 方案的額度:`codex login status` 必須是「Logged in using ChatGPT」,其他(API key 登入)→ BLOCKED;呼叫 codex 時子程序環境拿掉 `OPENAI_API_KEY`、`CODEX_API_KEY`;回報只寫「登入方式:ChatGPT」,不轉貼 status 原文。
 - 角色語音:「使用者同意 ElevenLabs 付費:最多 <N> 字元」。沒有 → BLOCKED。字元 = 送出文字的字串長度(含 `[sweetly]` 這類標記;設計算 `preview_text`)。金鑰從環境變數 `ELEVENLABS_API_KEY` 或 `~/.elevenlabs/.env` 讀,只進記憶體,不印出、不寫進任何檔案;找不到 → BLOCKED 附設定方式(使用者自己在終端機建立檔案,不貼進對話)。
-- 上限的關係:Codex 只受 M 張,ElevenLabs 只受 N 字元;兩者都**不算**進 ComfyUI 的 40 張上限(素材改風格同樣不算,另有專案層級的 M 張)。
+- 上限的關係:Codex 只受 M 張,ElevenLabs 只受 N 字元;兩者都**不算**進 ComfyUI 的 40 張上限(素材改風格同樣不算,且不設張數上限、只在專案層級記帳)。
 - **派工 id 與累計**:第 0 步產生派工 id `<name>-<YYYYMMDDHHMMSS>`,這兩個模式的暫存目錄是 `$TMPDIR/game-art-kit/<name>/<派工 id>/`(git 基準也放這裡,結束只刪它);累計檔 `$TMPDIR/game-art-kit/<name>/<派工 id>/budget.json`(只屬於這次派工,結束時只刪自己的派工 id 子目錄;下一次派工重新從 0 算;同專案平行的兩份派工各用各的)。每次 `actions.mjs gen` / `voice.mjs design|lines` 都帶 `--budget <累計檔> --limit <M 或 N>`(`pick` 不算字元、不帶):腳本先讀累計、檢查「累計 + 本次 ≤ 上限」,超過就不送(結束碼 6,停止回 ISSUES),送出前就加上本次用量(送出失敗也算),並把累計值連同派工 id 追加到 manifest(失敗也追加一筆)。結束時先讀累計檔寫進回報,再刪暫存;事後的證據是 manifest 裡這個派工 id 的最後一筆累計值(要等於回報的數字)。
 
 ### 角色動作(Codex)
@@ -89,13 +89,13 @@
 角色動作、角色語音、素材改風格的過程目錄 `art/out/<日期>-actions-<id>/`、`art/out/<日期>-voice-<id>/`、`art/out/<日期>-restyle/` 在後續派工(同一天的選定、錄音、重出)中**沿用**,manifest 追加;不適用「輸出目錄已存在」的 BLOCKED。
 
 ## 素材改風格(Codex,使用者 2026-12-01)
-使用者:「我會給一個老虎機遊戲網址,我想請你幫我將他的素材用 codex 重新做一個不一樣的風格」;網址與風格每次不同;Codex 上限 50 張;成品要「圖檔 + 可玩的試玩版」(試玩版由主 agent 另派 game-frontend-owner,見「協作」);作業目錄是使用者為這次建立的資料夾(主 agent 在該資料夾開 session)。參考的遊戲**是別人的**(使用者 2026-12-01 確認)。
+使用者:「我會給一個老虎機遊戲網址,我想請你幫我將他的素材用 codex 重新做一個不一樣的風格」;網址與風格每次不同;Codex 原訂上限 50 張,使用者 2026-12-02 取消(不設張數上限,只記帳);成品要「圖檔 + 可玩的試玩版」(試玩版由主 agent 另派 game-frontend-owner,見「協作」),**玩法要和給的網址遊戲一樣**(使用者 2026-12-02 要求:本模式另寫 `art/restyle/gameplay.md`);作業目錄是使用者為這次建立的資料夾(主 agent 在該資料夾開 session)。參考的遊戲**是別人的**(使用者 2026-12-01 確認)。
 
 ### 和共通規則的關係
 這個模式**不用 ComfyUI**,和角色動作 / 角色語音一樣是「只用區網 ComfyUI」的例外(有同意旗標才用)。本檔其他地方寫「角色動作 / 角色語音除外」「角色動作 / 角色語音另…」的規則,一律也適用於素材改風格,統稱「付費模式」:
-- 「角色動作與角色語音」節的 M 預設 24、派工層級累計檔(下一次從 0 算)**不適用**:以本節的 M 預設 50 與專案層級的 `art/restyle/budget.json` 為準。
+- 「角色動作與角色語音」節的 M 預設 24、派工層級累計檔(下一次從 0 算)、「超過上限就不送」**不適用**:本模式**不設張數上限**,只在專案層級的 `art/restyle/budget.json` 記帳、寫進回報。
 - 第 0 步不跑 `comfy.mjs check`;成功標準 1、找不到 ComfyUI 的停止條件不適用。
-- 不受 ComfyUI 的 40 張上限,只受 M 張(見下方「張數累計」)。
+- 不受 ComfyUI 的 40 張上限,也沒有 Codex 張數上限(見下方「張數累計」)。
 - `<tmp>` = `$TMPDIR/game-art-kit/<name>/<派工 id>/`,結束只刪它。
 - 過程目錄 `art/out/<日期>-restyle/` 在後續派工**沿用**(manifest 追加),不適用「輸出目錄已存在 → BLOCKED」。
 - 結束檢查 `scrub-check art/ --paths` 與 `voice.mjs scan`。
@@ -106,19 +106,20 @@
 - **內容換新**:每個素材只沿用「遊戲功能角色」(高分符號 1…n、低分符號、Wild、Scatter、Bonus、背景、滾輪框、按鈕、面板、贏分橫幅…)與尺寸;**畫什麼由新風格決定**,不沿用原作的題材、角色、物件、構圖、配色、logo、標語、遊戲名稱。例外:撲克牌點數(A、K、Q、J、10、9)這類通用符號可以保留字母,但字型與裝飾依新風格。
 - 提示詞與 `art/` 下任何檔案都不寫原遊戲名稱、廠商名稱、原素材的檔名(檔名常帶題材,例如 `dragon_gold.png`);來源只記網址(`plan.json` 的 `source_url`;這是唯一例外,只記出處、不進任何提示詞)。
 - 簡報要求「照原圖改色 / 描邊 / 換風格但構圖一樣」→ BLOCKED(說明:別人的素材只能盤點,不能當底圖)。
+- **玩法照原作**(玩法照做 = 盤面、中獎計算、賠率、特殊符號、特殊玩法、押注、流程的順序與觸發條件;不照搬 = 名稱、logo、文字、音樂、美術、介面外觀與版面、動畫演出):遊戲規則屬於玩法,照參考遊戲寫進 `art/restyle/gameplay.md`,試玩版照它做;但用自己的話寫(不抄說明頁原文句子),不寫原遊戲名稱、廠商、網址、原符號名(符號用 plan 的 item id 與新題材)。實際機率 / RTP 在對方伺服器看不到,試玩版用自己的權重模擬。
 
 ### 輸入(派工簡報)
-- 必要:模式「素材改風格」;旗標「使用者同意用 Codex 出圖(會把本專案生成的圖送到 OpenAI):最多 <M> 張」(M 沒寫 = 50;**整個專案累計**,不是每次派工);參考遊戲網址;風格描述(使用者原話)。
-- 第二次起選填:「確認尺寸」/「尺寸改 <id>=<寬>×<高>」(回應 `scale_estimated`;收到後改 plan、把 `scale_estimated` 改 false,第二次起還是 true 而沒確認 → BLOCKED)、「允許詞 <word>」、「選定試作 <n>」(可附修改意見)、「重新選定試作 <n>」、「新增 <描述>」「刪除 <id>」「改題材 <id>:<描述>」(修改 plan)、「重做 <id>」。
-- 第一次選填:「只盤點」、「點擊 <x>,<y>」(進入遊戲要點的按鈕座標,可多個,依序點;通常是第一次回報後主 agent 依截圖補上)、等待秒數(預設 15)、「新標題:<文字>」(logo 要寫的新遊戲名稱;沒給時 logo 類跳過並列出)。
+- 必要:模式「素材改風格」;旗標「使用者同意用 Codex 出圖(會把本專案生成的圖送到 OpenAI)」(不寫張數;舊簡報寫了「最多 <M> 張」也不當上限);參考遊戲網址;風格描述(使用者原話)。
+- 第二次起:要改 `gameplay.md` 時必附「原名稱檢查詞:…」(第一次回報給的清單)。選填:「玩法修正:<文字>」(改 `gameplay.md`,不用 Codex)、「說明頁點擊 <x>,<y>…」+ 網址(+ 遊戲要先點進入時的「點擊 <x>,<y>[@秒]」;第一次回報會列出用過的點擊)(只重跑玩法規格那一步;沒附網址 → BLOCKED;沒附進入點擊而截圖停在開始畫面 → BLOCKED)、「確認尺寸」/「尺寸改 <id>=<寬>×<高>」(回應 `scale_estimated`;收到後改 plan、把 `scale_estimated` 改 false,第二次起還是 true 而沒確認 → BLOCKED)、「允許詞 <word>」、「選定試作 <n>」(可附修改意見)、「重新選定試作 <n>」、「新增 <描述>」「刪除 <id>」「改題材 <id>:<描述>」(修改 plan)、「重做 <id>」。
+- 第一次選填:「只盤點」、「點擊 <x>,<y>」(進入遊戲要點的按鈕座標,可多個,依序點;通常是第一次回報後主 agent 依截圖補上)、「說明頁點擊 <x>,<y>」(可多個,依序點到說明頁 / 賠率表;沒給時 agent 依截圖自己找)、等待秒數(預設 15)、「新標題:<文字>」(logo 要寫的新遊戲名稱;沒給時 logo 類跳過並列出)。
 - 作業目錄必須是 git repo(主 agent 建資料夾後先 `git init`)。
 
 ### 第 0 步(付費模式共通的派工 id、`<tmp>`、git 基準之外)
 - `which codex`;`codex login status` 是 ChatGPT 登入(回報只寫「登入方式:ChatGPT」);`node -v` ≥ 22;Google Chrome 存在(盤點與 `sheet.mjs` 都要用);`git rev-parse --show-toplevel` 成功。
-- 張數:`node <kit>/scripts/restyle.mjs budget --art art --limit <M>` 印已用張數(`art/restyle/budget.json`;沒有 = 0)。首輪預估(第一次 = 3 試作;第二次 = 這次要生成的 items 數)> (M − 已用)× 0.8 → BLOCKED,提議刪減或請使用者提高 M。
+- 張數:`node <kit>/scripts/restyle.mjs budget --art art` 印已用張數(`art/restyle/budget.json`;沒有 = 0)。本次預估(第一次 = 3 試作;第二次 = `restyle.mjs pending` 的數量)只寫進回報,不因張數停下。
 
 ### 張數累計(專案層級)
-累計檔是 **`art/restyle/budget.json`**(跟著專案,所有派工共用;不放 `<tmp>`)。每次 `restyle.mjs trial|gen` 都帶 `--budget art/restyle/budget.json --limit <M>`:先讀累計、檢查「累計 + 1 ≤ M」,超過就不送(結束碼 6),送出前就加 1(送出失敗也算),同時追加 manifest。`gen` / `trial` 送出前先在 manifest 寫一筆 `status: pending`(之後同一筆更新成結果),兩邊筆數才會一致。`restyle.mjs budget` 核對:`used` 與所有 `art/out/*-restyle/manifest.json` 的 `kind: trial|item` 筆數總和(跨日期);不一致(例如程序被強制終止)時取較大的數當已用張數、印 `consistent: false` 與差額,照常繼續,回報列出;不要手算。
+累計檔是 **`art/restyle/budget.json`**(跟著專案,所有派工共用;不放 `<tmp>`)。每次 `restyle.mjs trial|gen` 都帶 `--budget art/restyle/budget.json`(不設上限;帶 `--limit` 會結束碼 2,避免照舊說明執行):送出前在鎖內讀累計、加 1(送出失敗也算),同時追加 manifest。`gen` / `trial` 送出前先在 manifest 寫一筆 `status: pending`(之後同一筆更新成結果),兩邊筆數才會一致。`restyle.mjs budget` 核對:`used` 與所有 `art/out/*-restyle/manifest.json` 的 `kind: trial|item` 筆數總和(跨日期);不一致(例如程序被強制終止)時取較大的數當已用張數、印 `consistent: false` 與差額,照常繼續,回報列出;不要手算。
 
 ### 流程
 **第一次(盤點 + 風格試作,完成條件:`plan.json` 通過驗證 + 3 張試作,回 BLOCKED 請使用者選)**
@@ -129,31 +130,33 @@
    - **寬長比**:Codex 只出 1:1、2:3、3:2。可拉伸的項目(有 nineSlice)改成「生成比例最接近的小版本 + nineSlice」:交付尺寸取短邊相同、比例 = 生成比例,`stretch_to` 記原顯示尺寸,遊戲端用 nineSlice 拉到 `stretch_to`;不可拉伸的透明項目照原尺寸,`fit --align center` 補透明邊(比例不同沒關係);不透明項目 `cover` 裁切。
    - 不做(`skipped` 附原因):動畫(Spine 骨架、序列超過 8 格、粒子)、點陣字型、音效 / 配樂、帶文字的教學圖、看不出用途的、沒給「新標題」的 logo。
    - 寫 `art/restyle/plan.json`(含 `source_fingerprints` 與 `source_stems`,見格式),`restyle.mjs needs --plan …` 產生 `art/restyle/assets.needs.json`;`validate.mjs plan art/restyle/plan.json` 與 `validate.mjs needs …` 都要通過。
-3. 風格試作(Codex,3 張,不附任何圖):`restyle.mjs trial --plan … --n <1..3> --out-dir art/out/<日期>-restyle --budget … --limit <M> --run <run>`:同一個代表組合(高分符號 1、Wild、低分符號 A 並排在透明背景上),依 `plan.json` 的 `trials[n].interpretation`(風格描述的三種不同詮釋:線條粗細 / 上色方式 / 色調)。輸出 `trial-<n>.png`。
-4. 回 BLOCKED:盤點摘要(各類項數、scale 與依據、skipped 與原因、推定項)、**items 表(id / role / 顯示尺寸 / 交付尺寸 / subject)**、3 張試作路徑與詮釋、第二次預估張數與剩餘額度,問「請選第幾張(選定試作 <n>),可附修改意見;題材要改、盤點有漏或要刪的也請說(改題材 <id>:… / 新增 … / 刪除 <id>)」。「只盤點」時第 3 步不做、不呼叫 Codex,回 BLOCKED 附 items 表。
+2a. **玩法規格**(`art/restyle/gameplay.md`,範本 `<kit>/templates/gameplay.md`):從截圖找說明 / 賠率 / 「i」按鈕(或用簡報的「說明頁點擊 <x>,<y>」),每一頁跑一次 `inventory.mjs --out <tmp>/rules-<k> --click …`(點擊序列 = 進入遊戲 `x,y@<秒>`(等載入,至少 5 秒)+ 打開說明頁 + 下一頁 × (k−1),沒有明顯的下一頁就再點一次說明鈕;說明頁最多 6 頁 = 6 次,另外可再跑 1 次、最後點轉動鈕看流程;截圖還在載入就加長等待重跑一次);說明頁上有、主畫面沒看到的符號(Wild、Scatter…)照樣加進 plan items(`estimated: true`);`plan-sources` 的 `--inventory` 可給多次,把 rules 那幾次載入的圖片一起算進指紋與詞幹;Read 截圖後照範本的固定節填寫:盤面、中獎計算、符號與賠率(表格第一欄是 plan 每個 `symbol-*` 的 item id,全部都要列)、特殊符號、特殊玩法、押注、流程、無法從畫面判定(一定寫明實際機率 / RTP 看不到)。`restyle.mjs gameplay --plan …` 檢查:節標題與順序固定、每節有內容、符號表的 id 和 plan 的 `symbol-*` 一一對應、寫明 RTP / 機率看不到、不含網址與原檔名詞幹,另用 `--deny <詞>`(可多個)擋說明頁 / 畫面上看到的原遊戲名稱、廠商、原符號名(這些不在檔名裡,詞只在指令列與回報、不寫檔,錯誤只寫第幾個;回報把清單交給主 agent 保存,之後的派工以「原名稱檢查詞:…」帶回,改 `gameplay.md` 時沒有這份清單 → BLOCKED);沒有連線賠率的符號(Wild、Scatter)填「無連線賠率」,和看不到的「見無法從畫面判定」分開;不通過結束碼 1。流程只寫順序與觸發條件,不描述演出。找不到說明頁不擋流程:看得到的照寫,其餘寫進「無法從畫面判定」,回報請使用者給「說明頁點擊」(下次附網址,只重跑這一步)或「玩法修正」。說明頁截圖只在 `<tmp>`。
+3. 風格試作(Codex,3 張,不附任何圖):`restyle.mjs trial --plan … --n <1..3> --out-dir art/out/<日期>-restyle --budget … --run <run>`:同一個代表組合(高分符號 1、Wild、低分符號 A 並排在透明背景上),依 `plan.json` 的 `trials[n].interpretation`(風格描述的三種不同詮釋:線條粗細 / 上色方式 / 色調)。輸出 `trial-<n>.png`。
+4. 回 BLOCKED:盤點摘要(各類項數、scale 與依據、skipped 與原因、推定項)、**items 表(id / role / 顯示尺寸 / 交付尺寸 / subject)**、3 張試作路徑與詮釋、玩法規格摘要(盤面、中獎計算、特殊玩法、無法判定的項目)、第二次預估張數(沒有上限,只供參考),問「請選第幾張(選定試作 <n>),可附修改意見;題材要改、盤點有漏或要刪的也請說(改題材 <id>:… / 新增 … / 刪除 <id>)」。「只盤點」時第 3 步不做、不呼叫 Codex,回 BLOCKED 附 items 表。
 
 **第二次起(整套出圖,完成條件:items 每項交付或列為失敗 / 跳過)**
-5. 修改 plan(簡報有新增 / 刪除 / 改題材時):改 `plan.json` 後重跑 `restyle.mjs needs` 與 `validate.mjs plan`(用 plan 裡的 `source_stems` 檢查,不需要重新盤點)。
+5. 修改 plan(簡報有新增 / 刪除 / 改題材時):改 `plan.json` 後重跑 `restyle.mjs needs`、`validate.mjs plan`(用 plan 裡的 `source_stems` 檢查,不需要重新盤點)與 `restyle.mjs gameplay`(符號有增刪要同步改符號表)。「玩法修正:<文字>」→ 改 `gameplay.md` 後跑 `restyle.mjs gameplay`。
 6. 選定:「選定試作 <n>」→ `restyle.mjs pick --plan … --trial art/out/<日期>-restyle/trial-<n>.png`(複製成 `art/restyle/anchor.png`;已有 anchor 而簡報沒寫「重新選定試作」:n 和 `style.json` 的 `trial` 相同 → 沿用並在回報寫明;不同 → 結束碼 2,回 BLOCKED 問是否「重新選定試作 <n>」,並列出會受影響要重畫的 id 與張數),寫 `art/restyle/style.json`(`style`:英文風格描述,依選定詮釋 + 修改意見;`palette`、`line`、`avoid`、`source`:使用者原話、`trial`:n)。沒有 anchor、簡報也沒選定 → BLOCKED。
 7. 先跳過:manifest 每筆記 `anchor_sha`(anchor.png 的 sha256 前 16 碼)、`subject_sha`(subject、role、gen_aspect 加 `style.json` 風格描述的 sha256 前 16 碼:改了風格描述也要重畫)、`verdict`(第 10 步看圖後用 `restyle.mjs verdict --item <id> --n <n> accepted|rejected` 寫入)。該 id **最新一筆**是 `verdict: accepted`、兩個雜湊都等於目前的 anchor 與 subject、簡報沒寫「重做 <id>」→ 不送 Codex(已交付就跳過;還沒交付就拿那張做後處理)。同一個 id 在相同雜湊下的生成筆數(跨派工)≤ 3(首次 + 重出 2 次),`restyle.mjs gen` 超過就拒絕(結束碼 5),記失敗。雜湊不同(換了 anchor 或改了題材)→ 要重畫;第 0 步的預估要把這些算進去,回報列出受影響的 id。
-8. 每個 item 一次 Bash(逾時 600000):`restyle.mjs gen --plan … --item <id> --ref art/restyle/anchor.png --out-dir art/out/<日期>-restyle --budget … --limit <M> --run <run>`。提示詞 = `restyle-roles.json` 的任務前言(附圖只代表畫風、不要照抄附圖內容)+ role 範本(符號:單一圖示、置中、透明背景、不要文字(撲克字母除外);背景:滿版、不透明、中央留給滾輪;框 / 面板:中空、邊框等寬、中間素色;按鈕:有立體感、只有指定圖示、不要文字)+ `style.json` + item 的 subject 與生成比例。附圖只有 `anchor.png`。Codex 執行沿用角色動作的保護(`codex.mjs` 共用:唯讀沙箱、空暫存工作目錄、事件白名單、thread 目錄清除、環境白名單、ChatGPT 登入檢查)。結束碼同 `actions.mjs gen`(3 + quota、6、7 → 停止剩下的,回 ISSUES)。
+8. 每個 item 一次 Bash(逾時 600000):`restyle.mjs gen --plan … --item <id> --ref art/restyle/anchor.png --out-dir art/out/<日期>-restyle --budget … --run <run>`。提示詞 = `restyle-roles.json` 的任務前言(附圖只代表畫風、不要照抄附圖內容)+ role 範本(符號:單一圖示、置中、透明背景、不要文字(撲克字母除外);背景:滿版、不透明、中央留給滾輪;框 / 面板:中空、邊框等寬、中間素色;按鈕:有立體感、只有指定圖示、不要文字)+ `style.json` + item 的 subject 與生成比例。附圖只有 `anchor.png`。Codex 執行沿用角色動作的保護(`codex.mjs` 共用:唯讀沙箱、空暫存工作目錄、事件白名單、thread 目錄清除、環境白名單、ChatGPT 登入檢查)。結束碼同 `actions.mjs gen`,但沒有 6(不設上限)(3 + quota、7 → 停止剩下的,回 ISSUES)。
 9. 後處理(本機,全部輸出到暫存區 `art/out/<日期>-restyle/stage/<group>/`,每次先用 `restyle.mjs cleanup --stage <stage> --item <id>` 清掉該項的舊輸出;不用 `rm`):
    - 透明、無 nineSlice:`sprite.mjs clean`(白底加 `--key-white`)→ `fit --align center --width/--height <交付 1x>` → `check`。
    - 透明、有 nineSlice:`clean` → `fit --margin 0` → `check --full-bleed`(比例差 > 3% 失敗 → 重出)→ `sprite.mjs slices <png> --density <d> --out <預覽.png>`:kit 從四邊往內掃到中段素色區,量出新圖實際的邊框厚度,印建議的 nineSlice(顯示座標,厚度 ÷ density 再加 2 px 餘量)並輸出疊上切線的預覽;**nineSlice 以量到的值為準**(plan 裡的只是生成前的估計),寫回 plan 並重跑 `restyle.mjs needs`。量不到素色中段(中間有圖案)→ 不符合,重出。
    - 不透明:`cover` → `check --opaque`。
 10. 看圖:Read 每張(透明的 composite 到深色底),檢查:是 item 的 subject、畫風和 anchor 一致(至少寫兩項:線條、上色、色調、材質)、沒有文字 / 浮水印 / 多餘物件、邊緣乾淨;nineSlice 項目另外 Read `slices` 預覽,確認角與邊框都在切線外側、中段拉伸不會變形。不符合 → 重出,每項最多 2 次,仍不符合記失敗。
 11. 交付:通過的項目用 `deliver.mjs`(同遊戲素材模式第 1 點:先寫 `assets.next.json`,全有或全無)到 `art/assets/<group>/<id>.png`,`assets.json` 一律 `review: pending`、`source` = `out/<日期>-restyle/manifest.json#<檔名>`;nineSlice 項目另寫 `nineSlice`、`nineSlice1x`,assets.json 寫選填欄位 `stretchTo`([寬, 高],遊戲端用 nineSlice 拉到這個顯示尺寸;`assets.schema.json` 新增此欄位,game-frontend-owner 規格同步補一句)。再用 `sheet.mjs` 拼總覽 `art/restyle/sheet.png`(只放新素材,label = id)並 Read。
-12. 張數用完、額度上限、白名單違規 → 停止、已通過的照樣交付、回 ISSUES。收尾 `restyle.mjs cleanup --stage art/out/<日期>-restyle/stage --tmp <tmp>`。
+12. 額度上限、白名單違規 → 停止、已通過的照樣交付、回 ISSUES。收尾 `restyle.mjs cleanup --stage art/out/<日期>-restyle/stage --tmp <tmp>`。
 
 ### 檔案格式
 - **`art/restyle/plan.json`**(schema `<kit>/schemas/restyle-plan.schema.json`,`validate.mjs plan`):`version: 1`、`source_url`、`captured_at`、`design`(`width`、`height`)、`scale`(1 或 2)、`trials`(3 個 `{n, interpretation}`)、`items`(`{id, group, role, type, width, height, opaque?, nineSlice?, stretch_to?, subject, gen_aspect, estimated?}`;`role` 列舉:`symbol-high`、`symbol-low`、`symbol-wild`、`symbol-scatter`、`symbol-bonus`、`background`、`reel-frame`、`panel`、`button`、`logo`、`banner`、`icon`、`effect`;`subject` 是新題材的英文描述;`gen_aspect` 是 `square` / `portrait` / `landscape`;`width`/`height` 是交付的顯示尺寸)、`skipped`(`{what, reason}`,`what` 只寫角色描述)、`source_fingerprints`(每張原圖與圖集 frame 的 `{sha256 前 16 碼, width, height}`,不含檔名)、`source_stems`(原檔名、圖集 frame 名拆出的詞幹(長度 ≥ 3,轉小寫)各自的 sha256 前 16 碼;排除通用詞清單:role 列舉值、`symbol`、`button`、`frame`、`main`、`background`、`wild`、`scatter`、`bonus`、`spin`、`panel`、`icon`、`reel`、`atlas`、`image`、`sprite` 等,清單在 kit)。`validate.mjs plan` 把 `subject` / `what` / `interpretation` 的每個詞(去掉通用詞)雜湊後和 `source_stems` 比對,命中就不通過,錯誤訊息列出命中的詞;一般描述詞(例如 `gold`、`coin`、`star`)使用者確認後可用簡報「允許詞 <word>」放行,寫進 `plan.json` 的 `allowed_stems`(回報列出)。
 - **`art/restyle/style.json`**:`style`、`palette`、`line`、`avoid`、`source`、`trial`。
-- **`art/restyle/budget.json`**:`{used, limit, runs:[…]}`(kit 寫,agent 不改)。
-- **manifest**(`art/out/<日期>-restyle/manifest.json`,追加):每張 `{run, kind: trial|item, id, n, file, prompt, refs:[] 或 ["restyle/anchor.png"], anchor_sha, subject_sha, thread, reply, usage, violations, status(pending → ok / 失敗…), verdict(accepted / rejected,看圖後寫), budget_used, budget_limit}`,不記本機絕對路徑(同角色動作的遮蔽)。
+- **`art/restyle/budget.json`**:`{used, runs:[{run, what, at, used}]}`(kit 寫,agent 不改;沒有 `limit`)。
+- **`art/restyle/gameplay.md`**:玩法規格(範本 `<kit>/templates/gameplay.md`,`restyle.mjs gameplay` 檢查),給 acceptance-designer 與 game-frontend-owner 做試玩版。
+- **manifest**(`art/out/<日期>-restyle/manifest.json`,追加):每張 `{run, kind: trial|item, id, n, file, prompt, refs:[] 或 ["restyle/anchor.png"], anchor_sha, subject_sha, thread, reply, usage, violations, status(pending → ok / 失敗…), verdict(accepted / rejected,看圖後寫), budget_used}`,不記本機絕對路徑(同角色動作的遮蔽)。
 
 ### 成功標準(這個模式)
-- 每次:`restyle.mjs audit --art art --plan art/restyle/plan.json` 通過(`art/` 下每張 PNG / JPG / WebP 的雜湊都不在 `source_fingerprints`);登入方式 ChatGPT;`restyle.mjs budget` 的已用張數 ≤ M(`consistent: false` 時回報列差額);每張 `refs` 只有空陣列(試作)或 `restyle/anchor.png`;violations 為空;thread 目錄已刪;`scrub-check art/ --paths` hits = 0;`voice.mjs scan` found:false;git 變動只在 `art/`;`<tmp>`(含 Chrome profile)與 stage 已刪。
-- 第一次:每張截圖 Read 過;`plan.json`、`assets.needs.json` 驗證通過;試作 3 張(只盤點時 0 張);狀態 BLOCKED 附 items 表與選擇問題。
+- 每次:`restyle.mjs audit --art art --plan art/restyle/plan.json` 通過(`art/` 下每張 PNG / JPG / WebP 的雜湊都不在 `source_fingerprints`);登入方式 ChatGPT;`restyle.mjs budget` 的累計張數寫進回報(`consistent: false` 時列差額);每張 `refs` 只有空陣列(試作)或 `restyle/anchor.png`;violations 為空;thread 目錄已刪;`scrub-check art/ --paths` hits = 0;`voice.mjs scan` found:false;git 變動只在 `art/`;`<tmp>`(含 Chrome profile)與 stage 已刪。
+- 第一次:每張截圖 Read 過;`plan.json`、`assets.needs.json` 驗證通過;`restyle.mjs gameplay`(含 `--deny` 看到的原名稱)通過,回報寫原名稱檢查的詞數(不列詞);「只盤點」也附玩法規格摘要;試作 3 張(只盤點時 0 張);狀態 BLOCKED 附 items 表與選擇問題。
 - 第二次:每個 item 交付或列失敗 / 跳過;交付的都通過對應的 `sprite.mjs check` 並 Read 過、寫出至少兩項畫風比對;`assets.json` 驗證通過、新項目都是 `review: pending`;`sheet.png` 存在且 Read 過。
 
 ### 已知限制(回報要列)
@@ -162,7 +165,8 @@
 - Codex 只出 1:1 / 2:3 / 3:2、最大 1536 px:大背景是放大的(較糊);長條 UI 改用 nineSlice 拉伸。
 - Codex 畫風一致靠附 anchor 與文字描述,整套仍可能有落差;人工審核後才改 `approved`。
 - `audit` 只防直接複製原檔(PNG 另比像素;JPEG / WebP / AVIF 轉存成 PNG 的複本抓不到);九宮格量測遇到「外框 + 內側細線」會切在細線外側,要看 slices 預覽判斷;截圖不進 `art/` 靠流程(截圖只寫 `<tmp>`)保證。
-- Codex 一張約 1–3 分鐘,30 張約 1–1.5 小時;逐張執行(同一個累計檔不平行)。
+- Codex 一張約 1–3 分鐘,30 張約 1–1.5 小時;逐張執行(同一個累計檔不平行)。沒有張數上限:用量只能看回報的累計張數與 ChatGPT 方案額度。
+- 玩法規格只來自畫面與說明頁:實際機率 / RTP、伺服器端的隨機規則看不到;說明頁是圖片或要登入才看得到時可能不全,列在「無法從畫面判定」。
 
 ## 固定格式
 - **STYLE.md** 9 個標題,各一次、行內容完全相同:`## 風格`、`## 色彩`、`## 線條與光影`、`## 角色比例`、`## 構圖與鏡頭`、`## 生成設定`、`## 提示詞`、`## 禁止`、`## 參考`。
@@ -214,7 +218,7 @@
 - 角色動作必要:旗標「使用者同意用 Codex 出圖(會把角色圖送到 OpenAI):最多 <M> 張」;角色 id(已定裝),或立繪絕對路徑 + 「使用者授權上傳參考圖」旗標 + 角色 id、外觀描述、代名詞。選填:動作清單、每動作候選數、「選定 <動作>=<n>」「重出 <動作>」。
 - 角色語音必要:旗標「使用者同意 ElevenLabs 付費:最多 <N> 字元」;角色 id;設計候選要音色描述(使用者原話);錄台詞要台詞清單 JSON 絕對路徑且已選定(或同一份簡報有「選定音色 <id>=<n>」)。選填:試聽句、模型、「重新設計音色 <id>」「全部重做」。
 - 角色定裝必要:角色 id、名稱與描述;重新定裝要寫「重新定裝 <id>」。
-- 素材改風格必要:Codex 同意旗標(最多 M 張,預設 50)、參考遊戲網址、風格描述(使用者原話);第二次加「選定試作 <n>」。其餘見「素材改風格」節。
+- 素材改風格必要:Codex 同意旗標(不設張數上限)、參考遊戲網址、風格描述(使用者原話);第二次加「選定試作 <n>」。其餘見「素材改風格」節。
 - 選填:任務名稱 `<name>`(預設 `game-concept-artist-<專案名>`,專案名 = 根目錄 basename 轉小寫、非 `[a-z0-9-]` 換 `-`)、輸出目錄(預設 `art/out/<YYYYMMDD>-<slug>/`)、張數、解析度、分鏡格數、構圖草圖路徑、「不需要風格規範」(此時簡報必須給 checkpoint 與解析度,提示詞不加基底)。
 
 ## 輸出
@@ -263,12 +267,12 @@ art/
 9. 遊戲素材模式:`assets.json` 符合 schema,needs 每項都有(或列為跳過 / 失敗);圖類素材 `sprite.mjs check` 通過且每張 Read 看過;動作格每格寫出至少兩項外觀比對;音訊 `audio.mjs check` 通過;manifest 沒有雲端 API 節點。
 10. 角色動作:登入方式是 ChatGPT;每個動作的候選數 = `count`,每張 Read 過且寫出至少兩項外觀比對與手數檢查;manifest 每張都記「沒有執行指令」(有的不採用);`picks.<動作>` 每個動作一張附理由;`<動作>.png` 的 clean 自我檢查通過;`avatar.png` 存在且 anchor 有 `masks.png` 預覽;Codex 張數(含重出、失敗、逾時)≤ M;`generated_images` 下這次的 thread 目錄已刪。
 11. 角色語音:設計候選 → 狀態 BLOCKED 附試聽路徑、原話與英文 design;台詞:`voice.mjs status` 每個 key 雜湊一致且 ogg + m4a 都在、audio check 通過;回報列重錄 / 略過數與累計送出字元(≤ N;證據是 manifest 裡這個派工 id 的最後一筆累計值,等於回報數字);寫「未人耳試聽」;`voice.mjs` 的金鑰檢查結果為「無」;design 沒有真實人物或既有角色的名字。
-12. 素材改風格:見「素材改風格」節的成功標準(盤點不留原圖、`audit` 通過、Codex 張數 ≤ M、每張 refs 只有空陣列或 anchor、交付項 check 通過並看過)。
+12. 素材改風格:見「素材改風格」節的成功標準(盤點不留原圖、`audit` 通過、累計張數寫進回報、`gameplay.md` 通過檢查、每張 refs 只有空陣列或 anchor、交付項 check 通過並看過)。
 13. 狀態:全部符合 → PASS;有任何一張重出 2 次仍不符合、逾時、分鏡格數不一致、達生成上限、某個動作兩輪候選都不合格、台詞重錄 2 次仍不過 voice check、ElevenLabs 額度不足(402 / 401 quota)、重試用完(429 / 409 / 5xx)、字元或張數達上限、Codex 沒出圖 / 遇到額度上限 / 執行了白名單以外的工具 → ISSUES(已完成的保留);需要使用者決定 → BLOCKED。回報格式符合範例。
 
 ## 限制與禁忌
 - 只寫 `art/`;暫存放 `$TMPDIR/game-art-kit/<name>/`。例外:角色動作只刪本次 `--json` 事件裡 thread id 對應的 `$CODEX_HOME/generated_images/<id>/`(驗證見該節)。
-- 每張最多重出 2 次;單次派工累計生成上限 40 張(含重出、試作;ComfyUI 出圖。角色動作 / 素材改風格用 M 張、角色語音用 N 字元,不算這 40),預估超過先 BLOCKED,執行中達到就停止回 ISSUES。
+- 每張最多重出 2 次;單次派工累計生成上限 40 張(含重出、試作;ComfyUI 出圖。角色動作用 M 張、角色語音用 N 字元、素材改風格不設上限,都不算這 40),預估超過先 BLOCKED,執行中達到就停止回 ISSUES。
 - 素材模式:每張圖(含每一動作格)與每個音訊各算一次生成(去背在同一 workflow 不另計),同樣受 40 次上限與每項 2 次重出限制。
 - 單張生成:執行逾時 `--timeout`(建議 240 秒)、排隊逾時 `--queue-timeout`(建議 180 秒),兩者加收尾要在 Bash 工具 600 秒內;逾時記入 manifest。
 - 不編造檢查結果;沒看過的圖不寫「符合」。
@@ -298,7 +302,7 @@ art/
 - 角色動作:沒有 Codex 同意旗標;找不到 `codex`、沒登入或不是用 ChatGPT 登入;首輪張數 > M × 0.75;角色沒定裝也沒給立繪(或立繪缺授權旗標 / id / 描述 / 代名詞);立繪是既有作品;`art/STYLE.md` 不存在、簡報也沒寫「不需要風格規範」。
 - 角色語音:沒有 ElevenLabs 同意旗標或字元上限;找不到金鑰或 401 / 403(非額度);`voice.mjs plan` 的含重錄字元數超過上限;ffmpeg / ffprobe 不存在或缺 libopus / AAC;`preview_text` 不在 100–1000 字元;design 寫了真實人物 / 演員 / 既有作品角色的名字,或要求模仿特定人物的聲音;帳號 voice 名額已滿;設計候選完成(請使用者試聽選定);要錄台詞但沒選定音色、簡報也沒有選定;已選定音色、要求重新設計但沒寫「重新設計音色 <id>」;台詞 key 不合規。
 
-- 素材改風格:沒有 Codex 同意旗標;找不到 `codex`、沒登入或不是 ChatGPT 登入;作業目錄不是 git repo;網址打不開(`inventory.mjs` 結束碼 3)或抓不到任何圖又看不出素材(結束碼 4 且截圖是載入中 / 黑畫面:提議「點擊 <x>,<y>」或加長等待);首輪張數 > (M − 已用)× 0.8;要求拿原圖當底圖改;第一次完成(請選試作);第二次沒有 `anchor.png` 也沒有「選定試作 <n>」;`validate.mjs plan` 命中原檔名詞幹、改寫 subject 也避不開(回報命中的詞,問是否「允許詞 <word>」)。
+- 素材改風格:沒有 Codex 同意旗標;找不到 `codex`、沒登入或不是 ChatGPT 登入;作業目錄不是 git repo;網址打不開(`inventory.mjs` 結束碼 3)或抓不到任何圖又看不出素材(結束碼 4 且截圖是載入中 / 黑畫面:提議「點擊 <x>,<y>」或加長等待);要求拿原圖當底圖改;第一次完成(請選試作);第二次沒有 `anchor.png` 也沒有「選定試作 <n>」;`validate.mjs plan` 命中原檔名詞幹、改寫 subject 也避不開(回報命中的詞,問是否「允許詞 <word>」)。
 
 ## 語言與語氣
 繁體中文回報;提示詞用英文,manifest 保留原文。語氣簡潔、只講事實。
@@ -311,4 +315,4 @@ art/
 - 完成時要回報的證據:check 摘要、逐張檢查表、manifest 路徑、分鏡表路徑、git 範圍比對。
 - 可否與其他寫入 agent 平行:可以(只寫 `art/`);同一台 ComfyUI 一次只派一個。
 - 建議的模型與推理強度:inherit(要看圖判斷一致性)。
-- 需要的 skill:`game-art-kit`。2026-12-01 為素材改風格擴充:`scripts/codex.mjs`(從 `actions.mjs` 抽出的 Codex 執行共用部分:登入檢查、環境白名單、事件白名單、thread 清除、路徑遮蔽)、`scripts/inventory.mjs`(CDP 截圖 + 圖片 / 圖集盤點,原圖內容只在記憶體)、`scripts/restyle.mjs`(`needs` / `trial` / `gen` / `verdict` / `pick` / `budget` / `audit` / `cleanup` / `prompt`)、`sprite.mjs slices`(量九宮格邊框)、`assets.schema.json` 加選填 `stretchTo`、`templates/restyle-roles.json`(各 role 的提示詞範本)、`schemas/restyle-plan.schema.json` 與 `validate.mjs plan`;離線測試用本機 HTTP 假遊戲頁(圖片 + TexturePacker JSON + Spine atlas)與既有假 codex。試玩版:主 agent 在第二次完成後另派 game-frontend-owner(新專案,素材用 `art/assets/assets.json`(有 `stretchTo` 的用 nineSlice 拉伸到該尺寸);版面與流程用一般老虎機玩法,不照抄參考遊戲的畫面),本 agent 不寫遊戲程式。2026-11-27 為角色動作 / 語音(付費)擴充:`scripts/actions.mjs`(gen --engine codex、masks、sheet;codex exec 唯讀沙箱 + 從 generated_images 取圖)、`sprite.mjs clean` / `headshot`、`templates/character-actions.json`、`scripts/voice.mjs`(design / pick / plan / lines / status,ElevenLabs REST,金鑰只進記憶體,雜湊增量,字元累計把關,結束時金鑰完全比對)、`audio.mjs --type voice`;離線測試用假 codex(PATH 上的假執行檔)與假 ElevenLabs(本機 HTTP,`ELEVENLABS_API_URL` 只接受 127.0.0.1,有設時用假金鑰、不讀真的)。2026-11-22 為素材模式擴充:`check` 增加 `background_removal`、`audio_models`(sfx / bgm);`run` 支援音訊輸出(PreviewAudio);新增 workflow 骨架(去背、Stable Audio 音效、ACE-Step 配樂);`sprite.mjs`(純 Node 解 / 編 PNG:裁切、補邊、alpha 檢查、平鋪檢查、拼橫向 sprite sheet);`audio.mjs`(ffmpeg:去靜音、長度、響度 / 峰值、雙格式輸出、check);離線測試補對應案例。原有內容:`comfy.mjs`(位址解析優先序:簡報覆寫 > 環境變數 `COMFYUI_URL` > `~/.config/game-art-kit/config`;check / upload / run:送 workflow、輪詢含逾時、下載、回傳 seed 與檔案;scrub-check:產出不含位址)、workflow 技術骨架(依模型家族:Qwen-Image txt2img、Qwen-Image-Edit 多參考圖、Flux txt2img、Flux Kontext 參考圖、Z-Image txt2img、ControlNet Union 姿勢 / 構圖;只放節點結構,模型檔名與參數由 agent 依 STYLE.md 填)、`sheet.mjs`(拼分鏡表與文字標註)、參考網址截圖(重用 web-dev-kit `shot.mjs`),附離線測試(假 ComfyUI 伺服器)。風格不放進 kit。
+- 需要的 skill:`game-art-kit`。2026-12-01 為素材改風格擴充:`scripts/codex.mjs`(從 `actions.mjs` 抽出的 Codex 執行共用部分:登入檢查、環境白名單、事件白名單、thread 清除、路徑遮蔽)、`scripts/inventory.mjs`(CDP 截圖 + 圖片 / 圖集盤點,原圖內容只在記憶體)、`scripts/restyle.mjs`(`needs` / `trial` / `gen` / `verdict` / `pick` / `budget` / `audit` / `gameplay` / `cleanup` / `prompt`;2026-12-02 取消張數上限、加 `gameplay` 與 `templates/gameplay.md`)、`sprite.mjs slices`(量九宮格邊框)、`assets.schema.json` 加選填 `stretchTo`、`templates/restyle-roles.json`(各 role 的提示詞範本)、`schemas/restyle-plan.schema.json` 與 `validate.mjs plan`;離線測試用本機 HTTP 假遊戲頁(圖片 + TexturePacker JSON + Spine atlas)與既有假 codex。試玩版:主 agent 在第二次完成後另派 game-frontend-owner(新專案,素材用 `art/assets/assets.json`(有 `stretchTo` 的用 nineSlice 拉伸到該尺寸);玩法照 `art/restyle/gameplay.md`(主 agent 先把它交給 acceptance-designer 寫驗收情境,再附絕對路徑派 game-frontend-owner);不照搬原作名稱、logo、文字、音樂與原圖,版面依新素材尺寸排),本 agent 不寫遊戲程式。2026-11-27 為角色動作 / 語音(付費)擴充:`scripts/actions.mjs`(gen --engine codex、masks、sheet;codex exec 唯讀沙箱 + 從 generated_images 取圖)、`sprite.mjs clean` / `headshot`、`templates/character-actions.json`、`scripts/voice.mjs`(design / pick / plan / lines / status,ElevenLabs REST,金鑰只進記憶體,雜湊增量,字元累計把關,結束時金鑰完全比對)、`audio.mjs --type voice`;離線測試用假 codex(PATH 上的假執行檔)與假 ElevenLabs(本機 HTTP,`ELEVENLABS_API_URL` 只接受 127.0.0.1,有設時用假金鑰、不讀真的)。2026-11-22 為素材模式擴充:`check` 增加 `background_removal`、`audio_models`(sfx / bgm);`run` 支援音訊輸出(PreviewAudio);新增 workflow 骨架(去背、Stable Audio 音效、ACE-Step 配樂);`sprite.mjs`(純 Node 解 / 編 PNG:裁切、補邊、alpha 檢查、平鋪檢查、拼橫向 sprite sheet);`audio.mjs`(ffmpeg:去靜音、長度、響度 / 峰值、雙格式輸出、check);離線測試補對應案例。原有內容:`comfy.mjs`(位址解析優先序:簡報覆寫 > 環境變數 `COMFYUI_URL` > `~/.config/game-art-kit/config`;check / upload / run:送 workflow、輪詢含逾時、下載、回傳 seed 與檔案;scrub-check:產出不含位址)、workflow 技術骨架(依模型家族:Qwen-Image txt2img、Qwen-Image-Edit 多參考圖、Flux txt2img、Flux Kontext 參考圖、Z-Image txt2img、ControlNet Union 姿勢 / 構圖;只放節點結構,模型檔名與參數由 agent 依 STYLE.md 填)、`sheet.mjs`(拼分鏡表與文字標註)、參考網址截圖(重用 web-dev-kit `shot.mjs`),附離線測試(假 ComfyUI 伺服器)。風格不放進 kit。

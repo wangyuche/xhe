@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // game-art-kit:素材改風格第 1 步「盤點」。只用 Node 22 內建 fetch / WebSocket,透過 CDP 控制本機 Google Chrome headless。
-// 用法:node inventory.mjs <網址> --out <tmp>/inv [--wait 15] [--click x,y]... [--mobile] [--load-timeout 30]
+// 用法:node inventory.mjs <網址> --out <tmp>/inv [--wait 15] [--click x,y[@秒]]... [--mobile] [--load-timeout 30]
 //   - 拋棄式 profile:--user-data-dir=<out>/chrome、--disk-cache-size=1(不用使用者的 profile / cookie),結束時(含錯誤、SIGINT / SIGTERM / SIGHUP)
 //     關 Chrome(整個程序群組)並刪掉 <out>/chrome。
 //   - 兩種視窗各載入一次:桌面 1280×720 與 1920×1080(--mobile:390×844 與 430×932,DPR 3、觸控);
-//     第一個視窗在 5 秒、--wait 的一半、--wait 各截一張 <out>/shot-<n>.png(從導覽開始算);--click x,y 可多個:第一次截圖後依序點(間隔 1 秒),
+//     第一個視窗在 5 秒、--wait 的一半、--wait 各截一張 <out>/shot-<n>.png(從導覽開始算);--click x,y[@秒] 可多個:第一次截圖後依序點(每點完等 @秒,預設 1 秒;例如進入遊戲要載入時 --click 640,600@10),
 //     點完後剩下的截圖時間從點完起算;第二個視窗只記 canvas 尺寸(等 --wait 的一半,至少 3 秒)、不截圖。
 //   - 記主 canvas(面積最大的 <canvas>,含同源 iframe):width / height 屬性、clientWidth / clientHeight、devicePixelRatio;兩個視窗屬性尺寸不同 → adaptive_canvas: true。
 //   - 記每個圖片回應:網址(去掉 query 與 #)、MIME、位元組數、像素寬高(從檔頭讀 PNG / JPEG / WebP / GIF)、sha256、PNG 另有 pixel_sha256(像素雜湊);
@@ -21,7 +21,7 @@ import { decodePng } from './sprite.mjs';
 import { pixelHash } from './stems.mjs';
 
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const USAGE = '用法:node inventory.mjs <網址> --out <目錄> [--wait 15] [--click x,y]... [--mobile] [--load-timeout 30]';
+const USAGE = '用法:node inventory.mjs <網址> --out <目錄> [--wait 15] [--click x,y[@秒]]... [--mobile] [--load-timeout 30]';
 const usage = (m) => { console.error(`錯誤:${m}\n${USAGE}`); process.exit(2); };
 
 // ---------- 參數 ----------
@@ -33,7 +33,7 @@ for (let i = 0; i < argv.length; i++) {
   if (a === '--out') outArg = val();
   else if (a === '--wait') { wait = Number(val()); if (!(Number.isFinite(wait) && wait >= 1 && wait <= 120)) usage('--wait 要是 1–120 秒'); }
   else if (a === '--load-timeout') { loadTimeout = Number(val()); if (!(Number.isFinite(loadTimeout) && loadTimeout >= 1 && loadTimeout <= 120)) usage('--load-timeout 要是 1–120 秒'); }
-  else if (a === '--click') { const m = /^(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/.exec(val()); if (!m) usage('--click 要是 x,y(CSS 像素)'); clicks.push([+m[1], +m[2]]); }
+  else if (a === '--click') { const m = /^(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)(?:@(\d+(?:\.\d+)?))?$/.exec(val()); if (!m) usage('--click 要是 x,y 或 x,y@秒(CSS 像素;@秒 = 點完後等幾秒再點下一個,0.5–60,預設 1)'); const g = m[3] != null ? +m[3] : 1; if (!(g >= 0.5 && g <= 60)) usage('--click 的 @秒 要是 0.5–60'); clicks.push([+m[1], +m[2], g]); }
   else if (a === '--mobile') mobile = true;
   else if (a.startsWith('--')) usage(`未知參數:${a}`);
   else if (!url) url = a;
@@ -104,7 +104,7 @@ async function doFinish(code) {
   process.exit(code);
 }
 class Exit extends Error { constructor(code, m) { super(m); this.exitCode = code; } }
-const hard = setTimeout(async () => { result.errors.push('timeout: 整體逾時'); if (finished) return; await Promise.race([Promise.allSettled(bodyJobs), new Promise(r => setTimeout(r, 5000))]); try { collect(); } catch { /* */ } finish(3); }, (wait * 2 + loadTimeout * 2 + 60 + Math.ceil(clicks.length * 1.5)) * 1000);
+const hard = setTimeout(async () => { result.errors.push('timeout: 整體逾時'); if (finished) return; await Promise.race([Promise.allSettled(bodyJobs), new Promise(r => setTimeout(r, 5000))]); try { collect(); } catch { /* */ } finish(3); }, (wait * 2 + loadTimeout * 2 + 60 + Math.ceil(clicks.reduce((t, c) => t + c[2] + 0.5, 0))) * 1000);
 
 // ---------- 圖檔頭 ----------
 function imageInfo(b) {
@@ -362,7 +362,7 @@ try {
     await shot(++n); result.shots.at(-1).at_ms = Date.now() - t0;
     if (n === 1 && clicks.length) {
       const c0 = Date.now();
-      for (const c of clicks) { await click(c); await sleep(1000); }
+      for (const c of clicks) { await click(c); await sleep(c[2] * 1000); }
       base = Date.now(); shift = times[0]; void c0; // 點完後剩下的截圖時間從點完起算
     }
   }

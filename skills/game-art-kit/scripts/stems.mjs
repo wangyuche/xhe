@@ -56,7 +56,7 @@ export function planSources(inv) {
   const add = (h, w, ht) => { w = w > 0 ? w : 1; ht = ht > 0 ? ht : 1; if (typeof h === 'string' && /^[0-9a-f]{16,}$/.test(h)) { const k = h.slice(0, 16); if (!fp.has(k)) fp.set(k, { sha256: k, width: w, height: ht }); } };
   const names = [];
   const urlWords = (u) => { try { const x = new URL(u); names.push(x.hostname, decodeURIComponent(x.pathname)); } catch { if (u) names.push(String(u)); } };
-  for (const u of [inv?.url, inv?.final_url]) urlWords(u);
+  for (const u of [inv?.url, inv?.final_url, ...(inv?.extra_urls ?? [])]) urlWords(u);
   for (const im of inv?.images ?? []) { add(im.sha256, im.width, im.height); add(im.pixel_sha256, im.width, im.height); urlWords(im.url); for (const a of im.aliases ?? []) urlWords(a); }
   for (const at of inv?.atlases ?? []) {
     urlWords(at.url); if (at.image) urlWords(at.image);
