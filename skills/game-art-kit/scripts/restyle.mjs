@@ -189,10 +189,13 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   // plan 的 item id(symbol.club、ui.bet…)長得像網域,先換掉再比;另擋 IPv4、localhost、*.local(區網位址不進 git)
   const ids = new Set(plan.items.map(i => i.id)), urlScan = scan.replace(/[a-z0-9]+(\.[a-z0-9-]+)+/gi, (m) => ids.has(m) || ids.has(m.replace(/-(\d+|slices)$|\.clean$/, '')) ? 'ITEMID' : m);
   if (/\b\d{1,3}(\.\d{1,3}){3}\b|\blocalhost\b|\b[a-z0-9-]+\.local\b/i.test(urlScan)) errs.push('不寫 IP、localhost 或 .local 位址(區網位址不進 git)');
-  else if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]|\bwww\.[a-z0-9-]+\.|\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|biz|dev|xyz|casino|cc)\b/i.test(urlScan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
-  const hits = stemHits(scan, new Set(plan.source_stems ?? []), [...(plan.allowed_stems ?? []), ...GAMEPLAY_TERMS]);
+  // 網域(大小寫敏感:網域幾乎都小寫,pays.Bet、2.Wild/ 這類句子不算):有路徑的 host.tld/… 不看頂級網域一律擋;沒路徑的看常見頂級網域(含 .bet .vip .games 等博弈站常用)
+  else if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]/i.test(urlScan) || /\bwww\.[a-z0-9-]+\./i.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.[a-z]{2,24}\//.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|biz|dev|xyz|casino|cc|bet|vip|games|game|club|app|fun|me|tv|online|site|win|info)\b/.test(urlScan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
+  // 中日韓字和英數字的交界補空格再分詞(「由LuckyKoi觸發」→ 由 LuckyKoi 觸發)
+  const spaced = scan.replace(/([\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])(?=[A-Za-z0-9])|([A-Za-z0-9])(?=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])/g, '$1$2 ');
+  const hits = stemHits(spaced, new Set(plan.source_stems ?? []), [...(plan.allowed_stems ?? []), ...GAMEPLAY_TERMS]);
   if (hits.length) errs.push(`用了原素材檔名裡的詞 ${hits.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems;註解裡也會檢查)`);
-  const { hits: denied, ignored, checked } = denyHits(scan, deny);
+  const { hits: denied, ignored, checked } = denyHits(spaced, deny);
   if (denied.length) errs.push(`用了 --deny 列的原名稱(第 ${denied.join('、')} 個):改用 item id 或新題材(註解裡也會檢查)`);
   if (errs.length) die(`gameplay.md 不通過:${errs.join(';')}`, 1, { ok: false, file: f, errors: errs });
   return { ok: true, file: f, sections: GAMEPLAY_SECTIONS.length, symbols: plan.items.filter(i => i.role.startsWith('symbol-')).length, deny_checked: checked.length, ...(ignored.length ? { deny_ignored_generic: ignored } : {}) };

@@ -870,6 +870,8 @@ pmod 'p.items.push({id:"symbol.club",group:"symbols",role:"symbol-low",type:"spr
 gp symbol.low-a "Pokemon Riches 的免費遊戲"; o="$(R gameplay --plan "$PL" --deny 'Pokémon Riches' 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '第 1 個' && ok "restyle gameplay --deny:重音拉丁字母去重音後比對(Pokémon = Pokemon)" || bad "gameplay deny 重音" "$o"
 gp symbol.low-a "2.Wild/Scatter 不能互相代替;另見 symbol.wild-2 的說明"; o="$(R gameplay --plan "$PL")" && ok "restyle gameplay:2.Wild/、item id 的衍生檔名(symbol.wild-2)不算網域" || bad "gameplay 網域誤判" "$o"
 gp symbol.low-a "Line bet x20 = total pays.Bet levels 1-10"; sed -i.bak 's#^實際機率 / RTP.*#實際 rtp 與符號分布看不到,試玩版自訂權重。#' "$GPF"; o="$(R gameplay --plan "$PL")" && ok "restyle gameplay:小寫 rtp 也算寫明;pays.Bet 不算網域" || bad "gameplay rtp / pays.Bet" "$o"
+gp symbol.low-a "免費遊戲由LuckyKoi觸發;Dragon符號代替"; o="$(R gameplay --plan "$PL" --deny 'Lucky Koi' 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '第 1 個' && echo "$o" | grep -q 'dragon' && ok "restyle gameplay:中文夾英文(沒空格)的原名稱與原檔名詞也擋" || bad "gameplay 中英夾雜" "$o"
+for d in "詳見 vendor.bet/help" "games.vendor.vip"; do gp symbol.low-a "$d"; o="$(R gameplay --plan "$PL" 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '網域' || { bad "gameplay 網域 $d" "$o"; continue; }; done; ok "restyle gameplay:有路徑的 host.tld/ 一律擋;.bet / .vip 這類頂級網域也擋"
 rm -f "$GPF" "$GPF.bak"
 o="$(R budget --art "$RA" --limit 5 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '已取消' && ok "restyle budget:帶舊的 --limit → 結束碼 2(上限已取消)" || bad "budget --limit" "$o"
 o="$(R cleanup --art "$RA" --stage "$ST" --tmp "$TT/run1")" && [ ! -e "$ST" ] && [ ! -e "$TT/run1" ] && ok "restyle cleanup:stage 整個與 \$TMPDIR/game-art-kit/ 底下的 tmp 刪除" || bad "cleanup 整個" "$o"
