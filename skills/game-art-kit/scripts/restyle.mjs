@@ -117,6 +117,8 @@ export function itemPrompt(plan, style, item) {
 
 // ---------- 玩法規格(art/restyle/gameplay.md,給試玩版照做)----------
 const GAMEPLAY_TEMPLATE = join(dirname(ROLES_FILE), 'gameplay.md');
+// 玩法規格才放行的玩法用詞(說明玩法一定會用到;其他檢查(plan 的 subject、style.json、提示詞)照樣把它們當原檔名詞)
+export const GAMEPLAY_TERMS = ['jackpot', 'ways', 'multiplier', 'respin', 'cascade', 'grand', 'major', 'minor', 'mini', 'line', 'lines', 'payline', 'paylines', 'reel', 'reels', 'free', 'spin', 'spins', 'bet', 'win', 'wins', 'scatter', 'wild', 'bonus', 'feature', 'auto', 'turbo'];
 export const GAMEPLAY_SECTIONS = ['盤面', '中獎計算', '符號與賠率', '特殊符號', '特殊玩法', '押注', '流程', '無法從畫面判定'];
 // --deny 比對:英數詞用 stems.mjs 的 words() 分詞(camelCase、連字號都會切開),每個詞展開所有單數候選(-s / -es / -ies → -y),
 // 候選有交集就算同一個詞,比連續詞序列;多詞名稱連寫成單一個詞(TigerClaw → tigerclaw)也算(只在單一詞內比,不跨詞);
@@ -128,18 +130,18 @@ const noApos = (x) => String(x).replace(/['’ʼ`]/g, '');
 const same = (a, b) => { for (const x of a) if (b.has(x)) return true; return false; };
 export function denyHits(text, deny) {
   const low = String(text).toLowerCase(), toks = words(noApos(text)).map(cands), generic = genericWords();
-  const hits = [], ignored = [];
+  const hits = [], ignored = [], checked = [];
   deny.forEach((d0, i) => {
     const d = String(d0).trim(); if (!d) return;
-    if (/[^\x00-\x7f]/.test(d)) { if (low.includes(d.toLowerCase())) hits.push(i + 1); return; }
+    if (/[^\x00-\x7f]/.test(d)) { checked.push(i + 1); if (low.includes(d.toLowerCase())) hits.push(i + 1); return; }
     const dw = words(noApos(d)); if (!dw.length) return;
     // 只略過「單一個通用詞」(WILD、Scatter);多詞名稱(Wild Bonus)照樣當片語比對
     if (dw.length === 1 && (generic.has(dw[0]) || [...cands(dw[0])].some(c => generic.has(c)))) { ignored.push(i + 1); return; }
-    const dt = dw.map(cands);
+    checked.push(i + 1); const dt = dw.map(cands);
     for (let k = 0; k + dt.length <= toks.length; k++) if (dt.every((c, j) => same(c, toks[k + j]))) { hits.push(i + 1); return; }
     if (dw.length > 1) { const dj = cands(dw.join('')); if (toks.some(t => same(t, dj))) hits.push(i + 1); }
   });
-  return { hits, ignored };
+  return { hits, ignored, checked };
 }
 export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   const plan = loadPlan(planPath), art = artOf(planPath, artArg);
@@ -183,13 +185,16 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
     }
   }
   // 網址:有協定的、// 開頭的、「主機名.網域/路徑」、www. 開頭的、常見頂級網域結尾的主機名(沒寫協定、沒有路徑的網域也擋;1.5x 這類數字不算)
-  if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\/|\bwww\.[a-z0-9-]+\.|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|info|biz|app|dev|xyz|game|games|bet|casino|vip|cc|me|tv|online|site|club|fun)\b/i.test(scan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
-  const hits = stemHits(scan, new Set(plan.source_stems ?? []), plan.allowed_stems ?? []);
+  // plan 的 item id(symbol.club、ui.bet…)長得像網域,先換掉再比;另擋 IPv4、localhost、*.local(區網位址不進 git)
+  const ids = new Set(plan.items.map(i => i.id)), urlScan = scan.replace(/[a-z0-9]+(\.[a-z0-9-]+)+/gi, (m) => ids.has(m) ? 'ITEMID' : m);
+  if (/\b\d{1,3}(\.\d{1,3}){3}\b|\blocalhost\b|\b[a-z0-9-]+\.local\b/i.test(urlScan)) errs.push('不寫 IP、localhost 或 .local 位址(區網位址不進 git)');
+  else if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\/|\bwww\.[a-z0-9-]+\.|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|info|biz|app|dev|xyz|game|games|bet|casino|vip|cc|me|tv|online|site|club|fun)\b/i.test(urlScan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
+  const hits = stemHits(scan, new Set(plan.source_stems ?? []), [...(plan.allowed_stems ?? []), ...GAMEPLAY_TERMS]);
   if (hits.length) errs.push(`用了原素材檔名裡的詞 ${hits.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems;註解裡也會檢查)`);
-  const { hits: denied, ignored } = denyHits(scan, deny);
+  const { hits: denied, ignored, checked } = denyHits(scan, deny);
   if (denied.length) errs.push(`用了 --deny 列的原名稱(第 ${denied.join('、')} 個):改用 item id 或新題材(註解裡也會檢查)`);
   if (errs.length) die(`gameplay.md 不通過:${errs.join(';')}`, 1, { ok: false, file: f, errors: errs });
-  return { ok: true, file: f, sections: GAMEPLAY_SECTIONS.length, symbols: plan.items.filter(i => i.role.startsWith('symbol-')).length, deny_checked: deny.length - ignored.length, ...(ignored.length ? { deny_ignored_generic: ignored } : {}) };
+  return { ok: true, file: f, sections: GAMEPLAY_SECTIONS.length, symbols: plan.items.filter(i => i.role.startsWith('symbol-')).length, deny_checked: checked.length, ...(ignored.length ? { deny_ignored_generic: ignored } : {}) };
 }
 
 // ---------- 專案層級張數累計 ----------
