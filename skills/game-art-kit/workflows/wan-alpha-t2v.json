@@ -1,0 +1,223 @@
+{
+ "1": {
+  "class_type": "UNETLoader",
+  "inputs": {
+   "unet_name": "{{unet}}",
+   "weight_dtype": "default"
+  }
+ },
+ "2": {
+  "class_type": "CLIPLoader",
+  "inputs": {
+   "clip_name": "{{clip}}",
+   "type": "wan",
+   "device": "default"
+  }
+ },
+ "3": {
+  "class_type": "LoraLoaderModelOnly",
+  "inputs": {
+   "model": [
+    "1",
+    0
+   ],
+   "lora_name": "{{lora}}",
+   "strength_model": "{{lora_strength}}"
+  }
+ },
+ "4": {
+  "class_type": "LoraLoaderModelOnly",
+  "inputs": {
+   "model": [
+    "3",
+    0
+   ],
+   "lora_name": "{{alpha_lora}}",
+   "strength_model": 1
+  }
+ },
+ "5": {
+  "class_type": "ModelSamplingSD3",
+  "inputs": {
+   "model": [
+    "4",
+    0
+   ],
+   "shift": "{{shift}}"
+  }
+ },
+ "6": {
+  "class_type": "CLIPTextEncode",
+  "inputs": {
+   "clip": [
+    "2",
+    0
+   ],
+   "text": "{{prompt}}"
+  }
+ },
+ "7": {
+  "class_type": "CLIPTextEncode",
+  "inputs": {
+   "clip": [
+    "2",
+    0
+   ],
+   "text": "{{negative}}"
+  }
+ },
+ "8": {
+  "class_type": "EmptyHunyuanLatentVideo",
+  "inputs": {
+   "width": "{{width}}",
+   "height": "{{height}}",
+   "length": "{{length}}",
+   "batch_size": 1
+  }
+ },
+ "9": {
+  "class_type": "KSampler",
+  "inputs": {
+   "model": [
+    "5",
+    0
+   ],
+   "seed": "{{seed}}",
+   "steps": "{{steps}}",
+   "cfg": "{{cfg}}",
+   "sampler_name": "uni_pc",
+   "scheduler": "simple",
+   "positive": [
+    "6",
+    0
+   ],
+   "negative": [
+    "7",
+    0
+   ],
+   "latent_image": [
+    "8",
+    0
+   ],
+   "denoise": 1
+  }
+ },
+ "10": {
+  "class_type": "VAELoader",
+  "inputs": {
+   "vae_name": "{{vae_rgb}}"
+  }
+ },
+ "11": {
+  "class_type": "VAELoader",
+  "inputs": {
+   "vae_name": "{{vae_alpha}}"
+  }
+ },
+ "12": {
+  "class_type": "VAEDecode",
+  "inputs": {
+   "samples": [
+    "9",
+    0
+   ],
+   "vae": [
+    "10",
+    0
+   ]
+  }
+ },
+ "13": {
+  "class_type": "VAEDecode",
+  "inputs": {
+   "samples": [
+    "9",
+    0
+   ],
+   "vae": [
+    "11",
+    0
+   ]
+  }
+ },
+ "14": {
+  "class_type": "ImageToMask",
+  "inputs": {
+   "image": [
+    "13",
+    0
+   ],
+   "channel": "red"
+  }
+ },
+ "15": {
+  "class_type": "InvertMask",
+  "inputs": {
+   "mask": [
+    "14",
+    0
+   ]
+  }
+ },
+ "16": {
+  "class_type": "JoinImageWithAlpha",
+  "inputs": {
+   "image": [
+    "12",
+    0
+   ],
+   "alpha": [
+    "15",
+    0
+   ]
+  }
+ },
+ "17": {
+  "class_type": "PreviewImage",
+  "inputs": {
+   "images": [
+    "16",
+    0
+   ]
+  }
+ },
+ "_meta": {
+  "title": "Wan-Alpha 文生影片(Wan 2.1 T2V 14B + RGBA LoRA + lightx2v;RGB / alpha 兩個 VAE 解碼 → JoinImageWithAlpha;逐格 RGBA PreviewImage)",
+  "family": "wan-alpha",
+  "params": {
+   "unet": "Wan 2.1 T2V 14B diffusion model(check 的 defaults.wan_alpha_unet)",
+   "clip": "text encoder umt5(defaults.wan_clip)",
+   "lora": "lightx2v T2V 蒸餾 LoRA(defaults.wan_alpha_lightx2v);必填;主機沒有時 check 會把 wan-alpha-t2v 標為不可用",
+   "lora_strength": "lightx2v LoRA 權重(1)",
+   "alpha_lora": "Wan-Alpha RGBA LoRA(defaults.wan_alpha_lora;必填,不可 none)",
+   "vae_rgb": "Wan-Alpha RGB 通道 VAE(defaults.wan_alpha_vae_rgb)",
+   "vae_alpha": "Wan-Alpha alpha 通道 VAE(defaults.wan_alpha_vae_alpha)",
+   "prompt": "正向提示詞(英文;結尾加 `The background of this video is transparent.`)",
+   "negative": "負向提示詞(cfg 1 時幾乎無效)",
+   "width": "寬(16 的倍數;symbol 用 480×480)",
+   "height": "高(16 的倍數)",
+   "length": "格數 = 4k+1(16 fps;33 ≈ 2 秒、81 ≈ 5 秒),上限 81",
+   "seed": "seed",
+   "steps": "steps(LoRA 4)",
+   "cfg": "cfg(LoRA 1)",
+   "shift": "ModelSamplingSD3 shift(5)"
+  },
+  "numeric": [
+   "lora_strength",
+   "width",
+   "height",
+   "length",
+   "seed",
+   "steps",
+   "cfg",
+   "shift"
+  ],
+  "max": {
+   "length": 81
+  },
+  "not_none": [
+   "alpha_lora",
+   "lora"
+  ]
+ }
+}

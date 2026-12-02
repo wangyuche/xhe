@@ -162,6 +162,55 @@ r="$(C run "$K/workflows/wan22-i2v.json" --out "$W/v" --name w --set unet=a --se
 e="$(C run "$K/workflows/wan22-i2v.json" --out "$W/v" --name w2 --download-timeout 0 --set unet=a --set clip=b --set vae=c --set prompt=p --set negative=n --set width=704 --set height=1280 --set length=49 --set seed=1 --set steps=20 --set cfg=5 --set shift=8 --set 'ref=x.png [temp]' 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'download-timeout 要是正數' && ok "run:--download-timeout 不是正數 → 結束碼 2" || bad "--download-timeout 驗證"
 e="$(C run "$K/workflows/wan22-i2v.json" --out "$W/v" --name w4 --set unet=a --set clip=b --set vae=c --set prompt=p --set negative=n --set width=704 --set height=1280 --set length=121 --set seed=1 --set steps=20 --set cfg=5 --set shift=8 --set 'ref=x.png [temp]' 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '上限 97' && ok "wan22-i2v:length 121 超過骨架上限 97 → 結束碼 2" || bad "wan length 上限" "$e"
 e="$(C run "$K/workflows/wan22-i2v.json" --out "$W/v" --name w3 --timeout 400 --queue-timeout 60 --download-timeout 60 --set unet=a --set clip=b --set vae=c --set prompt=p --set negative=n --set width=704 --set height=1280 --set length=49 --set seed=1 --set steps=20 --set cfg=5 --set shift=8 --set 'ref=x.png [temp]' 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '超過 480' && ok "run:三個時限合計 > 480 秒 → 結束碼 2" || bad "時限合計上限" "$e"
+# Wan 2.2 I2V A14B(雙階段)與 Wan-Alpha(文生透明影片)
+echo "$c" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));const w=d.workflows_available,f=d.defaults;const fam=n=>Object.values(d.models).flat().find(x=>x.name===n)?.family;
+const ok=w["wan22-i2v-14b"]===true&&w["wan-alpha-t2v"]===true&&f.wan14b_high_unet==="wan2.2_i2v_high_noise_14B_fp16.safetensors"&&f.wan14b_low_unet==="wan2.2_i2v_low_noise_14B_fp16.safetensors"&&f.wan14b_vae==="wan_2.1_vae.safetensors"
+&&f.wan14b_lightx2v_high==="wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors"&&f.wan14b_lightx2v_low==="wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"
+&&f.wan_alpha_unet==="wan2.1_t2v_14B_fp16.safetensors"&&f.wan_alpha_lora==="wan_alpha_2.1_rgba_lora.safetensors"&&f.wan_alpha_vae_rgb==="wan_alpha_2.1_vae_rgb_channel.safetensors"&&f.wan_alpha_vae_alpha==="wan_alpha_2.1_vae_alpha_channel.safetensors"
+&&/lightx2v_T2V_14B/.test(f.wan_alpha_lightx2v)&&d.video_models.includes(f.wan14b_high_unet)&&d.video_models.includes(f.wan_alpha_unet)&&d.video_models[0]===f.ltx_ckpt
+&&fam("wan2.2_i2v_high_noise_14B_fp16.safetensors")==="wan2.2-i2v-14b"&&fam("wan_alpha_2.1_vae_alpha_channel.safetensors")==="wan-alpha"&&fam("wan2.1_t2v_14B_fp16.safetensors")==="wan2.1"&&fam("wan2.2_ti2v_5B_fp16.safetensors")==="wan2.2-ti2v";process.exit(ok?0:1)' \
+  && ok "check:wan22-i2v-14b(high / low、Wan 2.1 VAE、lightx2v 兩段 LoRA)與 wan-alpha-t2v(T2V 14B、RGBA LoRA、RGB / alpha VAE)偵測與家族" || bad "check wan14b / wan-alpha" "$c"
+echo "$c3" | node -e 'const w=JSON.parse(require("fs").readFileSync(0,"utf8")).workflows_available;process.exit(w["wan22-i2v-14b"]===false&&w["wan-alpha-t2v"]===false?0:1)' \
+  && ok "check:沒有影片模型 → wan22-i2v-14b、wan-alpha-t2v 不可用" || bad "check 無影片 wan14b" "$c3"
+P8=$((PORT - 6600))
+FAKE_WAN14B_NOLORA=1 FAKE_NO_IMAGETOMASK=1 node "$K/tests/fake-comfy.mjs" "$P8" "$W/req8.log" > "$W/fake8.out" 2>&1 & PID2=$!
+for i in $(seq 1 50); do grep -q listening "$W/fake8.out" 2>/dev/null && break; sleep 0.1; done
+if ! grep -q listening "$W/fake8.out"; then bad "第 8 個假 ComfyUI 沒有啟動(埠 $P8)" "$(cat "$W/fake8.out")"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""; else
+c8="$(C check --url "http://127.0.0.1:$P8" 2>&1)"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""
+echo "$c8" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));const w=d.workflows_available,f=d.defaults;process.exit(f.wan14b_lightx2v_high==="none"&&f.wan14b_lightx2v_low==="none"&&w["wan22-i2v-14b"]===false&&w["wan-alpha-t2v"]===false&&!d.video_models.includes(f.wan_alpha_unet)?0:1)' \
+  && ok "check:lightx2v 只有一段 → 兩段都 none、wan22-i2v-14b 不可用;缺 ImageToMask → wan-alpha-t2v 不可用" || bad "check wan14b 缺 LoRA / 缺節點" "$c8"
+fi
+P9=$((PORT - 6500))
+FAKE_WAN22_LIGHTNING=1 FAKE_NO_T2V_LORA=1 node "$K/tests/fake-comfy.mjs" "$P9" "$W/req9.log" > "$W/fake9.out" 2>&1 & PID2=$!
+for i in $(seq 1 50); do grep -q listening "$W/fake9.out" 2>/dev/null && break; sleep 0.1; done
+if ! grep -q listening "$W/fake9.out"; then bad "第 9 個假 ComfyUI 沒有啟動(埠 $P9)" "$(cat "$W/fake9.out")"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""; else
+c9="$(C check --url "http://127.0.0.1:$P9" 2>&1)"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""
+echo "$c9" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));const w=d.workflows_available,f=d.defaults;process.exit(/Lightning.*HIGH/.test(f.wan14b_lightx2v_high)&&/Lightning.*LOW/.test(f.wan14b_lightx2v_low)&&w["wan22-i2v-14b"]===true&&f.wan_alpha_lightx2v==="none"&&w["wan-alpha-t2v"]===false?0:1)' \
+  && ok "check:Lightning 命名的 Wan 2.2 LoRA 也認得;沒有 lightx2v T2V LoRA → wan-alpha-t2v 不可用" || bad "check Lightning / 無 T2V LoRA" "$c9"
+fi
+WB=(--set unet_high=h --set unet_low=l --set clip=c --set vae=v --set lora_strength=1 --set prompt=p --set negative=n --set width=480 --set height=480 --set length=33 --set seed=1 --set 'ref=x.png [temp]')
+r="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name s "${WB[@]}" --set lora_high=lh --set lora_low=ll --set steps=4 --set cfg=1 --set shift=5 --set split=2)" \
+  && [ -s "$W/v14/s-3.png" ] && node -e 'const g=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const ks=Object.values(g).filter(v=>v&&v.class_type==="KSamplerAdvanced");
+const [a,b]=ks;process.exit(ks.length===2&&a.inputs.end_at_step===2&&a.inputs.add_noise==="enable"&&a.inputs.return_with_leftover_noise==="enable"&&b.inputs.start_at_step===2&&b.inputs.add_noise==="disable"&&b.inputs.latent_image[0]===Object.keys(g).find(k=>g[k]===a)&&Object.values(g).filter(v=>v&&v.class_type==="LoraLoaderModelOnly").length===2?0:1)' "$W/v14/workflows/s.json" \
+  && ok "wan22-i2v-14b:兩段 KSamplerAdvanced 依 split 切換(high 留噪聲 → low 接續)、逐格下載" || bad "wan22-i2v-14b 送出" "$r"
+r="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name n "${WB[@]}" --set lora_high=none --set lora_low=none --set steps=20 --set cfg=3.5 --set shift=8 --set split=10)" \
+  && node -e 'const g=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const ms=Object.values(g).filter(v=>v&&v.class_type==="ModelSamplingSD3");process.exit(!Object.values(g).some(v=>v&&v.class_type==="LoraLoaderModelOnly")&&ms.every(m=>g[m.inputs.model[0]].class_type==="UNETLoader")?0:1)' "$W/v14/workflows/n.json" \
+  && ok "wan22-i2v-14b:lora_high / lora_low = none 拿掉兩個 LoRA,ModelSamplingSD3 直接接 UNETLoader" || bad "wan22-i2v-14b lora none" "$r"
+e="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name m "${WB[@]}" --set lora_high=none --set lora_low=none --set steps=4 --set cfg=1 --set shift=5 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '沒填的參數:split' && ok "wan22-i2v-14b:缺 split → 結束碼 2" || bad "wan14b 缺 split" "$e"
+e="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name m "${WB[@]/length=33/length=97}" --set lora_high=none --set lora_low=none --set steps=4 --set cfg=1 --set shift=5 --set split=2 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '上限 81' && ok "wan22-i2v-14b:length 97 超過上限 81 → 結束碼 2" || bad "wan14b length 上限" "$e"
+WA=(--set unet=u --set clip=c --set lora=lx --set lora_strength=1 --set vae_rgb=vr --set vae_alpha=va --set prompt=p --set negative=n --set width=480 --set height=480 --set length=33 --set seed=1 --set steps=4 --set cfg=1 --set shift=5)
+r="$(C run "$K/workflows/wan-alpha-t2v.json" --out "$W/va" --name a "${WA[@]}" --set alpha_lora=al)" \
+  && echo "$r" | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(r.files.length===3&&r.files.every(f=>f.channels===4&&f.width===480)?0:1)' \
+  && node -e 'const g=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const j=Object.values(g).find(v=>v&&v.class_type==="JoinImageWithAlpha");const inv=g[j.inputs.alpha[0]];const m=g[inv.inputs.mask[0]];const dec=g[m.inputs.image[0]];
+process.exit(inv.class_type==="InvertMask"&&m.class_type==="ImageToMask"&&g[dec.inputs.vae[0]].inputs.vae_name==="va"&&g[g[j.inputs.image[0]].inputs.vae[0]].inputs.vae_name==="vr"?0:1)' "$W/va/workflows/a.json" \
+  && ok "wan-alpha-t2v:RGB VAE 解碼 + alpha VAE 解碼 → ImageToMask → InvertMask → JoinImageWithAlpha,逐格下載 RGBA(channels 4)" || bad "wan-alpha-t2v 送出" "$r"
+e="$(C run "$K/workflows/wan-alpha-t2v.json" --out "$W/va" --name b "${WA[@]}" 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '沒填的參數:alpha_lora' && ok "wan-alpha-t2v:缺 alpha_lora → 結束碼 2" || bad "wan-alpha 缺參" "$e"
+e="$(C run "$K/workflows/wan-alpha-t2v.json" --out "$W/va" --name b "${WA[@]}" --set alpha_lora=al --set ref=x 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '不在這個 workflow 裡:ref' && ok "wan-alpha-t2v:文生影片不收 ref → 結束碼 2" || bad "wan-alpha 多參" "$e"
+e="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name c1 "${WB[@]}" --set lora_high=lh --set lora_low=ll --set steps=4 --set cfg=1 --set shift=5 --set split=10 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'split = 10 必須大於' && ok "wan22-i2v-14b:split ≥ steps → 結束碼 2" || bad "wan14b split 範圍" "$e"
+e="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name c2 "${WB[@]}" --set lora_high=none --set lora_low=ll --set steps=4 --set cfg=1 --set shift=5 --set split=2 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '要嘛都填 none' && ok "wan22-i2v-14b:只有一段 LoRA 是 none → 結束碼 2" || bad "wan14b LoRA 成組" "$e"
+e="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name c3 "${WB[@]/length=33/length=81}" --set lora_high=none --set lora_low=none --set steps=20 --set cfg=3.5 --set shift=8 --set split=10 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'length 上限 33' && ok "wan22-i2v-14b:不用 LoRA 時 length > 33 → 結束碼 2" || bad "wan14b 無 LoRA 格數上限" "$e"
+e="$(C run "$K/workflows/wan-alpha-t2v.json" --out "$W/va" --name c4 "${WA[@]}" --set alpha_lora=none 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'alpha_lora 不可為 none' && ok "wan-alpha-t2v:alpha_lora=none → 結束碼 2" || bad "wan-alpha alpha_lora none" "$e"
+e="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name c5 "${WB[@]/length=33/length=81}" --set lora_high=None --set lora_low=NONE --set steps=20 --set cfg=3.5 --set shift=8 --set split=10 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'length 上限 33' && ok "wan22-i2v-14b:None / NONE 也當 none(不分大小寫)" || bad "wan14b none 大小寫" "$e"
 e="$(C run "$K/workflows/qwen-t2i.json" --out "$W/o" --name lim "${QS[@]}" --set width=64 --set height=64 --timeout 240 --queue-timeout 180 2>&1)"; [ $? -eq 0 ] && ok "run:預設時限(240 + 180 + 60 = 480)仍可執行" || bad "預設時限被擋" "$e"
 P4=$((PORT - 8000))
 FAKE_WIN_PATHS=1 node "$K/tests/fake-comfy.mjs" "$P4" "$W/req4.log" > "$W/fake4.out" 2>&1 & PID2=$!

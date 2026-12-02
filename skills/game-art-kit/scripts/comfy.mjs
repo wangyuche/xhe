@@ -128,9 +128,12 @@ function family(name) {
   if (/flux.*redux/.test(n)) return 'flux-redux';
   if (/flux/.test(n)) return 'flux';
   if (/z.?image/.test(n)) return 'z-image';
-  if (/wan2\.?2.*ti2v/.test(n)) return 'wan2.2-ti2v';
+  if (/wan.?alpha/.test(n)) return 'wan-alpha';
+  if (/wan2[._-]?2.*ti2v/.test(n)) return 'wan2.2-ti2v';
+  if (/wan2[._-]?2.*i2v/.test(n)) return 'wan2.2-i2v-14b';
   if (/wan2\.?2.?vae/.test(n)) return 'wan2.2';
   if (/ltx.?2/.test(n)) return 'ltx-2';
+  if (/wan_?2[._]1/.test(n)) return 'wan2.1';
   if (/t5xxl|umt5/.test(n)) return 't5';
   if (/sdxl|(^|[_-])xl([_.-])|pony|illustrious/.test(n)) return 'sdxl';
   if (/sd.?1\.?5|v1-5/.test(n)) return 'sd15';
@@ -167,11 +170,28 @@ async function check() {
     sfx_clip: null,
     bgm_ckpt: pick(models.checkpoints, /ace.?step.?(v)?1[._]5/),
     // 影片:Wan 2.2 TI2V 5B(文生 / 圖生影片同一個模型),text encoder umt5,VAE 用 2.2 專用的
-    wan_ti2v_unet: pick(dm, /wan2\.?2.*ti2v/), wan_clip: pick(te, /umt5/), wan_vae: pick(vae, /wan2\.?2.?vae/),
+    wan_ti2v_unet: pick(dm, /wan2[._-]?2.*ti2v/), wan_clip: pick(te, /umt5/), wan_vae: pick(vae, /wan2[._-]?2.?vae/),
     // LTX-2.3:checkpoint 內含 VAE 與音訊 VAE;文字編碼用 Gemma 3 12B;8 步蒸餾 LoRA
     // dev 版配蒸餾 LoRA;主機只有已蒸餾的 checkpoint 時用它、LoRA 填 none(骨架會拿掉 LoRA 節點)
     ltx_ckpt: null, ltx_te: pick(te, /gemma.?3.?12b/), ltx_distill_lora: null,
+    // Wan 2.2 I2V A14B:high noise / low noise 兩個模型、Wan 2.1 VAE;lightx2v 4 步 LoRA 兩個都在才用,否則 none(骨架拿掉 LoRA 節點)
+    wan14b_high_unet: pick(dm, /^(?=.*wan2[._-]?2)(?=.*i2v)(?=.*14b)(?=.*high)/), wan14b_low_unet: pick(dm, /^(?=.*wan2[._-]?2)(?=.*i2v)(?=.*14b)(?=.*low)/),
+    wan14b_vae: pick(vae, /^wan_2\.1_vae/) ?? pick(vae, /(^|[\\/])wan_?2[._]1_vae/i),
+    wan14b_lightx2v_high: null, wan14b_lightx2v_low: null,
+    // Wan-Alpha(文生透明影片):Wan 2.1 T2V 14B + RGBA LoRA + RGB / alpha 兩個 VAE;lightx2v T2V LoRA 沒有時 none
+    wan_alpha_unet: pick(dm, /wan_?2[._]?1.?t2v.?14b/), wan_alpha_lora: pick(lora, /wan.?alpha.*rgba/),
+    wan_alpha_vae_rgb: pick(vae, /wan.?alpha.*rgb/), wan_alpha_vae_alpha: pick(vae, /wan.?alpha.*alpha.?channel/),
+    // 檔名詞序不固定(lightx2v_T2V_14B…、Wan21_T2V_14B_lightx2v…):只要同時含 lightx2v、t2v、14b
+    wan_alpha_lightx2v: pick(lora, /^(?!.*(wan2[._-]?2|a14b))(?=.*lightx2v)(?=.*t2v)(?=.*14b)/) ?? 'none',   // 要 Wan 2.1 的;排除 Wan 2.2 A14B 的 T2V LoRA
   };
+  {
+    // 詞序不固定(wan2.2_i2v_lightx2v_…_high_noise、Wan2.2-Lightning_I2V-A14B-…_HIGH)
+    const hi = pick(lora, /^(?=.*wan2[._-]?2)(?=.*i2v)(?=.*(lightx2v|lightning))(?=.*high)/);
+    // low 要和 high 同一組(把 high 換成 low 的同名檔),避免混用不同版本
+    const base = (n) => n.toLowerCase().split('/').pop();
+    const lo = hi ? lora.find(x => base(x) === base(hi).replace(/high/g, 'low')) ?? null : null;
+    d.wan14b_lightx2v_high = hi && lo ? hi : 'none'; d.wan14b_lightx2v_low = hi && lo ? lo : 'none';
+  }
   {
     const dev = pick(models.checkpoints, /ltx.?2\.?3.*dev(?!.*distill)/), distilled = pick(models.checkpoints, /ltx.?2\.?3.*distill/), lo = pick(lora, /ltx.?2\.?3.*distill/);
     if (dev && lo) { d.ltx_ckpt = dev; d.ltx_distill_lora = lo; }          // dev + 蒸餾 LoRA(實測組合)
@@ -212,6 +232,13 @@ async function check() {
   workflows['stable-audio-sfx'] = !!(d.sfx_ckpt && d.sfx_clip && ['CheckpointLoaderSimple', 'CLIPLoader', 'ConditioningStableAudio', 'EmptyLatentAudio', 'VAEDecodeAudio', 'PreviewAudio'].every(has));
   const wanOk = !!(d.wan_ti2v_unet && d.wan_clip && d.wan_vae && ['UNETLoader', 'CLIPLoader', 'VAELoader', 'CLIPTextEncode', 'ModelSamplingSD3', 'Wan22ImageToVideoLatent', 'KSampler', 'VAEDecode', 'PreviewImage'].every(has));
   workflows['wan22-i2v'] = wanOk && has('LoadImage') && has('ImageScale');
+  // 只有加速 LoRA(4 步)的時間在時限內;沒有成組 LoRA 時不可用(不用 LoRA 33 格約 290 秒,太貼近 --timeout 300)
+  workflows['wan22-i2v-14b'] = !!(d.wan14b_high_unet && d.wan14b_low_unet && d.wan_clip && d.wan14b_vae && d.wan14b_lightx2v_high !== 'none' && ['UNETLoader', 'CLIPLoader', 'VAELoader', 'ModelSamplingSD3', 'CLIPTextEncode',
+    'LoadImage', 'ImageScale', 'WanImageToVideo', 'KSamplerAdvanced', 'VAEDecode', 'PreviewImage', 'LoraLoaderModelOnly'].every(has));
+  // Wan-Alpha 官方 ComfyUI 範例的 RGBA 存檔是自訂節點(會寫 output/);骨架改用核心節點 ImageToMask → InvertMask → JoinImageWithAlpha 合成,不需要自訂節點
+  // 只驗證過 lightx2v 4 步設定;沒有 T2V LoRA 時不可用(不提供未實測的無 LoRA 參數)
+  workflows['wan-alpha-t2v'] = !!(d.wan_alpha_unet && d.wan_clip && d.wan_alpha_lora && d.wan_alpha_lightx2v !== 'none' && d.wan_alpha_vae_rgb && d.wan_alpha_vae_alpha && ['UNETLoader', 'CLIPLoader', 'LoraLoaderModelOnly',
+    'ModelSamplingSD3', 'CLIPTextEncode', 'EmptyHunyuanLatentVideo', 'KSampler', 'VAELoader', 'VAEDecode', 'ImageToMask', 'InvertMask', 'JoinImageWithAlpha', 'PreviewImage'].every(has));
   workflows['ltx23-i2v'] = !!(d.ltx_ckpt && d.ltx_te && d.ltx_distill_lora && ['CheckpointLoaderSimple', 'LTXAVTextEncoderLoader', ...(d.ltx_distill_lora === 'none' ? [] : ['LoraLoaderModelOnly']), 'CLIPTextEncode', 'LTXVConditioning',
     'LoadImage', 'ImageScale', 'LTXVPreprocess', 'EmptyLTXVLatentVideo', 'LTXVImgToVideoInplace', 'LTXVAudioVAELoader', 'LTXVEmptyLatentAudio', 'LTXVConcatAVLatent',
     'CFGGuider', 'KSamplerSelect', 'ManualSigmas', 'RandomNoise', 'SamplerCustomAdvanced', 'LTXVSeparateAVLatent', 'VAEDecodeTiled', 'PreviewImage'].every(has));
@@ -257,8 +284,8 @@ async function check() {
       bgm: workflows['ace-step-bgm'] ? [d.bgm_ckpt] : [],
       tts: [workflows['qwen3-tts-design'] && 'qwen3-tts-design', workflows['qwen3-tts'] && 'qwen3-tts'].filter(Boolean),
     },
-    // 影片骨架(只有圖生影片):ltx23-i2v 優先(5 秒約 110 秒),wan22-i2v 備援(5 秒約 340 秒)
-    video_models: [workflows['ltx23-i2v'] && d.ltx_ckpt, workflows['wan22-i2v'] && d.wan_ti2v_unet].filter(Boolean),
+    // 影片骨架:ltx23-i2v(快)、wan22-i2v-14b(大動作不變形)、wan22-i2v(備援)是圖生影片;wan-alpha-t2v 是文生透明影片
+    video_models: [workflows['ltx23-i2v'] && d.ltx_ckpt, workflows['wan22-i2v-14b'] && d.wan14b_high_unet, workflows['wan22-i2v'] && d.wan_ti2v_unet, workflows['wan-alpha-t2v'] && d.wan_alpha_unet].filter(Boolean),
     workflows_available: workflows,
     defaults: d,
   };
@@ -301,6 +328,22 @@ function fill(skel, sets) {
     const mx = _meta?.max?.[k];
     if (mx !== undefined && x > mx) die(`${k} = ${x} 超過這個骨架的上限 ${mx}(見骨架 _meta.params 的說明)`, 2);
   }
+  // 骨架宣告的參數組合限制(值不合理時會靜默出壞圖,所以先擋):
+  // not_none:不可填 none(必填 LoRA);same_none:成組參數要嘛都 none、要嘛都有;
+  // between:{k: [下限參數或數字, 上限參數或數字]},下限 < 值 < 上限;max_if_none:{lora: {k: 上限}},該 LoRA 是 none 時 k 的上限
+  const num = (x) => typeof x === 'number' ? x : Number(vals[x]);
+  const isNone = (v) => String(v).toLowerCase() === 'none';   // 和下面拿掉 LoRA 節點的判斷一致(不分大小寫)
+  for (const k of _meta?.not_none ?? []) if (k in vals && isNone(vals[k])) die(`${k} 不可為 none(這個骨架必須用它,見 _meta.params)`, 2);
+  for (const g of _meta?.same_none ?? []) {
+    const n = g.filter(k => k in vals && isNone(vals[k])).length;
+    if (n && n < g.filter(k => k in vals).length) die(`${g.join(' / ')} 要嘛都填 none、要嘛都填 LoRA`, 2);
+  }
+  for (const [k, [lo, hi]] of Object.entries(_meta?.between ?? {})) if (k in vals) {
+    const x = Number(vals[k]), a = num(lo), b = num(hi);
+    if (Number.isFinite(a) && Number.isFinite(b) && !(x > a && x < b)) die(`${k} = ${x} 必須大於 ${lo}(${a})且小於 ${hi}(${b})`, 2);
+  }
+  for (const [lk, lim] of Object.entries(_meta?.max_if_none ?? {})) if (lk in vals && isNone(vals[lk]))
+    for (const [k, mx] of Object.entries(lim)) if (k in vals && Number(vals[k]) > mx) die(`${lk} = none(不用加速 LoRA)時 ${k} 上限 ${mx},否則會逾時;現在是 ${vals[k]}`, 2);
   const missing = new Set(), used = new Set();
   const walk = (v) => {
     if (typeof v === 'string') {
