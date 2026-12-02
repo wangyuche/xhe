@@ -159,7 +159,7 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   const raw = readFileSync(f, 'utf8'), errs = [];
   const text = raw.replace(/<!--[\s\S]*?-->/g, '').replace(/^```[\s\S]*?^```[^\n]*$/gm, ''); // 註解與 ``` 區塊不算「內容」(只用在節是否空白、結構;區塊裡的 ## 不當節標題)
   // 網址 / 詞幹 / --deny 檢查整份原文(註解也會進 git),只扣掉和範本一字不差的範本註解(範本自己的 Ways、Jackpot 等詞不算)
-  const tplComments = new Set(readFileSync(GAMEPLAY_TEMPLATE, 'utf8').match(/<!--[\s\S]*?-->/g) ?? []);
+  const tplComments = new Set([...(readFileSync(GAMEPLAY_TEMPLATE, 'utf8').match(/<!--[\s\S]*?-->/g) ?? []), ...readJson(join(dirname(GAMEPLAY_TEMPLATE), 'gameplay.legacy-comments.json'), 'gameplay.legacy-comments.json').comments]); // 舊版範本的註解也算(從舊範本複製的檔案不會因範本改字而失敗)
   const scan = raw.replace(/<!--[\s\S]*?-->/g, (c) => tplComments.has(c) ? c.replace(/[^\n]/g, '') : c); // 範本註解換成同樣行數的空行,行號和原檔一致
   const firstLine = text.split('\n').find(l => l.trim());
   if (firstLine?.trim() !== '# 玩法規格') errs.push('第一行(註解以外的第一個非空行)要是「# 玩法規格」');
@@ -204,16 +204,16 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   // 錯誤訊息只列行號,不回顯命中的文字(可能是原廠商網域);見下方
   const AMBIG = 'bet|vip|games|game|club|app|fun|me|tv|online|site|win|info|ai|in|id|my|us|ca|io';
   const COMMON = 'com|net|org|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|biz|dev|xyz|casino|cc|gg|ph|vn|ru|th|br|mx|au|nz|fr|es|it|pt|nl|se|ch|pl|tr|ua|cz';
-  // 命中只回報行號與種類,不回顯內容(可能是原廠商網域)。「大寫詞.大寫詞」且沒有路徑(Max.Bet)可能是句點後少空格的句子,另外提示;其他一律要刪掉
+  // 命中只回報行號與種類,不回顯內容(可能是原廠商網域)。玩法常用字.Bet / Win…(Max.Bet)可能是句點後少空格的句子,另外提示;其他一律要刪掉
   const lineOf = (idx) => urlScan.slice(0, idx).split('\n').length;
   const domHits = [], sentenceHits = [];
+  // 句子:前面是玩法常用英文字、後面是 Bet / Win / In / Me / My / Us / Id(Max.Bet、Total.Win、Line.Bet,後面可接 / 或空白);Vendor.Bet 這類前面是其他字的一律當網域
+  const SENT = /^(max|min|total|line|each|per|any|all|free|big|mega|bonus|wild|scatter|spin|auto|the|your|to|and|or)\.(Bet|Win|In|Me|My|Us|Id)(\/|$)/i, isSentence = (x) => SENT.test(String(x).trim()) && /\.[A-Z]/.test(x);
   for (const re of [/https?:\/\/[^\s)）」]*/gi, /(?:^|[\s(（「'"])(\/\/[\w-][^\s)）」]*)/gi, /\bwww\.[a-z0-9-]+\.[^\s)）」]*/gi, /\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\/[^\s)）」]*/gi, new RegExp(`\\b[a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*\\.(?:${COMMON})\\b`, 'gi')])
-    for (const m of urlScan.matchAll(re)) domHits.push(lineOf(m.index + (m[1] != null ? m[0].length - m[1].length : 0))); // // 那條的前綴(換行 / 括號)不算
+    for (const m of urlScan.matchAll(re)) { const at = m.index + (m[1] != null ? m[0].length - m[1].length : 0); (isSentence(m[0]) ? sentenceHits : domHits).push(lineOf(at)); } // // 那條的前綴(換行 / 括號)不算;Max.Bet/總注 這類句子另外提示
   for (const m of urlScan.matchAll(new RegExp(`\\b([a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*)\\.(${AMBIG})\\b(?!\\/)`, 'gi'))) {
     if (/^[a-z0-9.-]+$/.test(m[1]) && /^[A-Z]/.test(m[2])) continue; // pays.Bet:句子
-    // 只有「大寫詞.Bet / Win / In / Me / My / Us」這類常見英文字才可能是句子;Vendor.Games、Casino.Vip 一律當網域
-    // 前後都是玩法常用英文字(Max.Bet、Total.Win、Line.Bet)才可能是句子;Vendor.Bet 這類前面是其他字的一律當網域
-    (/^(max|min|total|line|each|per|any|all|free|big|mega|bonus|wild|scatter|spin|auto|the|your|to|and|or)$/i.test(m[1]) && /^(Bet|Win|In|Me|My|Us|Id)$/.test(m[2]) ? sentenceHits : domHits).push(lineOf(m.index));
+    (isSentence(m[0]) ? sentenceHits : domHits).push(lineOf(m.index));
   }
   const fmt = (a) => [...new Set(a)].sort((x, y) => x - y).join('、');
   if (/\b\d{1,3}(\.\d{1,3}){3}\b|\blocalhost\b|\b[a-z0-9-]+\.local\b/i.test(urlScan)) errs.push('不寫 IP、localhost 或 .local 位址(區網位址不進 git)');
@@ -237,6 +237,8 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
 //   box 是相對遊戲畫面(canvas 可見區域,扣掉黑邊)的比例(0–1,左上為原點);z 省略 = 0;id 是 plan 的 item id,或沒有素材、由程式畫的區域 area.<名稱>(area.reels、area.balance、area.win、area.bet…)。
 //   不收任何自由文字(只有 id、box、z),原名稱與網址寫不進來。
 export const LAYOUT_REQUIRED_ROLES = ['background', 'reel-frame', 'button', 'panel', 'logo'];
+// area.* 只收固定名稱(自由命名可能寫進原名稱);要更多就加在這裡
+export const LAYOUT_AREAS = ['reels', 'balance', 'win', 'bet', 'total-bet', 'lines', 'message', 'jackpot', 'free-spins', 'multiplier', 'menu', 'info', 'autoplay', 'turbo', 'title', 'paytable'];
 export function layoutCheck(planPath, { file, art: artArg } = {}) {
   const plan = loadPlan(planPath), art = artOf(planPath, artArg);
   const f = resolve(file ?? join(art, 'restyle', 'layout.json'));
@@ -244,19 +246,19 @@ export function layoutCheck(planPath, { file, art: artArg } = {}) {
   const L = readJson(f, 'layout.json'), errs = [];
   const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
   if (!isObj(L) || L.version !== 1) errs.push('version 要是 1');
-  for (const k of Object.keys(isObj(L) ? L : {})) if (!['version', 'layouts', 'offscreen'].includes(k)) errs.push(`不認得的欄位 ${k}(只收 version、layouts、offscreen)`);
+  if (Object.keys(isObj(L) ? L : {}).some(k => !['version', 'layouts', 'offscreen'].includes(k))) errs.push('有不認得的頂層欄位(只收 version、layouts、offscreen)');
   // offscreen:只在彈出畫面(賠率表、免費遊戲結算、說明頁)出現、主畫面量不到框的 item id;不要求框
   const off = L?.offscreen == null ? [] : Array.isArray(L.offscreen) ? L.offscreen : (errs.push('offscreen 要是 item id 陣列'), []);
-  for (const id of off) if (typeof id !== 'string' || !plan.items.some(i => i.id === id)) errs.push(`offscreen 的 ${id} 不是 plan 的 item id`);
+  off.forEach((id, k) => { if (typeof id !== 'string' || !plan.items.some(i => i.id === id)) errs.push(`offscreen 第 ${k + 1} 個不是 plan 的 item id`); });
   if (new Set(off).size !== off.length) errs.push('offscreen 的 id 重複');
   const layouts = Array.isArray(L?.layouts) ? L.layouts : (errs.push('layouts 要是陣列'), []);
   const want = plan.design && plan.design.width >= plan.design.height ? 'landscape' : 'portrait';
   if (layouts.length !== 1) errs.push(`layouts 只放一個(${want},design = plan.design ${plan.design?.width}×${plan.design?.height});另一個方向前端顯示旋轉提示`);
   const itemIds = new Set(plan.items.map(i => i.id));
   layouts.forEach((l, li) => {
-    const where = `layouts[${li}]${l?.name ? `(${l.name})` : ''}`;
+    const where = `layouts[${li}]`; // 不回顯使用者寫的字串(name、未知欄位、錯的 id),只寫位置
     if (!isObj(l)) { errs.push(`${where} 要是物件`); return; }
-    for (const k of Object.keys(l)) if (!['name', 'design', 'elements'].includes(k)) errs.push(`${where}: 不認得的欄位 ${k}`);
+    if (Object.keys(l).some(k => !['name', 'design', 'elements'].includes(k))) errs.push(`${where}: 有不認得的欄位(只收 name、design、elements)`);
     if (!['landscape', 'portrait'].includes(l.name)) errs.push(`${where}: name 要是 landscape 或 portrait`);
     const d = l.design;
     if (!isObj(d) || !Number.isInteger(d.width) || !Number.isInteger(d.height) || d.width < 1 || d.height < 1 || Object.keys(d).some(k => !['width', 'height'].includes(k))) errs.push(`${where}: design 要是 {width, height} 正整數`);
@@ -264,10 +266,10 @@ export function layoutCheck(planPath, { file, art: artArg } = {}) {
     const els = Array.isArray(l.elements) ? l.elements : (errs.push(`${where}: elements 要是陣列`), []);
     const seen = new Set();
     els.forEach((e, ei) => {
-      const w2 = `${where}.elements[${ei}]${e?.id ? `(${e.id})` : ''}`;
+      const w2 = `${where}.elements[${ei}]${typeof e?.id === 'string' && (itemIds.has(e.id) || LAYOUT_AREAS.some(n => e.id === `area.${n}`)) ? `(${e.id})` : ''}`;
       if (!isObj(e)) { errs.push(`${w2} 要是物件`); return; }
-      for (const k of Object.keys(e)) if (!['id', 'box', 'z'].includes(k)) errs.push(`${w2}: 不認得的欄位 ${k}(只收 id、box、z,不寫說明文字)`);
-      if (typeof e.id !== 'string' || !(itemIds.has(e.id) || /^area\.[a-z0-9-]+$/.test(e.id))) errs.push(`${w2}: id 要是 plan 的 item id 或 area.<名稱>(小寫英數與 -)`);
+      if (Object.keys(e).some(k => !['id', 'box', 'z'].includes(k))) errs.push(`${w2}: 有不認得的欄位(只收 id、box、z,不寫說明文字)`);
+      if (typeof e.id !== 'string' || !(itemIds.has(e.id) || LAYOUT_AREAS.some(n => e.id === `area.${n}`))) errs.push(`${w2}: id 要是 plan 的 item id 或 area.<${LAYOUT_AREAS.join(' / ')}>`);
       else if (seen.has(e.id)) errs.push(`${w2}: id 重複`); else seen.add(e.id);
       const b = e.box, eps = 0; // 前端也是嚴格 0–1;量到超出一點就夾回邊界
       if (!Array.isArray(b) || b.length !== 4 || b.some(v => typeof v !== 'number' || !Number.isFinite(v))) errs.push(`${w2}: box 要是 [x, y, w, h] 四個數字(相對 design 的比例)`);
@@ -276,7 +278,7 @@ export function layoutCheck(planPath, { file, art: artArg } = {}) {
     });
     // 主要元件都要有位置:滾輪區(reel-frame 素材或 area.reels)、plan 裡背景 / 框 / 按鈕 / 面板 / logo 每一項
     if (!plan.items.some(i => i.role === 'reel-frame' && seen.has(i.id)) && !seen.has('area.reels')) errs.push(`${where}: 要有滾輪區(reel-frame 素材或 area.reels)`);
-    for (const id of off) if (seen.has(id)) errs.push(`${where}: ${id} 同時在 elements 與 offscreen`);
+    for (const id of off) if (seen.has(id) && itemIds.has(id)) errs.push(`${where}: ${id} 同時在 elements 與 offscreen`);
     const miss = plan.items.filter(i => LAYOUT_REQUIRED_ROLES.includes(i.role) && !seen.has(i.id) && !off.includes(i.id)).map(i => i.id);
     if (miss.length) errs.push(`${where}: 少了這些元件的位置:${miss.join(', ')}(只在彈出畫面出現的列進 offscreen,不要從 plan 刪掉)`);
   });
