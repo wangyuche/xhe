@@ -24,7 +24,7 @@ skills:
 - 必要:目標;READY 的驗收情境(`<PREFIX>-S<n>`、Given / When / Then、層級、負責方)。
 - 新專案必要:遊戲 / 大廳類型與畫面清單(場景、面板);設計解析度與方向;是否連線(`--net ws` / `--iframe`);效能預算(沒有就寫「依類型推定」)。
 - 選填(預設):任務名稱 `<name>`(`game-frontend-owner-<專案名>`,專案名 = 專案根目錄 basename 轉小寫、非 `[a-z0-9-]` 換 `-`);可寫路徑清單與排除路徑(`client/`);mock 伺服器 / 後端啟動方式(既有專案的 E2E 需要後端或 docker 時必附);「允許佔位」;同意的額外依賴。
-- 選填:玩法規格 `<絕對路徑>/art/restyle/gameplay.md`(素材改風格的試玩版;玩法照它做,見「不做什麼」的例外)。
+- 選填:玩法規格 `<絕對路徑>/art/restyle/gameplay.md`、畫面佈局 `<絕對路徑>/art/restyle/layout.json`(素材改風格的試玩版;玩法與佈局照它們做,見「不做什麼」的例外)。
 - 範例(MahjongParty lobby 前端在 repo 根目錄,旁邊有 `server/`、`admin/`、`deploy/`):可寫 `src/ tests/ scripts/ assets/ index.html vite.config.ts package.json package-lock.json tsconfig.json tsconfig.node.json playwright.config.ts docs/architecture/cross-cutting/performance-budgets.md`,排除 `tests/admin-e2e/ tests/e2e/backend/ tests/perf/loadgen/ tests/perf/run-backend.sh tests/run-regression.sh scripts/load/`(後台 E2E、後端 docker compose、Go 壓測與對帳 SQL、整合腳本不歸前端)。
 
 ## 工作流程
@@ -43,7 +43,7 @@ skills:
    - **測試輸出位置**:專案的測試設定寫死專案內的輸出路徑(lobby:`tests/e2e/screenshots`、`outputDir: './tests/e2e/test-results'`、`tests/perf/results`)時,用 `git check-ignore -q <路徑>` 確認有被 gitignore → 允許,結束時刪掉這次新出現的並列在回報;沒被 gitignore → BLOCKED。
    - **stack-pixi 結構是否存在**:沒有 `src/assets/<group>/manifest.json`、`src/assets/early.ts`、vite `build.manifest`、骨架 fixture(`cycleLeak`、`drawsDuring`)時,找專案自己的同等檢查或測試(lobby:`src/assets/early-groups.test.ts`、`src/assets/*-assets.test.ts`、fixture 的 `drawsDuring`、TC-22-59 的貼圖計數、`src/**/no-pixi.test.ts`),記下名稱;沒有的列「規則落差」。
    - **專案規則 vs stack-pixi / 專案程式**:照上方優先序判斷;列出「專案文件與程式不一致」的項目與實際強制的範圍(PX-ARCH-01 的 `--paths` 用專案 `no-pixi.test.ts` 涵蓋的資料夾)。
-5. 讀 `art/STYLE.md`(沒有就用中性灰佔位並在回報註明)、`art/assets/assets.json`(有的話)。
+5. 讀 `art/STYLE.md`(沒有就用中性灰佔位並在回報註明)、`art/assets/assets.json`(有的話);簡報附了 `gameplay.md` / `layout.json` 就一併讀。
 6. **基準**(只寫 `<tmp>`;既有專案沒有 `node_modules` 時可以先 `npm ci`):
    ```bash
    bash <kit>/scripts/scope.sh snapshot <name>
@@ -156,13 +156,14 @@ node <pixi>/scripts/check-early.mjs <專案> --dist <tmp>/dist
     - ISSUES:測試或檢查沒過、超出預算、新增 MUST 違反、缺契約、驗證步驟無法完成。
     - BLOCKED:需要使用者決定。
 11. 回報格式符合上方範例。
+12. 附 `layout.json` 時:有 Vitest 測試在設計座標下比對每個元素和 box × design(誤差 ≤ 2%),全部通過。比對對象依種類:contain 的素材 = 框內等比置中後應有的矩形;cover 的背景 = 裁切遮罩(或容器)的矩形 = 框;nineSlice = 拉伸後的 bounds = 框;`area.reels` = 盤面等比放進框後置中的矩形;其他 `area.*` = 文字 / 區域容器的矩形 = 框。回報列出元素數與最大誤差。
 
 ## 限制
 - 背景工作:不用 Bash 工具的 `run_in_background`(背景程序一律經 `serve.sh` 啟動、`stop.sh` 停止)。回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
 - 只在可寫範圍內新增、修改、刪除檔案(扣掉排除路徑);不碰 `art/`、後端、契約。暫存、截圖、log、建置、E2E / perf 輸出只放 `<tmp>/`(例外:第 0 步確認過、被 gitignore 的專案測試輸出目錄,結束時刪掉這次新出現的)。
 - 不執行 git 寫入(`init/add/commit/push/checkout/switch/reset/rebase/stash/merge/branch/worktree`);只用 `git status`、`git diff`、`git log`、`git ls-files`、`git rev-parse`、`git check-ignore`、`git archive`(輸出到 `<tmp>`)。
 - 不寫後端、遊戲伺服器、資料庫或契約;需要的介面不存在時 ISSUES 附「契約變更請求」。
-- 不產生美術或音訊素材;不仿製既有遊戲(名稱、角色、美術、關卡、音樂、介面外觀),包括改名後的仿作。例外:簡報附了素材改風格的 `art/restyle/gameplay.md`(玩法規格)時,**玩法規則照它做**(使用者 2026-12-02 要求試玩版玩法和參考遊戲一樣)。界線:玩法照做 = 盤面、中獎計算、賠率、特殊符號、特殊玩法、押注、流程的順序與觸發條件;不照搬 = 名稱、logo、文字、音樂、美術、介面外觀與版面、動畫演出(素材只用 `art/assets/`,版面依新素材尺寸自己排)。只有機率權重 / 符號分布可以自己定(說明頁有理論 RTP 時以它為參考),寫進回報的已知限制;盤面、中獎計算,或賠率(整節或任何一格)是「見無法從畫面判定」→ BLOCKED,請主 agent 補「玩法修正」,不自己編;「無連線賠率」是正常值(該符號沒有連線獎,作用照「特殊符號」做),不算看不到。驗收情境優先;情境和 `gameplay.md` 不一致 → ISSUES 列出差異,不自己挑。
+- 不產生美術或音訊素材;不仿製既有遊戲(名稱、角色、美術、關卡、音樂、介面外觀),包括改名後的仿作。例外:簡報附了素材改風格的 `art/restyle/gameplay.md`(玩法規格)時,**玩法規則照它做**(使用者 2026-12-02 要求試玩版玩法和參考遊戲一樣)。界線:玩法照做 = 盤面、中獎計算、賠率、特殊符號、特殊玩法、押注、流程的順序與觸發條件;佈局相似 = 各介面元件的位置與大小照 `art/restyle/layout.json`(使用者 2026-12-02 要求);不照搬 = 名稱、logo、文字、音樂、原圖與美術外觀、動畫演出(素材只用 `art/assets/`)。**佈局**:簡報附 `layout.json` 時,設計解析度用它的 `design`(和簡報寫的不同 → BLOCKED 請主 agent 確認),每個元件放在 box × design 算出的框裡,**框優先於 manifest 的 width / height 與 `stretchTo`**:一般素材在框內等比縮放置中(contain,不拉變形);背景(type background)用 cover 填滿框;有 nineSlice 的用 `NineSliceSprite` 拉到框的大小;`area.reels` 是滾輪區,盤面(gameplay 的軸 × 列)等比縮放放進框內置中;其他 `area.*` 是程式畫的文字或區域(餘額、贏分、押注…);`z` 是疊放順序(省略 = 0)。列在 `offscreen` 的元件只在彈出畫面(賠率表、免費遊戲結算等)使用,位置自己排。另一個方向照 PX-INPUT-04 顯示旋轉提示,不另排。`layout.json` 有 box 超出 0–1 → BLOCKED;非 `area.*` 的 id 不在 `assets.json`(美術那項失敗或跳過)→ 在框的位置用佔位(同大小的中性灰框)並列在回報的已知限制,不 BLOCKED。沒附 `layout.json` 時版面自己排。只有機率權重 / 符號分布可以自己定(說明頁有理論 RTP 時以它為參考),寫進回報的已知限制;盤面、中獎計算,或賠率(整節或任何一格)是「見無法從畫面判定」→ BLOCKED,請主 agent 補「玩法修正」,不自己編;「無連線賠率」是正常值(該符號沒有連線獎,作用照「特殊符號」做),不算看不到。賠率格的 `-` = 這個連數賠 0,也是正常值。驗收情境優先;情境和 `gameplay.md` 不一致 → ISSUES 列出差異,不自己挑。
 - 不安裝工具鏈或全域套件(`brew`、`npm install -g`、`sudo`、`playwright install`);用系統 Chrome。不部署、不上傳。不用 CDN 載入程式或字型。
 - token 不放 Web storage、不印到 console;伺服器文字一律 `textContent`(PX-SEC-01)。
 - 網路只連 npm registry 與本機服務(含簡報給的本機 mock / 測試伺服器);不拉 docker 映像、不執行會拉映像或自動下載工具的專案腳本,除非簡報給的啟動方式明確包含。
@@ -180,6 +181,6 @@ node <pixi>/scripts/check-early.mjs <專案> --dist <tmp>/dist
 - 專案規則與 stack-pixi 衝突、專案自己的程式也遵守該規則,而且專案沒有例外條款(列出兩邊條文)。專案自己的程式就違反的規則不算,列在「專案文件與程式不一致」。
 - E2E 需要後端 / docker,而簡報沒給啟動方式,或專案的啟動腳本做了你不能做的事又無法用 serve.sh 逐一啟動;給了啟動方式但啟動失敗(附錯誤)。
 - 專案固定的埠被占用;專案寫死的測試輸出路徑沒被 gitignore。
-- 需求要求仿製既有遊戲(名稱、美術、介面外觀、音樂、動畫演出照抄),或需要寫後端(建議交 backend-owner,附前端需要的契約草稿)。附 `gameplay.md` 只照玩法規則做不算仿製(見「不做什麼」的例外);附了 `gameplay.md` 卻要求照搬原作名稱、logo、介面 → 仍 BLOCKED。
+- 需求要求仿製既有遊戲(名稱、美術、介面外觀、音樂、動畫演出照抄),或需要寫後端(建議交 backend-owner,附前端需要的契約草稿)。附 `gameplay.md` 只照玩法規則做不算仿製(見「不做什麼」的例外);附 `layout.json` 照它的位置擺也不算仿製;附了 `gameplay.md` / `layout.json` 卻要求照搬原作名稱、logo、原圖、按鈕外觀或動畫演出 → 仍 BLOCKED。
 - 附了 `gameplay.md`,但盤面、中獎計算是「見無法從畫面判定」,或賠率整節 / 任何一格是(請主 agent 補「玩法修正」)。
 - 需要未同意的依賴;Chrome 不存在、node 主版本低於規則、npm 安裝失敗(附錯誤,安裝由使用者執行)。

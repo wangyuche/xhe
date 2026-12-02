@@ -50,6 +50,8 @@ export function stemHits(text, stemSet, allowed = [], generic = genericWords()) 
 
 // 盤點結果 → plan 的 source_fingerprints(檔案雜湊 + PNG 像素雜湊 + 圖集 frame 像素雜湊,前 16 碼,不含檔名)與 source_stems
 // 詞幹來源:每個圖片 / 圖集網址的主機名與路徑、frame 名稱、頁面網址(含轉址後)的主機名與路徑
+// 多個 inventory(盤點 + 說明頁 / 可玩畫面那幾次)合併成一個:第一個的網址當主網址,其他的網址進 extra_urls;restyle.mjs plan-sources 與 validate.mjs plan 共用
+export const mergeInventories = (invs) => ({ url: invs[0]?.url, final_url: invs[0]?.final_url, images: invs.flatMap(v => v?.images ?? []), atlases: invs.flatMap(v => v?.atlases ?? []), extra_urls: invs.slice(1).flatMap(v => [v?.url, v?.final_url]) });
 export function planSources(inv) {
   const fp = new Map();
   // 讀不到尺寸的圖(例如沒有 ispe 的 AVIF)照樣記指紋,尺寸寫 1(只有雜湊會被比對)
