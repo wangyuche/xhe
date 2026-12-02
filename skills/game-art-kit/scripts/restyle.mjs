@@ -121,35 +121,41 @@ const GAMEPLAY_TEMPLATE = join(dirname(ROLES_FILE), 'gameplay.md');
 export const GAMEPLAY_TERMS = ['jackpot', 'ways', 'multiplier', 'respin', 'cascade', 'grand', 'major', 'minor', 'mini', 'line', 'lines', 'payline', 'paylines', 'reel', 'reels', 'free', 'spin', 'spins', 'bet', 'win', 'wins', 'scatter', 'wild', 'bonus', 'feature', 'auto', 'turbo'];
 export const GAMEPLAY_SECTIONS = ['盤面', '中獎計算', '符號與賠率', '特殊符號', '特殊玩法', '押注', '流程', '無法從畫面判定'];
 // --deny 比對:英數詞用 stems.mjs 的 words() 分詞(camelCase、連字號都會切開),每個詞展開所有單數候選(-s / -es / -ies → -y),
-// 候選有交集就算同一個詞,比連續詞序列;多詞名稱連寫成單一個詞(TigerClaw → tigerclaw)也算(只在單一詞內比,不跨詞);
-// 含中日韓字的詞直接找子字串(重音拉丁字母先去重音,照英數詞比)。名稱只有一個詞且是通用詞(Wild、Scatter、Bonus…,generic_words)→ 不比對,列在 ignored。
+// 候選有交集就算同一個詞,比連續詞序列;另把名稱連寫(TigerClaw → tigerclaw)和文中相鄰 1–4 個詞連寫比(Tiger Claw / Tiger-Claw / TigerClaw 都算)。
+// 含中日韓字的名稱:兩邊去空白後找子字串;只有 1 個中日韓字的(發、福)太短會撞到一般用字 → 不比對,列在 ignored_short。
+// 名稱只有一個詞且是老虎機通用符號名(SLOT_GENERIC:Wild、Scatter、Bonus…)→ 不比對,列在 ignored。
+const SLOT_GENERIC = new Set(['wild', 'scatter', 'bonus', 'free', 'spin', 'spins', 'jackpot', 'multiplier', 'respin', 'ways', 'line', 'lines', 'bet', 'win']);
 // 單數候選只留 3 個字母以上的(bus 不會變成 bu);原詞本身一定保留
 const cands = (w) => new Set([w, ...[w.endsWith('ies') ? w.slice(0, -3) + 'y' : w, w.endsWith('es') ? w.slice(0, -2) : w, w.endsWith('s') ? w.slice(0, -1) : w].filter(x => x.length >= 3)]);
 // 撇號先拿掉(Gonzo's → gonzos,單數候選含 gonzo),文字與名稱兩邊都做
-const noApos = (x) => String(x).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/['’ʼ`]/g, ''); // 也去重音(Pokémon = Pokemon)
-const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
+const noApos = (x) => String(x).normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/['’ʼ`]/g, ''); // 也去重音(Pokémon = Pokemon)
+const CJK = /[぀-ヿ㐀-鿿가-힯豈-﫿]/;
 const same = (a, b) => { for (const x of a) if (b.has(x)) return true; return false; };
 export function denyHits(text, deny) {
-  const lowNS = noApos(text).toLowerCase().replace(/\s+/g, ''), toks = words(noApos(text)).map(cands), generic = genericWords();
-  const hits = [], ignored = [], checked = [];
+  const lowNS = noApos(text).toLowerCase().replace(/\s+/g, ''), raw = words(noApos(text)), toks = raw.map(cands);
+  const hits = [], ignored = [], ignored_short = [], checked = [];
   deny.forEach((d0, i) => {
     const d = String(d0).trim(); if (!d) return;
-    if (CJK.test(d)) { checked.push(i + 1); if (lowNS.includes(noApos(d).toLowerCase().replace(/\s+/g, ''))) hits.push(i + 1); return; } // 兩邊都去空白再找(金龍Gold = 金龍 Gold) // 中日韓:子字串;其他(含重音拉丁字母)走下面的分詞比對
+    if (CJK.test(d)) {
+      const dn = noApos(d).toLowerCase().replace(/\s+/g, '');
+      if ([...dn].length < 2) { ignored_short.push(i + 1); return; }
+      checked.push(i + 1); if (lowNS.includes(dn)) hits.push(i + 1); return;
+    }
     const dw = words(noApos(d)); if (!dw.length) return;
-    // 只略過「單一個通用詞」(WILD、Scatter);多詞名稱(Wild Bonus)照樣當片語比對
-    if (dw.length === 1 && (generic.has(dw[0]) || [...cands(dw[0])].some(c => generic.has(c)))) { ignored.push(i + 1); return; }
+    if (dw.length === 1 && [...cands(dw[0])].some(c => SLOT_GENERIC.has(c))) { ignored.push(i + 1); return; }
     checked.push(i + 1); const dt = dw.map(cands);
     for (let k = 0; k + dt.length <= toks.length; k++) if (dt.every((c, j) => same(c, toks[k + j]))) { hits.push(i + 1); return; }
-    if (dw.length > 1) { const dj = cands(dw.join('')); if (toks.some(t => same(t, dj))) hits.push(i + 1); }
+    const dj = cands(dw.join('')); if (dw.join('').length < 4) return;
+    for (let k = 0; k < raw.length; k++) for (let n = 1; n <= 4 && k + n <= raw.length; n++) if (n + dw.length > 2 && same(cands(raw.slice(k, k + n).join('')), dj)) { hits.push(i + 1); return; }
   });
-  return { hits, ignored, checked };
+  return { hits, ignored, ignored_short, checked };
 }
 export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   const plan = loadPlan(planPath), art = artOf(planPath, artArg);
   const f = resolve(file ?? join(art, 'restyle', 'gameplay.md'));
   if (!existsSync(f)) die(`沒有 ${f}:從 game-art-kit/templates/gameplay.md 複製後填寫`);
   const raw = readFileSync(f, 'utf8'), errs = [];
-  const text = raw.replace(/<!--[\s\S]*?-->/g, ''); // 註解不算「內容」(只用在節是否空白、結構)
+  const text = raw.replace(/<!--[\s\S]*?-->/g, '').replace(/^```[\s\S]*?^```[^\n]*$/gm, ''); // 註解與 ``` 區塊不算「內容」(只用在節是否空白、結構;區塊裡的 ## 不當節標題)
   // 網址 / 詞幹 / --deny 檢查整份原文(註解也會進 git),只扣掉和範本一字不差的範本註解(範本自己的 Ways、Jackpot 等詞不算)
   const tplComments = new Set(readFileSync(GAMEPLAY_TEMPLATE, 'utf8').match(/<!--[\s\S]*?-->/g) ?? []);
   const scan = raw.replace(/<!--[\s\S]*?-->/g, (c) => tplComments.has(c) ? '' : c);
@@ -167,7 +173,7 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   // 本節整個看不到(只寫「見無法從畫面判定」、沒有表格)→ 不檢查表格(試玩版會因此 BLOCKED 要「玩法修正」)
   const sec = body['符號與賠率'];
   if (sec != null) {
-    const lines = sec.split('\n'), isRow = (l) => l.includes('|');
+    const lines = sec.split('\n'), isRow = (l) => l.trim().startsWith('|');
     const cells = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
     const isSep = (l) => isRow(l) && cells(l).every(c => /^:?-{1,}:?$/.test(c));
     // 表格起點 = 下一行是分隔行(|---|)的表頭行;之後連續的表格行到第一個非表格行為止
@@ -183,22 +189,29 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
       if (miss.length) errs.push(`符號表少了 plan 裡的符號:${miss.join(', ')}`);
       if (extra.length) errs.push(`符號表有 plan.json 沒有的符號 id:${extra.join(', ')}(只列 plan 的 symbol-* item id,不用原遊戲的符號名,也不列背景 / UI)`);
       if (dup.length) errs.push(`符號表的 id 重複:${dup.join(', ')}`);
+      // 賠率格(第 3 欄起):數字(可帶 x / × / 倍 / 千分位)、「無連線賠率」或「見無法從畫面判定」,不能空白
+      const PAY = /^(\d[\d,]*(\.\d+)?\s*(x|×|倍)?|[x×]\s*\d[\d,]*(\.\d+)?|無連線賠率|見無法從畫面判定)$/i;
+      const badCells = dataRows.filter(r => r.length < 3 || r.slice(2).some(c => !PAY.test(c.replace(/`/g, '').trim()))).map(r => r[0]);
+      if (badCells.length) errs.push(`符號表的賠率格要是數字、「無連線賠率」或「見無法從畫面判定」(不能空白):${badCells.join(', ')}`);
     }
   }
   // 網址:有協定的、// 開頭的、www. 開頭的、常見頂級網域結尾的主機名(有沒有路徑都擋;第一段要以字母開頭,1.5x、2.Wild/ 這類不算)
   // plan 的 item id(symbol.club、ui.bet…)長得像網域,先換掉再比;另擋 IPv4、localhost、*.local(區網位址不進 git)
   const ids = new Set(plan.items.map(i => i.id)), urlScan = scan.replace(/[a-z0-9]+(\.[a-z0-9-]+)+/gi, (m) => ids.has(m) || ids.has(m.replace(/-(\d+|slices)$|\.clean$/, '')) ? 'ITEMID' : m);
+  // 網域:協定、//、www. 不分大小寫;「host.tld/路徑」不分大小寫(第一段要字母開頭,item id 已換掉);
+  // 沒路徑的:常見與東南亞頂級網域不分大小寫;和玩法用字重疊的(.bet .vip .games .club .app .fun .in .id .my …)遇到「小寫詞.大寫開頭」(句子沒空格,如 pays.Bet)才放過
+  const AMBIG = 'bet|vip|games|game|club|app|fun|me|tv|online|site|win|info|ai|in|id|my|us|ca|io';
+  const ambigHit = [...urlScan.matchAll(new RegExp(`\\b([a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*)\\.(${AMBIG})\\b`, 'gi'))].some(m => !(/^[a-z0-9.-]+$/.test(m[1]) && /^[A-Z]/.test(m[2])));
   if (/\b\d{1,3}(\.\d{1,3}){3}\b|\blocalhost\b|\b[a-z0-9-]+\.local\b/i.test(urlScan)) errs.push('不寫 IP、localhost 或 .local 位址(區網位址不進 git)');
-  // 網域:常見頂級網域(.com .net .tw …)不分大小寫;和玩法用字重疊的(.bet .vip .games .club .app .fun …)與「有路徑的 host.tld/」只認小寫(pays.Bet、2.Wild/ 這類句子不算)
-  else if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]/i.test(urlScan) || /\bwww\.[a-z0-9-]+\./i.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.[a-z]{2,24}\//.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|biz|dev|xyz|casino|cc)\b/i.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.(bet|vip|games|game|club|app|fun|me|tv|online|site|win|info)\b/.test(urlScan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
+  else if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]/i.test(urlScan) || /\bwww\.[a-z0-9-]+\./i.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.[a-z]{2,24}\/(?!\s)/i.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.(com|net|org|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|biz|dev|xyz|casino|cc|gg|ph|vn|ru|th|br|mx|au|nz|fr|es|it|pt|nl|se|ch|pl|tr|ua|cz)\b/i.test(urlScan) || ambigHit) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
   // 先 NFKC(全形英數 → 半形),再在中日韓字和英數字的交界補空格再分詞(「由LuckyKoi觸發」→ 由 LuckyKoi 觸發)
   const spaced = scan.normalize('NFKC').replace(/([\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])(?=[A-Za-z0-9])|([A-Za-z0-9])(?=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])/g, '$1$2 ');
   const hits = stemHits(spaced, new Set(plan.source_stems ?? []), [...(plan.allowed_stems ?? []), ...GAMEPLAY_TERMS]);
   if (hits.length) errs.push(`用了原素材檔名裡的詞 ${hits.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems;註解裡也會檢查)`);
-  const { hits: denied, ignored, checked } = denyHits(spaced, deny);
+  const { hits: denied, ignored, ignored_short, checked } = denyHits(spaced, deny);
   if (denied.length) errs.push(`用了 --deny 列的原名稱(第 ${denied.join('、')} 個):改用 item id 或新題材(註解裡也會檢查)`);
   if (errs.length) die(`gameplay.md 不通過:${errs.join(';')}`, 1, { ok: false, file: f, errors: errs });
-  return { ok: true, file: f, sections: GAMEPLAY_SECTIONS.length, symbols: plan.items.filter(i => i.role.startsWith('symbol-')).length, deny_checked: checked.length, ...(ignored.length ? { deny_ignored_generic: ignored } : {}) };
+  return { ok: true, file: f, sections: GAMEPLAY_SECTIONS.length, symbols: plan.items.filter(i => i.role.startsWith('symbol-')).length, deny_checked: checked.length, ...(ignored.length ? { deny_ignored_generic: ignored } : {}), ...(ignored_short.length ? { deny_ignored_short: ignored_short } : {}) };
 }
 
 // ---------- 專案層級張數累計 ----------
@@ -547,7 +560,7 @@ if (isMain) {
     console.log(JSON.stringify(r));
   } catch (e) {
     if (e instanceof Fail && e.extra) console.log(JSON.stringify(e.extra));
-    console.error(`錯誤:${e instanceof Fail ? e.message : e?.stack || e}`);
+    console.error(`錯誤:${e instanceof Fail || e instanceof LockError ? e.message : e?.stack || e}`);
     process.exit(e instanceof LockError ? 2 : e instanceof Fail ? e.code : 2); // 殘留的鎖:結束碼 2
   }
 }
