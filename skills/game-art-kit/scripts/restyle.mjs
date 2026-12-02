@@ -120,17 +120,21 @@ const GAMEPLAY_TEMPLATE = join(dirname(ROLES_FILE), 'gameplay.md');
 export const GAMEPLAY_SECTIONS = ['盤面', '中獎計算', '符號與賠率', '特殊符號', '特殊玩法', '押注', '流程', '無法從畫面判定'];
 // --deny 比對:英數詞用 stems.mjs 的 words() 分詞(camelCase、連字號都會切開),每個詞展開所有單數候選(-s / -es / -ies → -y),
 // 候選有交集就算同一個詞,比連續詞序列;多詞名稱連寫成單一個詞(TigerClaw → tigerclaw)也算(只在單一詞內比,不跨詞);
-// 含中日韓等非 ASCII 字的詞直接找子字串。名稱的每個詞都是通用詞(Wild、Scatter、Bonus…,generic_words)→ 不比對,列在 ignored。
-const cands = (w) => new Set([w, w.endsWith('ies') ? w.slice(0, -3) + 'y' : w, w.endsWith('es') ? w.slice(0, -2) : w, w.endsWith('s') ? w.slice(0, -1) : w]);
+// 含中日韓等非 ASCII 字的詞直接找子字串。名稱只有一個詞且是通用詞(Wild、Scatter、Bonus…,generic_words)→ 不比對,列在 ignored。
+// 單數候選只留 3 個字母以上的(bus 不會變成 bu);原詞本身一定保留
+const cands = (w) => new Set([w, ...[w.endsWith('ies') ? w.slice(0, -3) + 'y' : w, w.endsWith('es') ? w.slice(0, -2) : w, w.endsWith('s') ? w.slice(0, -1) : w].filter(x => x.length >= 3)]);
+// 撇號先拿掉(Gonzo's → gonzos,單數候選含 gonzo),文字與名稱兩邊都做
+const noApos = (x) => String(x).replace(/['’ʼ`]/g, '');
 const same = (a, b) => { for (const x of a) if (b.has(x)) return true; return false; };
 export function denyHits(text, deny) {
-  const low = String(text).toLowerCase(), toks = words(text).map(cands), generic = genericWords();
+  const low = String(text).toLowerCase(), toks = words(noApos(text)).map(cands), generic = genericWords();
   const hits = [], ignored = [];
   deny.forEach((d0, i) => {
     const d = String(d0).trim(); if (!d) return;
     if (/[^\x00-\x7f]/.test(d)) { if (low.includes(d.toLowerCase())) hits.push(i + 1); return; }
-    const dw = words(d); if (!dw.length) return;
-    if (dw.every(w => generic.has(w) || [...cands(w)].some(c => generic.has(c)))) { ignored.push(i + 1); return; }
+    const dw = words(noApos(d)); if (!dw.length) return;
+    // 只略過「單一個通用詞」(WILD、Scatter);多詞名稱(Wild Bonus)照樣當片語比對
+    if (dw.length === 1 && (generic.has(dw[0]) || [...cands(dw[0])].some(c => generic.has(c)))) { ignored.push(i + 1); return; }
     const dt = dw.map(cands);
     for (let k = 0; k + dt.length <= toks.length; k++) if (dt.every((c, j) => same(c, toks[k + j]))) { hits.push(i + 1); return; }
     if (dw.length > 1) { const dj = cands(dw.join('')); if (toks.some(t => same(t, dj))) hits.push(i + 1); }
@@ -178,8 +182,8 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
       if (dup.length) errs.push(`符號表的 id 重複:${dup.join(', ')}`);
     }
   }
-  // 網址:有協定的、// 開頭的、或「主機名.網域/路徑」與 www. 開頭的(沒寫協定的網域也擋)
-  if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\/|\bwww\.[a-z0-9-]+\./i.test(scan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
+  // 網址:有協定的、// 開頭的、「主機名.網域/路徑」、www. 開頭的、常見頂級網域結尾的主機名(沒寫協定、沒有路徑的網域也擋;1.5x 這類數字不算)
+  if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}\/|\bwww\.[a-z0-9-]+\.|\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|info|biz|app|dev|xyz|game|games|bet|casino|vip|cc|me|tv|online|site|club|fun)\b/i.test(scan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
   const hits = stemHits(scan, new Set(plan.source_stems ?? []), plan.allowed_stems ?? []);
   if (hits.length) errs.push(`用了原素材檔名裡的詞 ${hits.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems;註解裡也會檢查)`);
   const { hits: denied, ignored } = denyHits(scan, deny);
@@ -511,7 +515,7 @@ if (isMain) {
       if (!invs.length) die('缺 --inventory <inventory.json>');
       r = planSources({ url: invs[0].url, final_url: invs[0].final_url, images: invs.flatMap(v => v.images ?? []), atlases: invs.flatMap(v => v.atlases ?? []), extra_urls: invs.slice(1).flatMap(v => [v.url, v.final_url]) });
       // --plan:和 plan.json 現有的值合併(只加不刪;第二次起補說明頁時用,第一次的盤點已刪)
-      if (f.plan) { const p0 = readJson(f.plan, 'plan'); const fp = new Map([...(p0.source_fingerprints ?? []), ...r.source_fingerprints].map(x => [x.sha256, x])); r = { source_fingerprints: [...fp.values()].sort((a, b) => a.sha256.localeCompare(b.sha256)), source_stems: [...new Set([...(p0.source_stems ?? []), ...r.source_stems])].sort(), merged_with_plan: true }; }
+      if (f.plan) { const p0 = readJson(f.plan, 'plan'); const fp = new Map([...(p0.source_fingerprints ?? []), ...r.source_fingerprints].filter(x => typeof x?.sha256 === 'string').map(x => [x.sha256, x])); r = { source_fingerprints: [...fp.values()].sort((a, b) => a.sha256.localeCompare(b.sha256)), source_stems: [...new Set([...(p0.source_stems ?? []), ...r.source_stems].filter(h => typeof h === 'string'))].sort() }; } // 輸出只有這兩個欄位,可直接寫回 plan
     }
     else if (cmd === 'needs') r = needs(plan(), { out: f.out, art: f.art });
     else if (cmd === 'prompt') {
