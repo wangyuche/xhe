@@ -203,7 +203,7 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   }
   // 網址:有協定的、// 開頭的、www. 開頭的、常見頂級網域結尾的主機名(有沒有路徑都擋;第一段要以字母開頭,1.5x、2.Wild/ 這類不算)
   // plan 的 item id(symbol.club、ui.bet…)長得像網域,先換掉再比;另擋 IPv4、localhost、*.local(區網位址不進 git)
-  const ids = new Set([...plan.items.map(i => i.id), ...LAYOUT_AREAS.map(n => `area.${n}`)]), urlScan = scan.replace(/[a-z0-9]+(\.[a-z0-9-]+)+/gi, (m, _g, off, all) => all[off + m.length] !== '/' && (ids.has(m) || ids.has(m.replace(/-(\d+|slices)$|\.clean$/, ''))) ? 'ITEMID' : m); // 後面接 / 的不換(area.bet/promo 是網址)
+  const ids = new Set([...plan.items.map(i => i.id), ...LAYOUT_AREAS.map(n => `area.${n}`)]), urlScan = scan.replace(/[a-z0-9]+(\.[a-z0-9-]+)+/gi, (m, _g, off, all) => (ids.has(m) || ids.has(m.replace(/-(\d+|slices)$|\.clean$/, ''))) && !(m.startsWith('area.') && all[off + m.length] === '/') ? 'ITEMID' : m); // plan 的 item id 一律換;area.* 後接 / 不換(area.bet/promo 是網址)
   // 網域:協定、//、www.、「host.tld/路徑」、常見與東南亞頂級網域都不分大小寫;和玩法用字重疊的(.bet .vip .games .club .app .fun .in .id .my …)遇到「小寫詞.大寫開頭」(句子沒空格,如 pays.Bet)才放過。
   // 錯誤訊息只列行號,不回顯命中的文字(可能是原廠商網域);見下方
   const AMBIG = 'bet|vip|games|game|club|app|fun|me|tv|online|site|win|info|ai|in|id|my|us|ca|io';
@@ -213,13 +213,14 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   const domHits = [], sentenceHits = [];
   // 句子:前面是玩法常用英文字、後面是 Bet / Win / In / Me / My / Us / Id(Max.Bet、Total.Win、Line.Bet,後面可接 / 或空白);Vendor.Bet 這類前面是其他字的一律當網域
   const SENT = /^(max|min|total|line|each|per|any|all|free|big|mega|bonus|wild|scatter|spin|auto|the|your|to|and|or)\.(Bet|Win|In|Me|My|Us|Id)(\/(?![A-Za-z0-9]).*)?$/i, isSentence = (x) => SENT.test(String(x).trim()) && /\.[A-Z]/.test(x); // 後面只能是結尾或「/ + 非英數」(Max.Bet/總注);/slots/… 這類英數路徑一律算網址
-  for (const re of [/https?:\/\/[^\s)）」]*/gi, /(?:^|[\s(（「'"])(\/\/[\w-][^\s)）」]*)/gi, /\bwww\.[a-z0-9-]+\.[^\s)）」]*/gi, /\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\/(?:[^\s)）」]+|(?=[)）」])|$(?![\s\S]))/gi, new RegExp(`\\b[a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*\\.(?:${COMMON})\\b`, 'gi')])
-    for (const m of urlScan.matchAll(re)) { const at = m.index + (m[1] != null ? m[0].length - m[1].length : 0); if (/^[a-z0-9-]+\.[A-Z][a-z]*(\/(?![A-Za-z0-9]).*)?$/.test(m[0])) continue; (isSentence(m[0]) ? sentenceHits : domHits).push(lineOf(at)); } // max.Bet/總注 和 AMBIG 迴圈的 pays.Bet 一樣放過 // // 那條的前綴(換行 / 括號)不算;Max.Bet/總注 這類句子另外提示
+  for (const re of [/https?:\/\/[^\s)）」]*/gi, /(?:^|[\s(（「'"])(\/\/[\w-][^\s)）」]*)/gi, /\bwww\.[a-z0-9-]+\.[^\s)）」]*/gi, /\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\/(?:[^\s)）」]+|(?=[\s)）」])|$)/gim, new RegExp(`\\b[a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*\\.(?:${COMMON})\\b`, 'gi')])
+    for (const m of urlScan.matchAll(re)) { const at = m.index + (m[1] != null ? m[0].length - m[1].length : 0); const host = m[0].replace(/\/.*$/s, ''); if (/\.(json|md|png|jpe?g|webp|gif|avif|mjs|js|ts|txt|ogg|m4a|wav|mp3|html|css|svg)$/i.test(host)) continue; if (new RegExp(`^[a-z0-9-]+\\.(${AMBIG})$`).test(host.toLowerCase()) && /^[a-z0-9-]+\.[A-Z][a-z]*$/.test(host) && /^[^/]*(\/(?![A-Za-z0-9]).*)?$/s.test(m[0])) continue; (isSentence(m[0]) ? sentenceHits : domHits).push(lineOf(at)); } // 檔名(layout.json/)不算;max.Bet/總注 這類「小寫.玩法字」和 AMBIG 迴圈的 pays.Bet 一樣放過,其他(slotvendor.Com、vendor.Tw/)照擋 // // 那條的前綴(換行 / 括號)不算;Max.Bet/總注 這類句子另外提示
   for (const m of urlScan.matchAll(new RegExp(`\\b([a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*)\\.(${AMBIG})\\b`, 'gi'))) {
     if (/^[a-z0-9.-]+$/.test(m[1]) && /^[A-Z]/.test(m[2])) continue; // pays.Bet:句子
     (isSentence(m[0]) ? sentenceHits : domHits).push(lineOf(m.index));
   }
   const fmt = (a) => [...new Set(a)].sort((x, y) => x - y).join('、');
+  { const dl = new Set(domHits); for (let k = sentenceHits.length - 1; k >= 0; k--) if (dl.has(sentenceHits[k])) sentenceHits.splice(k, 1); } // 同一行已經是網域就不再提示補空格
   if (/\b\d{1,3}(\.\d{1,3}){3}\b|\blocalhost\b|\b[a-z0-9-]+\.local\b/i.test(urlScan)) errs.push('不寫 IP、localhost 或 .local 位址(區網位址不進 git)');
   else {
     if (domHits.length) errs.push(`不寫網址或網域(第 ${fmt(domHits)} 行;來源記在 plan.json 的 source_url,註解裡也不行):整段刪掉,不要只加空格`);
@@ -275,7 +276,7 @@ export function layoutCheck(planPath, { file, art: artArg } = {}) {
       if (Object.keys(e).some(k => !['id', 'box', 'z'].includes(k))) errs.push(`${w2}: 有不認得的欄位(只收 id、box、z,不寫說明文字)`);
       if (typeof e.id !== 'string' || !(itemIds.has(e.id) || LAYOUT_AREAS.some(n => e.id === `area.${n}`))) errs.push(`${w2}: id 要是 plan 的 item id 或 area.<${LAYOUT_AREAS.join(' / ')}>`);
       else if (seen.has(e.id)) errs.push(`${w2}: id 重複`); else seen.add(e.id);
-      const b = e.box, eps = 0; // 前端也是嚴格 0–1;量到超出一點就夾回邊界
+      const b = e.box, eps = 0; // 前端也是嚴格 0–1;agent 寫 layout.json 時自己把超出一點的量測值夾回 0–1(這裡不夾)
       if (!Array.isArray(b) || b.length !== 4 || b.some(v => typeof v !== 'number' || !Number.isFinite(v))) errs.push(`${w2}: box 要是 [x, y, w, h] 四個數字(相對 design 的比例)`);
       else if (b[0] < -eps || b[1] < -eps || b[2] <= 0 || b[3] <= 0 || b[0] + b[2] > 1 + eps || b[1] + b[3] > 1 + eps) errs.push(`${w2}: box ${JSON.stringify(b)} 要在畫面內(0–1,寬高 > 0)`);
       if (e.z != null && !Number.isInteger(e.z)) errs.push(`${w2}: z 要是整數`);
