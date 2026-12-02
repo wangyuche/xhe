@@ -156,7 +156,7 @@ node <pixi>/scripts/check-early.mjs <專案> --dist <tmp>/dist
     - ISSUES:測試或檢查沒過、超出預算、新增 MUST 違反、缺契約、驗證步驟無法完成。
     - BLOCKED:需要使用者決定。
 11. 回報格式符合上方範例。
-12. 附 `layout.json` 時:有 Vitest 測試在設計座標下比對每個元素的 bounds 和 box × design(contain 的素材比對置中後的框內位置;誤差 ≤ 2%),全部通過;回報列出元素數與最大誤差。
+12. 附 `layout.json` 時:有 Vitest 測試在設計座標下比對每個元素和 box × design(誤差 ≤ 2%),全部通過。比對對象依種類:contain 的素材 = 框內等比置中後應有的矩形;cover 的背景 = 裁切遮罩(或容器)的矩形 = 框;nineSlice = 拉伸後的 bounds = 框;`area.reels` = 盤面等比放進框後置中的矩形;其他 `area.*` = 文字 / 區域容器的矩形 = 框。回報列出元素數與最大誤差。
 
 ## 限制
 - 背景工作:不用 Bash 工具的 `run_in_background`(背景程序一律經 `serve.sh` 啟動、`stop.sh` 停止)。回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。

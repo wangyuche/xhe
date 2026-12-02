@@ -219,14 +219,15 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
     for (const m of urlScan.matchAll(re)) { const at = m.index + (m[1] != null ? m[0].length - m[1].length : 0); const host = m[0].replace(/\/.*$/s, ''); if (/^(layout|gameplay|plan|style|assets|assets\.needs|budget|manifest|sheet|anchor|storyboard|STYLE)\.(json|md|png)$/i.test(host) && /^[^/]*\/(?![A-Za-z0-9])/.test(m[0])) continue; /* kit 檔名後面沒有英數路徑才放過(plan.md/rules 照擋) */ (isSentence(m[0]) ? sentenceHits : domHits).push(lineOf(at)); } // 檔名(layout.json/)不算;max.Bet/總注 這類「小寫.玩法字」和 AMBIG 迴圈的 pays.Bet 一樣放過,其他(slotvendor.Com、vendor.Tw/)照擋 // // 那條的前綴(換行 / 括號)不算;Max.Bet/總注 這類句子另外提示
   for (const m of urlScan.matchAll(new RegExp(`\\b([a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*)\\.(${AMBIG})\\b`, 'gi'))) {
     if (new RegExp(`^(${SENT_WORDS})$`, 'i').test(m[1]) && /^[a-z0-9-]+$/.test(m[1]) && /^[A-Z]/.test(m[2])) continue; // pays.Bet:小寫的句子常見字 + 大寫玩法字 = 句子;slotvendor.Bet 照擋
-    (isSentence(m[0]) ? sentenceHits : domHits).push(lineOf(m.index));
+    // 小寫詞.大寫玩法字(right.In、triggered.Me)多半是句點後少空格 → 提示(仍是錯誤,訊息寫明是網域就要刪);其他照 isSentence / 網域
+    (isSentence(m[0]) || (/^[a-z0-9-]+$/.test(m[1]) && /^[A-Z][a-z]*$/.test(m[2])) ? sentenceHits : domHits).push(lineOf(m.index));
   }
   const fmt = (a) => [...new Set(a)].sort((x, y) => x - y).join('、');
   { const dl = new Set(domHits); for (let k = sentenceHits.length - 1; k >= 0; k--) if (dl.has(sentenceHits[k])) sentenceHits.splice(k, 1); } // 同一行已經是網域就不再提示補空格
   if (/\b\d{1,3}(\.\d{1,3}){3}\b|\blocalhost\b|\b[a-z0-9-]+\.local\b/i.test(urlScan)) errs.push('不寫 IP、localhost 或 .local 位址(區網位址不進 git)');
   else {
     if (domHits.length) errs.push(`不寫網址或網域(第 ${fmt(domHits)} 行;來源記在 plan.json 的 source_url,註解裡也不行):整段刪掉,不要只加空格`);
-    if (sentenceHits.length) errs.push(`第 ${fmt(sentenceHits)} 行有「大寫詞.大寫詞」像網域:是句子就在句點後補空格;是網域(廠商名、遊戲名)一定要整段刪掉,補空格不算修好`);
+    if (sentenceHits.length) errs.push(`第 ${fmt(sentenceHits)} 行有「英文字.大寫開頭的字」像網域:是句子就在句點後補空格;是網域(廠商名、遊戲名)一定要整段刪掉,補空格不算修好`);
   }
   // 先 NFKC(全形英數 → 半形),再在中日韓字和英數字的交界補空格再分詞(「由LuckyKoi觸發」→ 由 LuckyKoi 觸發)
   const spaced = scan.normalize('NFKC').replace(/([\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])(?=[A-Za-z0-9])|([A-Za-z0-9])(?=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])/g, '$1$2 ');
@@ -285,7 +286,7 @@ export function layoutCheck(planPath, { file, art: artArg } = {}) {
       if ('z' in e && !Number.isInteger(e.z)) errs.push(`${w2}: z 要是整數(省略 = 0)`);
     });
     // 主要元件都要有位置:滾輪區(reel-frame 素材或 area.reels)、plan 裡背景 / 框 / 按鈕 / 面板 / logo 每一項
-    if (!plan.items.some(i => i.role === 'reel-frame' && seen.has(i.id)) && !seen.has('area.reels')) errs.push(`${where}: 要有滾輪區(reel-frame 素材或 area.reels)`);
+    if (!seen.has('area.reels')) errs.push(`${where}: 要有 area.reels(盤面放的位置;滾輪框素材另外給框)`);
     if (plan.items.some(i => i.role === 'background') && !plan.items.some(i => i.role === 'background' && seen.has(i.id))) errs.push(`${where}: 主畫面要有一個背景的框(只在免費遊戲等彈出畫面用的背景才列 offscreen)`);
     for (const id of off) if (seen.has(id) && itemIds.has(id)) errs.push(`${where}: ${id} 同時在 elements 與 offscreen`);
     const miss = plan.items.filter(i => LAYOUT_REQUIRED_ROLES.includes(i.role) && !seen.has(i.id) && !off.includes(i.id)).map(i => i.id);

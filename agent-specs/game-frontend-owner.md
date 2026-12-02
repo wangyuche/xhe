@@ -177,7 +177,7 @@ client/
     - ISSUES(附原因與已完成部分):測試或檢查沒過、超出預算、新增 MUST 違反、缺契約、驗證步驟無法完成。
     - BLOCKED:需要使用者決定。
 11. 回報格式符合範例。
-12. 附 `layout.json` 時:Vitest 在設計座標下比對每個元素的 bounds 與 box × design(contain 的素材比對框內置中後應有的位置與大小;誤差 ≤ 2%)全部通過,回報列元素數與最大誤差。
+12. 附 `layout.json` 時:Vitest 在設計座標下比對每個元素與 box × design(誤差 ≤ 2%;contain 素材比框內置中後的矩形、cover 背景比遮罩 / 容器、nineSlice 比拉伸後 bounds、`area.reels` 比盤面置中後的矩形、其他 `area.*` 比容器)全部通過,回報列元素數與最大誤差。
 
 ## 限制與禁忌
 - 只寫可寫範圍;暫存、建置、截圖、E2E / perf 輸出放 `$TMPDIR/game-frontend-owner/<name>/`(例外:被 gitignore 的專案寫死測試輸出目錄,結束時刪掉這次新出現的)。
