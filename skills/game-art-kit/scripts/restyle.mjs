@@ -43,7 +43,7 @@ import { tmpdir } from 'node:os';
 import { LockError, appendJsonItem, updateJsonItems, withLock } from './budget.mjs';
 import { codexImage, loginMode, CodexMissing, NOT_CHATGPT } from './codex.mjs';
 import { decodePng } from './sprite.mjs';
-import { planSources, pixelHash, ROLES_FILE, stemHits, words } from './stems.mjs';
+import { planSources, mergeInventories, pixelHash, ROLES_FILE, stemHits, words } from './stems.mjs';
 import { validate } from '../schemas/validate.mjs';
 
 class Fail extends Error { constructor(m, c = 2, extra) { super(m); this.code = c; this.extra = extra; } }
@@ -160,7 +160,7 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   const text = raw.replace(/<!--[\s\S]*?-->/g, '').replace(/^```[\s\S]*?^```[^\n]*$/gm, ''); // 註解與 ``` 區塊不算「內容」(只用在節是否空白、結構;區塊裡的 ## 不當節標題)
   // 網址 / 詞幹 / --deny 檢查整份原文(註解也會進 git),只扣掉和範本一字不差的範本註解(範本自己的 Ways、Jackpot 等詞不算)
   const tplComments = new Set(readFileSync(GAMEPLAY_TEMPLATE, 'utf8').match(/<!--[\s\S]*?-->/g) ?? []);
-  const scan = raw.replace(/<!--[\s\S]*?-->/g, (c) => tplComments.has(c) ? '' : c);
+  const scan = raw.replace(/<!--[\s\S]*?-->/g, (c) => tplComments.has(c) ? c.replace(/[^\n]/g, '') : c); // 範本註解換成同樣行數的空行,行號和原檔一致
   const firstLine = text.split('\n').find(l => l.trim());
   if (firstLine?.trim() !== '# 玩法規格') errs.push('第一行(註解以外的第一個非空行)要是「# 玩法規格」');
   // 依序切出各節(## 標題),標題與順序固定
@@ -208,16 +208,17 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   const lineOf = (idx) => urlScan.slice(0, idx).split('\n').length;
   const domHits = [], sentenceHits = [];
   for (const re of [/https?:\/\/[^\s)）」]*/gi, /(?:^|[\s(（「'"])(\/\/[\w-][^\s)）」]*)/gi, /\bwww\.[a-z0-9-]+\.[^\s)）」]*/gi, /\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\/(?!\s)[^\s)）」]*/gi, new RegExp(`\\b[a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*\\.(?:${COMMON})\\b`, 'gi')])
-    for (const m of urlScan.matchAll(re)) domHits.push(lineOf(m.index));
+    for (const m of urlScan.matchAll(re)) domHits.push(lineOf(m.index + (m[1] != null ? m[0].length - m[1].length : 0))); // // 那條的前綴(換行 / 括號)不算
   for (const m of urlScan.matchAll(new RegExp(`\\b([a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*)\\.(${AMBIG})\\b(?!\\/)`, 'gi'))) {
     if (/^[a-z0-9.-]+$/.test(m[1]) && /^[A-Z]/.test(m[2])) continue; // pays.Bet:句子
-    (/^[A-Z][a-z]*$/.test(m[1]) && /^[A-Z]/.test(m[2]) ? sentenceHits : domHits).push(lineOf(m.index));
+    // 只有「大寫詞.Bet / Win / In / Me / My / Us」這類常見英文字才可能是句子;Vendor.Games、Casino.Vip 一律當網域
+    (/^[A-Z][a-z]*$/.test(m[1]) && /^(Bet|Win|In|Me|My|Us|Id)$/.test(m[2]) ? sentenceHits : domHits).push(lineOf(m.index));
   }
   const fmt = (a) => [...new Set(a)].sort((x, y) => x - y).join('、');
   if (/\b\d{1,3}(\.\d{1,3}){3}\b|\blocalhost\b|\b[a-z0-9-]+\.local\b/i.test(urlScan)) errs.push('不寫 IP、localhost 或 .local 位址(區網位址不進 git)');
   else {
     if (domHits.length) errs.push(`不寫網址或網域(第 ${fmt(domHits)} 行;來源記在 plan.json 的 source_url,註解裡也不行):整段刪掉,不要只加空格`);
-    if (sentenceHits.length) errs.push(`第 ${fmt(sentenceHits)} 行有「大寫詞.大寫詞」像網域:是句子就在句點後補空格,是網域就刪掉`);
+    if (sentenceHits.length) errs.push(`第 ${fmt(sentenceHits)} 行有「大寫詞.大寫詞」像網域:是句子就在句點後補空格;是網域(廠商名、遊戲名)一定要整段刪掉,補空格不算修好`);
   }
   // 先 NFKC(全形英數 → 半形),再在中日韓字和英數字的交界補空格再分詞(「由LuckyKoi觸發」→ 由 LuckyKoi 觸發)
   const spaced = scan.normalize('NFKC').replace(/([\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])(?=[A-Za-z0-9])|([A-Za-z0-9])(?=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])/g, '$1$2 ');
@@ -246,6 +247,7 @@ export function layoutCheck(planPath, { file, art: artArg } = {}) {
   // offscreen:只在彈出畫面(賠率表、免費遊戲結算、說明頁)出現、主畫面量不到框的 item id;不要求框
   const off = L?.offscreen == null ? [] : Array.isArray(L.offscreen) ? L.offscreen : (errs.push('offscreen 要是 item id 陣列'), []);
   for (const id of off) if (typeof id !== 'string' || !plan.items.some(i => i.id === id)) errs.push(`offscreen 的 ${id} 不是 plan 的 item id`);
+  if (new Set(off).size !== off.length) errs.push('offscreen 的 id 重複');
   const layouts = Array.isArray(L?.layouts) ? L.layouts : (errs.push('layouts 要是陣列'), []);
   const want = plan.design && plan.design.width >= plan.design.height ? 'landscape' : 'portrait';
   if (layouts.length !== 1) errs.push(`layouts 只放一個(${want},design = plan.design ${plan.design?.width}×${plan.design?.height});另一個方向前端顯示旋轉提示`);
@@ -603,7 +605,7 @@ if (isMain) {
       // --inventory 可給多次(盤點 + 說明頁那幾次):圖片、圖集與網址合併後一起算
       const invs = []; for (let i = 0; i < rest.length; i++) if (rest[i] === '--inventory') { const v = rest[i + 1]; if (!v || v.startsWith('--')) die('--inventory 缺值'); invs.push(readJson(v, 'inventory')); }
       if (!invs.length) die('缺 --inventory <inventory.json>');
-      r = planSources({ url: invs[0].url, final_url: invs[0].final_url, images: invs.flatMap(v => v.images ?? []), atlases: invs.flatMap(v => v.atlases ?? []), extra_urls: invs.slice(1).flatMap(v => [v.url, v.final_url]) });
+      r = planSources(mergeInventories(invs));
       // --plan:和 plan.json 現有的值合併(只加不刪;第二次起補說明頁時用,第一次的盤點已刪)
       if (f.plan) { const p0 = readJson(f.plan, 'plan'); const fp = new Map([...(p0.source_fingerprints ?? []), ...r.source_fingerprints].filter(x => typeof x?.sha256 === 'string').map(x => [x.sha256, x])); r = { source_fingerprints: [...fp.values()].sort((a, b) => a.sha256.localeCompare(b.sha256)), source_stems: [...new Set([...(p0.source_stems ?? []), ...r.source_stems].filter(h => typeof h === 'string'))].sort() }; } // 輸出只有這兩個欄位,可直接寫回 plan
     }
