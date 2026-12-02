@@ -130,11 +130,11 @@ const noApos = (x) => String(x).normalize('NFKD').replace(/[\u0300-\u036f]/g, ''
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
 const same = (a, b) => { for (const x of a) if (b.has(x)) return true; return false; };
 export function denyHits(text, deny) {
-  const low = noApos(text).toLowerCase(), toks = words(noApos(text)).map(cands), generic = genericWords();
+  const lowNS = noApos(text).toLowerCase().replace(/\s+/g, ''), toks = words(noApos(text)).map(cands), generic = genericWords();
   const hits = [], ignored = [], checked = [];
   deny.forEach((d0, i) => {
     const d = String(d0).trim(); if (!d) return;
-    if (CJK.test(d)) { checked.push(i + 1); if (low.includes(noApos(d).toLowerCase())) hits.push(i + 1); return; } // 中日韓:子字串;其他(含重音拉丁字母)走下面的分詞比對
+    if (CJK.test(d)) { checked.push(i + 1); if (lowNS.includes(noApos(d).toLowerCase().replace(/\s+/g, ''))) hits.push(i + 1); return; } // 兩邊都去空白再找(金龍Gold = 金龍 Gold) // 中日韓:子字串;其他(含重音拉丁字母)走下面的分詞比對
     const dw = words(noApos(d)); if (!dw.length) return;
     // 只略過「單一個通用詞」(WILD、Scatter);多詞名稱(Wild Bonus)照樣當片語比對
     if (dw.length === 1 && (generic.has(dw[0]) || [...cands(dw[0])].some(c => generic.has(c)))) { ignored.push(i + 1); return; }
@@ -189,10 +189,10 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   // plan 的 item id(symbol.club、ui.bet…)長得像網域,先換掉再比;另擋 IPv4、localhost、*.local(區網位址不進 git)
   const ids = new Set(plan.items.map(i => i.id)), urlScan = scan.replace(/[a-z0-9]+(\.[a-z0-9-]+)+/gi, (m) => ids.has(m) || ids.has(m.replace(/-(\d+|slices)$|\.clean$/, '')) ? 'ITEMID' : m);
   if (/\b\d{1,3}(\.\d{1,3}){3}\b|\blocalhost\b|\b[a-z0-9-]+\.local\b/i.test(urlScan)) errs.push('不寫 IP、localhost 或 .local 位址(區網位址不進 git)');
-  // 網域(大小寫敏感:網域幾乎都小寫,pays.Bet、2.Wild/ 這類句子不算):有路徑的 host.tld/… 不看頂級網域一律擋;沒路徑的看常見頂級網域(含 .bet .vip .games 等博弈站常用)
-  else if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]/i.test(urlScan) || /\bwww\.[a-z0-9-]+\./i.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.[a-z]{2,24}\//.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|biz|dev|xyz|casino|cc|bet|vip|games|game|club|app|fun|me|tv|online|site|win|info)\b/.test(urlScan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
-  // 中日韓字和英數字的交界補空格再分詞(「由LuckyKoi觸發」→ 由 LuckyKoi 觸發)
-  const spaced = scan.replace(/([\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])(?=[A-Za-z0-9])|([A-Za-z0-9])(?=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])/g, '$1$2 ');
+  // 網域:常見頂級網域(.com .net .tw …)不分大小寫;和玩法用字重疊的(.bet .vip .games .club .app .fun …)與「有路徑的 host.tld/」只認小寫(pays.Bet、2.Wild/ 這類句子不算)
+  else if (/https?:\/\/|(^|[\s(（「'"])\/\/[\w-]/i.test(urlScan) || /\bwww\.[a-z0-9-]+\./i.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.[a-z]{2,24}\//.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.(com|net|org|io|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|biz|dev|xyz|casino|cc)\b/i.test(urlScan) || /\b[a-z][a-z0-9-]*(\.[a-z0-9-]+)*\.(bet|vip|games|game|club|app|fun|me|tv|online|site|win|info)\b/.test(urlScan)) errs.push('不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行)');
+  // 先 NFKC(全形英數 → 半形),再在中日韓字和英數字的交界補空格再分詞(「由LuckyKoi觸發」→ 由 LuckyKoi 觸發)
+  const spaced = scan.normalize('NFKC').replace(/([\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])(?=[A-Za-z0-9])|([A-Za-z0-9])(?=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])/g, '$1$2 ');
   const hits = stemHits(spaced, new Set(plan.source_stems ?? []), [...(plan.allowed_stems ?? []), ...GAMEPLAY_TERMS]);
   if (hits.length) errs.push(`用了原素材檔名裡的詞 ${hits.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems;註解裡也會檢查)`);
   const { hits: denied, ignored, checked } = denyHits(spaced, deny);
