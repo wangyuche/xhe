@@ -233,7 +233,7 @@ if (isMain) {
   }
   let inventory;
   if (invFile) {
-    let invs; try { invs = invFiles.map(f => JSON.parse(readFileSync(f, 'utf8'))); } catch (e) { console.error(`讀不到 inventory:${e.message}`); process.exit(2); }
+    let invs; try { invs = invFiles.map(f => { const v = JSON.parse(readFileSync(f, 'utf8')); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${f} 不是 inventory 物件`); return v; }); } catch (e) { console.error(`讀不到 inventory:${e.message}`); process.exit(2); }
     inventory = { url: invs[0].url, final_url: invs[0].final_url, images: invs.flatMap(v => v.images ?? []), atlases: invs.flatMap(v => v.atlases ?? []), extra_urls: invs.slice(1).flatMap(v => [v.url, v.final_url]) };
   }
   let obj;

@@ -126,7 +126,7 @@ export const GAMEPLAY_SECTIONS = ['盤面', '中獎計算', '符號與賠率', '
 // 候選有交集就算同一個詞,比連續詞序列;另把名稱連寫(TigerClaw → tigerclaw)和文中相鄰 1–4 個詞連寫比(Tiger Claw / Tiger-Claw / TigerClaw 都算)。
 // 含中日韓字的名稱:兩邊去空白後找子字串;只有 1 個中日韓字的(發、福)太短會撞到一般用字 → 不比對,列在 ignored_short。
 // 名稱只有一個詞且是老虎機通用符號名(SLOT_GENERIC:Wild、Scatter、Bonus…)→ 不比對,列在 ignored。
-const SLOT_GENERIC = new Set(GAMEPLAY_TERMS); // 和玩法用詞同一份(Grand / Major 這類獎項名寫玩法一定會用到)
+const SLOT_GENERIC = new Set(['wild', 'scatter', 'bonus', 'free', 'spin', 'spins', 'jackpot', 'multiplier', 'respin', 'ways', 'line', 'lines', 'bet', 'win', 'grand', 'major', 'minor', 'mini']); // 符號名與 jackpot 等級名;Turbo、Cascade 這類可能是遊戲名的照樣比對
 // 單數候選只留 3 個字母以上的(bus 不會變成 bu);原詞本身一定保留
 const cands = (w) => new Set([w, ...[w.endsWith('ies') ? w.slice(0, -3) + 'y' : w, w.endsWith('es') ? w.slice(0, -2) : w, w.endsWith('s') ? w.slice(0, -1) : w].filter(x => x.length >= 3)]);
 // 撇號先拿掉(Gonzo's → gonzos,單數候選含 gonzo),文字與名稱兩邊都做
@@ -204,12 +204,21 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   // 錯誤訊息列出命中的片段(只印在終端,不寫檔),例如 Max.Bet 是句點後少了空格,補空格就好
   const AMBIG = 'bet|vip|games|game|club|app|fun|me|tv|online|site|win|info|ai|in|id|my|us|ca|io';
   const COMMON = 'com|net|org|co|tw|jp|cn|hk|kr|sg|uk|de|eu|asia|biz|dev|xyz|casino|cc|gg|ph|vn|ru|th|br|mx|au|nz|fr|es|it|pt|nl|se|ch|pl|tr|ua|cz';
-  const urlHits = [];
+  // 命中只回報行號與種類,不回顯內容(可能是原廠商網域)。「大寫詞.大寫詞」且沒有路徑(Max.Bet)可能是句點後少空格的句子,另外提示;其他一律要刪掉
+  const lineOf = (idx) => urlScan.slice(0, idx).split('\n').length;
+  const domHits = [], sentenceHits = [];
   for (const re of [/https?:\/\/[^\s)）」]*/gi, /(?:^|[\s(（「'"])(\/\/[\w-][^\s)）」]*)/gi, /\bwww\.[a-z0-9-]+\.[^\s)）」]*/gi, /\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\/(?!\s)[^\s)）」]*/gi, new RegExp(`\\b[a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*\\.(?:${COMMON})\\b`, 'gi')])
-    for (const m of urlScan.matchAll(re)) urlHits.push((m[1] ?? m[0]).trim());
-  for (const m of urlScan.matchAll(new RegExp(`\\b([a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*)\\.(${AMBIG})\\b`, 'gi'))) if (!(/^[a-z0-9.-]+$/.test(m[1]) && /^[A-Z]/.test(m[2]))) urlHits.push(m[0]);
+    for (const m of urlScan.matchAll(re)) domHits.push(lineOf(m.index));
+  for (const m of urlScan.matchAll(new RegExp(`\\b([a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*)\\.(${AMBIG})\\b(?!\\/)`, 'gi'))) {
+    if (/^[a-z0-9.-]+$/.test(m[1]) && /^[A-Z]/.test(m[2])) continue; // pays.Bet:句子
+    (/^[A-Z][a-z]*$/.test(m[1]) && /^[A-Z]/.test(m[2]) ? sentenceHits : domHits).push(lineOf(m.index));
+  }
+  const fmt = (a) => [...new Set(a)].sort((x, y) => x - y).join('、');
   if (/\b\d{1,3}(\.\d{1,3}){3}\b|\blocalhost\b|\b[a-z0-9-]+\.local\b/i.test(urlScan)) errs.push('不寫 IP、localhost 或 .local 位址(區網位址不進 git)');
-  else if (urlHits.length) errs.push(`不寫網址或網域(來源記在 plan.json 的 source_url;註解裡也不行):${[...new Set(urlHits)].slice(0, 5).join('、')}(不是網址的話是句點後少了空格,補空格即可)`);
+  else {
+    if (domHits.length) errs.push(`不寫網址或網域(第 ${fmt(domHits)} 行;來源記在 plan.json 的 source_url,註解裡也不行):整段刪掉,不要只加空格`);
+    if (sentenceHits.length) errs.push(`第 ${fmt(sentenceHits)} 行有「大寫詞.大寫詞」像網域:是句子就在句點後補空格,是網域就刪掉`);
+  }
   // 先 NFKC(全形英數 → 半形),再在中日韓字和英數字的交界補空格再分詞(「由LuckyKoi觸發」→ 由 LuckyKoi 觸發)
   const spaced = scan.normalize('NFKC').replace(/([\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])(?=[A-Za-z0-9])|([A-Za-z0-9])(?=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])/g, '$1$2 ');
   const hits = stemHits(spaced, new Set(plan.source_stems ?? []), [...(plan.allowed_stems ?? []), ...GAMEPLAY_TERMS]);
@@ -221,7 +230,7 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
 }
 
 // ---------- 畫面佈局(art/restyle/layout.json,試玩版照它擺;使用者 2026-12-02 要求佈局和參考遊戲相似)----------
-// 格式:{version: 1, layouts: [{name: "landscape" | "portrait", design: {width, height}, elements: [{id, box: [x, y, w, h], z?}]}]}
+// 格式:{version: 1, offscreen?: [item id…], layouts: [{name: "landscape" | "portrait", design: {width, height}, elements: [{id, box: [x, y, w, h], z?}]}]}
 //   只放一個 layout:name 是 plan.design 的方向(寬 ≥ 高 = landscape)、design = plan.design(另一個方向由前端照 PX-INPUT-04 顯示旋轉提示,不另排)。
 //   box 是相對遊戲畫面(canvas 可見區域,扣掉黑邊)的比例(0–1,左上為原點);z 省略 = 0;id 是 plan 的 item id,或沒有素材、由程式畫的區域 area.<名稱>(area.reels、area.balance、area.win、area.bet…)。
 //   不收任何自由文字(只有 id、box、z),原名稱與網址寫不進來。
@@ -233,7 +242,10 @@ export function layoutCheck(planPath, { file, art: artArg } = {}) {
   const L = readJson(f, 'layout.json'), errs = [];
   const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
   if (!isObj(L) || L.version !== 1) errs.push('version 要是 1');
-  for (const k of Object.keys(isObj(L) ? L : {})) if (!['version', 'layouts'].includes(k)) errs.push(`不認得的欄位 ${k}(只收 version、layouts)`);
+  for (const k of Object.keys(isObj(L) ? L : {})) if (!['version', 'layouts', 'offscreen'].includes(k)) errs.push(`不認得的欄位 ${k}(只收 version、layouts、offscreen)`);
+  // offscreen:只在彈出畫面(賠率表、免費遊戲結算、說明頁)出現、主畫面量不到框的 item id;不要求框
+  const off = L?.offscreen == null ? [] : Array.isArray(L.offscreen) ? L.offscreen : (errs.push('offscreen 要是 item id 陣列'), []);
+  for (const id of off) if (typeof id !== 'string' || !plan.items.some(i => i.id === id)) errs.push(`offscreen 的 ${id} 不是 plan 的 item id`);
   const layouts = Array.isArray(L?.layouts) ? L.layouts : (errs.push('layouts 要是陣列'), []);
   const want = plan.design && plan.design.width >= plan.design.height ? 'landscape' : 'portrait';
   if (layouts.length !== 1) errs.push(`layouts 只放一個(${want},design = plan.design ${plan.design?.width}×${plan.design?.height});另一個方向前端顯示旋轉提示`);
@@ -261,12 +273,13 @@ export function layoutCheck(planPath, { file, art: artArg } = {}) {
     });
     // 主要元件都要有位置:滾輪區(reel-frame 素材或 area.reels)、plan 裡背景 / 框 / 按鈕 / 面板 / logo 每一項
     if (!plan.items.some(i => i.role === 'reel-frame' && seen.has(i.id)) && !seen.has('area.reels')) errs.push(`${where}: 要有滾輪區(reel-frame 素材或 area.reels)`);
-    const miss = plan.items.filter(i => LAYOUT_REQUIRED_ROLES.includes(i.role) && !seen.has(i.id)).map(i => i.id);
-    if (miss.length) errs.push(`${where}: 少了這些元件的位置:${miss.join(', ')}(畫面上量不到就從 plan 刪掉或回報)`);
+    for (const id of off) if (seen.has(id)) errs.push(`${where}: ${id} 同時在 elements 與 offscreen`);
+    const miss = plan.items.filter(i => LAYOUT_REQUIRED_ROLES.includes(i.role) && !seen.has(i.id) && !off.includes(i.id)).map(i => i.id);
+    if (miss.length) errs.push(`${where}: 少了這些元件的位置:${miss.join(', ')}(只在彈出畫面出現的列進 offscreen,不要從 plan 刪掉)`);
   });
   for (const l of layouts) { if (l?.name && l.name !== want) errs.push(`layout 的 name 要是 ${want}(plan.design 的方向)`); if (l?.design && (l.design.width !== plan.design?.width || l.design.height !== plan.design?.height)) errs.push(`layout 的 design 要等於 plan.design(${plan.design?.width}×${plan.design?.height})`); }
   if (errs.length) die(`layout.json 不通過:${errs.slice(0, 12).join(';')}`, 1, { ok: false, file: f, errors: errs });
-  return { ok: true, file: f, layouts: layouts.map(l => ({ name: l.name, design: l.design, elements: l.elements.length })) };
+  return { ok: true, file: f, layouts: layouts.map(l => ({ name: l.name, design: l.design, elements: l.elements.length })), offscreen: off.length };
 }
 
 // ---------- 專案層級張數累計 ----------
