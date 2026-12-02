@@ -194,6 +194,9 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
       // 賠率格(第 3 欄起):數字(可帶 x / × / 倍 / 千分位)、「無連線賠率」或「見無法從畫面判定」,不能空白
       const PAY = /^(\d[\d,]*(\.\d+)?\s*(x|×|倍)?|[x×]\s*\d[\d,]*(\.\d+)?|[-—–]|無連線賠率|見無法從畫面判定)$/i; // - / — = 這個連數不賠
       const badCells = dataRows.filter(r => r.length < 3 || r.slice(2).some(c => !PAY.test(c.replace(/`/g, '').trim()))).map(r => r[0]);
+      // 整列都是 -:分不出「不賠」和「看不到 / 沒有連線賠率」→ 要改填「無連線賠率」或「見無法從畫面判定」
+      const allDash = dataRows.filter(r => r.length >= 3 && r.slice(2).every(c => /^[-—–]$/.test(c.replace(/`/g, '').trim()))).map(r => r[0]);
+      if (allDash.length) errs.push(`符號表整列都是 -:${allDash.join(', ')}(沒有連線獎填「無連線賠率」,看不到填「見無法從畫面判定」)`);
       if (badCells.length) errs.push(`符號表的賠率格要是數字、-(這個連數不賠)、「無連線賠率」或「見無法從畫面判定」(不能空白):${badCells.join(', ')}`);
     }
   }
@@ -208,7 +211,7 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   const lineOf = (idx) => urlScan.slice(0, idx).split('\n').length;
   const domHits = [], sentenceHits = [];
   // 句子:前面是玩法常用英文字、後面是 Bet / Win / In / Me / My / Us / Id(Max.Bet、Total.Win、Line.Bet,後面可接 / 或空白);Vendor.Bet 這類前面是其他字的一律當網域
-  const SENT = /^(max|min|total|line|each|per|any|all|free|big|mega|bonus|wild|scatter|spin|auto|the|your|to|and|or)\.(Bet|Win|In|Me|My|Us|Id)(\/|$)/i, isSentence = (x) => SENT.test(String(x).trim()) && /\.[A-Z]/.test(x);
+  const SENT = /^(max|min|total|line|each|per|any|all|free|big|mega|bonus|wild|scatter|spin|auto|the|your|to|and|or)\.(Bet|Win|In|Me|My|Us|Id)(\/(?![A-Za-z0-9]).*)?$/i, isSentence = (x) => SENT.test(String(x).trim()) && /\.[A-Z]/.test(x); // 後面只能是結尾或「/ + 非英數」(Max.Bet/總注);/slots/… 這類英數路徑一律算網址
   for (const re of [/https?:\/\/[^\s)）」]*/gi, /(?:^|[\s(（「'"])(\/\/[\w-][^\s)）」]*)/gi, /\bwww\.[a-z0-9-]+\.[^\s)）」]*/gi, /\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\/[^\s)）」]*/gi, new RegExp(`\\b[a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*\\.(?:${COMMON})\\b`, 'gi')])
     for (const m of urlScan.matchAll(re)) { const at = m.index + (m[1] != null ? m[0].length - m[1].length : 0); (isSentence(m[0]) ? sentenceHits : domHits).push(lineOf(at)); } // // 那條的前綴(換行 / 括號)不算;Max.Bet/總注 這類句子另外提示
   for (const m of urlScan.matchAll(new RegExp(`\\b([a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*)\\.(${AMBIG})\\b(?!\\/)`, 'gi'))) {
@@ -606,7 +609,7 @@ if (isMain) {
       r = pendingItems(plan(), { art: f.art, redo });
     } else if (cmd === 'plan-sources') {
       // --inventory 可給多次(盤點 + 說明頁那幾次):圖片、圖集與網址合併後一起算
-      const invs = []; for (let i = 0; i < rest.length; i++) if (rest[i] === '--inventory') { const v = rest[i + 1]; if (!v || v.startsWith('--')) die('--inventory 缺值'); invs.push(readJson(v, 'inventory')); }
+      const invs = []; for (let i = 0; i < rest.length; i++) if (rest[i] === '--inventory') { const v = rest[i + 1]; if (!v || v.startsWith('--')) die('--inventory 缺值'); const j = readJson(v, 'inventory'); if (!j || typeof j !== 'object' || Array.isArray(j)) die(`${v} 不是 inventory 物件`); invs.push(j); }
       if (!invs.length) die('缺 --inventory <inventory.json>');
       r = planSources(mergeInventories(invs));
       // --plan:和 plan.json 現有的值合併(只加不刪;第二次起補說明頁時用,第一次的盤點已刪)
