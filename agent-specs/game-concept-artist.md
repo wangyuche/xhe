@@ -159,7 +159,7 @@
 ### 成功標準(這個模式)
 - 每次:`restyle.mjs audit --art art --plan art/restyle/plan.json` 通過(`art/` 下每張 PNG / JPG / WebP 的雜湊都不在 `source_fingerprints`);登入方式 ChatGPT;`restyle.mjs budget` 的累計張數寫進回報(`consistent: false` 時列差額);每張 `refs` 只有空陣列(試作)或 `restyle/anchor.png`;violations 為空;thread 目錄已刪;`scrub-check art/ --paths` hits = 0;`voice.mjs scan` found:false;git 變動只在 `art/`;`<tmp>`(含 Chrome profile)與 stage 已刪。
 - 第一次:每張截圖 Read 過;`plan.json`(帶所有 inventory,含 rules 與 inv-play,3a / 3b 之後重跑)、`assets.needs.json` 驗證通過;`restyle.mjs gameplay`(含 `--deny` 看到的原名稱)與 `restyle.mjs layout` 通過,回報寫原名稱檢查的詞數(不列詞);「只盤點」也附玩法規格摘要;試作 3 張(只盤點時 0 張);狀態 BLOCKED 附 items 表與選擇問題。
-- 第二次:每個 item 交付或列失敗 / 跳過;交付的都通過對應的 `sprite.mjs check` 並 Read 過、寫出至少兩項畫風比對;`assets.json` 驗證通過、新項目都是 `review: pending`;`sheet.png` 存在且 Read 過;`restyle.mjs gameplay` 與 `restyle.mjs layout` 仍通過。
+- 第二次:每個 item 交付或列失敗 / 跳過;交付的都通過對應的 `sprite.mjs check` 並 Read 過、寫出至少兩項畫風比對;`assets.json` 驗證通過、新項目都是 `review: pending`;`sheet.png` 存在且 Read 過;`restyle.mjs gameplay` 與 `restyle.mjs layout` 仍通過(佈局功能加入前做第一次的專案沒有 layout.json:有網址就補量,沒有就回報「版面自排」、不 BLOCKED)。
 
 ### 已知限制(回報要列)
 - 盤點靠頁面實際載入的檔案與截圖:要登入、地區限制、素材打包加密的遊戲抓不全 → 依截圖推定或 BLOCKED 請使用者提供能直接打開的網址。

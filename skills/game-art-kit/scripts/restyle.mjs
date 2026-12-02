@@ -213,10 +213,10 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   const domHits = [], sentenceHits = [];
   // 句子:前面是玩法常用英文字、後面是 Bet / Win / In / Me / My / Us / Id(Max.Bet、Total.Win、Line.Bet,後面可接 / 或空白);Vendor.Bet 這類前面是其他字的一律當網域
   // 句子開頭的常見字(玩法字與一般英文):只有「這些字.Bet / Win…」才可能是句點後少空格,其他一律當網域
-  const SENT_WORDS = 'max|min|total|line|each|per|any|all|free|big|mega|bonus|wild|scatter|spin|auto|the|your|to|and|or|pays|pay|wins|bets|lines|spins|credits|coins|round|rounds|game|games|mode|it|this|that|is|are|then|now|here|there';
+  const SENT_WORDS = 'max|min|total|line|each|per|any|all|free|big|mega|bonus|wild|scatter|spin|auto|the|your|to|and|or|pays|pay|wins|bets|lines|spins|credit|credits|coin|coins|symbol|symbols|reel|reels|ways|round|rounds|game|games|mode|it|this|that|is|are|then|now|here|there';
   const SENT = new RegExp(`^(${SENT_WORDS})\\.(Bet|Win|In|Me|My|Us|Id)(\\/(?![A-Za-z0-9]).*)?$`, 'i'); const isSentence = (x) => SENT.test(String(x).trim()) && /\.[A-Z]/.test(x); // 後面只能是結尾或「/ + 非英數」(Max.Bet/總注);/slots/… 這類英數路徑一律算網址
   for (const re of [/https?:\/\/[^\s)）」]*/gi, /(?:^|[\s(（「'"])(\/\/[\w-][^\s)）」]*)/gi, /\bwww\.[a-z0-9-]+\.[^\s)）」]*/gi, /\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\/(?:[^\s)）」]+|(?=[\s)）」])|$)/gim, new RegExp(`\\b[a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*\\.(?:${COMMON})\\b`, 'gi')])
-    for (const m of urlScan.matchAll(re)) { const at = m.index + (m[1] != null ? m[0].length - m[1].length : 0); const host = m[0].replace(/\/.*$/s, ''); if (/^(layout|gameplay|plan|style|assets|assets\.needs|budget|manifest|sheet|anchor|storyboard|STYLE)\.(json|md|png)$/i.test(host)) continue; if (new RegExp(`^(${SENT_WORDS})\\.(${AMBIG})$`, 'i').test(host) && /^[a-z0-9-]+\.[A-Z][a-z]*$/.test(host) && /^[^/]*(\/(?![A-Za-z0-9]).*)?$/s.test(m[0])) continue; (isSentence(m[0]) ? sentenceHits : domHits).push(lineOf(at)); } // 檔名(layout.json/)不算;max.Bet/總注 這類「小寫.玩法字」和 AMBIG 迴圈的 pays.Bet 一樣放過,其他(slotvendor.Com、vendor.Tw/)照擋 // // 那條的前綴(換行 / 括號)不算;Max.Bet/總注 這類句子另外提示
+    for (const m of urlScan.matchAll(re)) { const at = m.index + (m[1] != null ? m[0].length - m[1].length : 0); const host = m[0].replace(/\/.*$/s, ''); if (/^(layout|gameplay|plan|style|assets|assets\.needs|budget|manifest|sheet|anchor|storyboard|STYLE)\.(json|md|png)$/i.test(host) && /^[^/]*\/(?![A-Za-z0-9])/.test(m[0])) continue; /* kit 檔名後面沒有英數路徑才放過(plan.md/rules 照擋) */ if (new RegExp(`^(${SENT_WORDS})\\.(${AMBIG})$`, 'i').test(host) && /^[a-z0-9-]+\.[A-Z][a-z]*$/.test(host) && /^[^/]*(\/(?![A-Za-z0-9]).*)?$/s.test(m[0])) continue; (isSentence(m[0]) ? sentenceHits : domHits).push(lineOf(at)); } // 檔名(layout.json/)不算;max.Bet/總注 這類「小寫.玩法字」和 AMBIG 迴圈的 pays.Bet 一樣放過,其他(slotvendor.Com、vendor.Tw/)照擋 // // 那條的前綴(換行 / 括號)不算;Max.Bet/總注 這類句子另外提示
   for (const m of urlScan.matchAll(new RegExp(`\\b([a-z][a-z0-9-]*(?:\\.[a-z0-9-]+)*)\\.(${AMBIG})\\b`, 'gi'))) {
     if (new RegExp(`^(${SENT_WORDS})$`, 'i').test(m[1]) && /^[a-z0-9-]+$/.test(m[1]) && /^[A-Z]/.test(m[2])) continue; // pays.Bet:小寫的句子常見字 + 大寫玩法字 = 句子;slotvendor.Bet 照擋
     (isSentence(m[0]) ? sentenceHits : domHits).push(lineOf(m.index));
@@ -230,7 +230,7 @@ export function gameplayCheck(planPath, { file, art: artArg, deny = [] } = {}) {
   }
   // 先 NFKC(全形英數 → 半形),再在中日韓字和英數字的交界補空格再分詞(「由LuckyKoi觸發」→ 由 LuckyKoi 觸發)
   const spaced = scan.normalize('NFKC').replace(/([\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])(?=[A-Za-z0-9])|([A-Za-z0-9])(?=[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff])/g, '$1$2 ');
-  const hits = stemHits(spaced, new Set(plan.source_stems ?? []), [...(plan.allowed_stems ?? []), ...GAMEPLAY_TERMS]);
+  const hits = stemHits(spaced, new Set(plan.source_stems ?? []), [...(plan.allowed_stems ?? []), ...GAMEPLAY_TERMS, 'area', ...LAYOUT_AREAS.flatMap(n => n.split('-'))]); // 佈局區域名(area.info、area.paytable)也放行
   if (hits.length) errs.push(`用了原素材檔名裡的詞 ${hits.join(', ')}:改寫(一般描述詞經使用者同意寫進 plan 的 allowed_stems;註解裡也會檢查)`);
   const { hits: denied, ignored, ignored_short, checked } = denyHits(spaced, deny);
   if (denied.length) errs.push(`用了 --deny 列的原名稱(第 ${denied.join('、')} 個):改用 item id 或新題材(註解裡也會檢查)`);
