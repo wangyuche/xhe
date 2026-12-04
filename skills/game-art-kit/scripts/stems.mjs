@@ -78,12 +78,12 @@ export const pixelHash = (img) => createHash('sha256').update(`${img.width}x${im
 // 名稱像「符號中獎」演出 → win_like:名稱用 words() 拆開(_ - . 空白、camelCase、字母數字交界)後整詞比對 win / hit / celebrate / payout / highlight 等;
 // twinkle、white、window 不會中;有 big / mega / super / epic / huge / ultra / grand / total / jackpot 的(BigWin、mega_win)是整體大獎演出,不算符號的中獎動畫
 const WIN_WORDS = new Set(['win', 'wins', 'winning', 'winner', 'hit', 'hits', 'celebrate', 'celebration', 'payout', 'highlight', 'highlighted']);
-// big / mega / epic / huge / jackpot 出現就是大獎演出;super / grand / total / ultra 只有緊鄰 win 類詞才算(super_win 是大獎,super_seven_win 是符號的中獎動畫)
-const BIG_WORDS = new Set(['big', 'bigwin', 'mega', 'megawin', 'superwin', 'epic', 'epicwin', 'huge', 'jackpot']);
-const NEAR_BIG = new Set(['super', 'grand', 'total', 'ultra']);
+// 大獎演出:big / mega / epic / huge / jackpot / super / grand / total / ultra 緊鄰 win 類詞(big_win、BigWin、mega_win、super_win);
+// 不相鄰的照算符號的中獎動畫(big_fish_win、super_seven_win)
+const NEAR_BIG = new Set(['big', 'mega', 'epic', 'huge', 'jackpot', 'super', 'grand', 'total', 'ultra']);
 export const isWinLike = (name) => {
   const w = words(name), at = w.map((x, i) => WIN_WORDS.has(x) ? i : -1).filter(i => i >= 0);
-  if (!at.length || w.some(x => BIG_WORDS.has(x))) return false;
+  if (!at.length) return false;
   return !at.some(i => NEAR_BIG.has(w[i - 1]) || NEAR_BIG.has(w[i + 1]));
 };
 const maxTime = (v) => { let m = 0; const walk = (x) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') for (const [k, y] of Object.entries(x)) { if (k === 'time' && typeof y === 'number' && y > m) m = y; else walk(y); } }; walk(v); return m; };
@@ -111,12 +111,23 @@ export function animSummary(animations) {
   }
   return { groups: groups.size, animations: named.size, win_like: [...named.values()].filter(Boolean).length, binary: binary.size };
 }
+// 同一個圖集網址的各頁(TexturePacker multipack 的 textures[]、Spine 多頁)先合併 frames 再找序列
+export function atlasSequences(atlases) {
+  const byUrl = new Map(); for (const a of atlases ?? []) { if (!byUrl.has(a.url)) byUrl.set(a.url, []); byUrl.get(a.url).push(...(a.frames ?? [])); }
+  return [...byUrl].map(([url, frames]) => frameSequences({ url, frames })).filter(Boolean);
+}
 // 圖集裡「同名 + 流水號」的 frame(coin_win_0001…)→ 序列動畫:至少 4 張、尺寸都一樣、編號連續;
 // 靜態編號圖不算:前綴少於 3 個字母(L1..L5)、或最後一個詞是 symbol / high / low / icon / card / line / payline / frame / button / number 類(symbol_01..08、win_line_01..20)
 const SEQ_EXCLUDE = new Set(['symbol', 'symbols', 'sym', 'high', 'low', 'icon', 'icons', 'card', 'cards', 'item', 'items', 'line', 'lines', 'payline', 'paylines', 'frame', 'frames', 'btn', 'button', 'buttons', 'num', 'number', 'numbers', 'digit', 'digits', 'reel', 'reels', 'bg', 'level', 'lv']);
 export function frameSequences(atlas) {
   const groups = new Map();
-  for (const f of atlas?.frames ?? []) { const m = /^(.*?)[-_. ]?(\d{1,4})(\.[a-z0-9]+)?$/i.exec(String(f.name)); if (!m || !m[1]) continue; if (!groups.has(m[1])) groups.set(m[1], []); groups.get(m[1]).push({ n: Number(m[2]), w: f.width, h: f.height }); }
+  // Spine atlas 的同名 region + index(coin index 0..3)以 index 當編號;其他從名稱結尾的數字取
+  for (const f of atlas?.frames ?? []) {
+    let prefix, n;
+    if (Number.isInteger(f.index) && f.index >= 0) { prefix = String(f.name); n = f.index; }
+    else { const m = /^(.*?)[-_. ]?(\d{1,4})(\.[a-z0-9]+)?$/i.exec(String(f.name)); if (!m || !m[1]) continue; prefix = m[1]; n = Number(m[2]); }
+    if (!groups.has(prefix)) groups.set(prefix, []); groups.get(prefix).push({ n, w: f.width, h: f.height });
+  }
   const isSeq = (prefix, fs) => {
     const w = words(prefix);
     if (fs.length < 4 || prefix.replace(/[^a-z]/gi, '').length < 3 || !w.length || SEQ_EXCLUDE.has(w.at(-1))) return false;

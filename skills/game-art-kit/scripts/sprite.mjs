@@ -620,9 +620,16 @@ export function hybrid(sym, frames, W, H) {
     // 不先侵蝕:移動後只差 1–2 px 寬的細條(翅膀邊緣)也要算變動區,否則留下原圖的殘影輪廓
     const grown = dilate(ch, W, H, 2), mf = new Float32Array(N); for (let i = 0; i < N; i++) mf[i] = grown[i];
     const m = boxBlur(mf, W, H, 1), img = blank(W, H); let moved = 0;
+    const vs = new Uint8Array(N); for (let i = 0; i < N; i++) vs[i] = v.data[i * 4 + 3] >= 250 ? 1 : 0; const vcore = erode(vs, W, H, 3);
+    // 影片裡被主體包住的透明洞(色鍵殘色去背後的低 alpha,沒有和畫面外的透明區相連)→ 在原圖實心內部照樣保底;和外面相連的透明(主體移走了)不保底
+    const outside = new Uint8Array(N), st = [];
+    for (let i = 0; i < N; i++) { const x = i % W, y = (i - x) / W; if ((x === 0 || y === 0 || x === W - 1 || y === H - 1) && v.data[i * 4 + 3] < 128) { outside[i] = 1; st.push(i); } }
+    while (st.length) { const i = st.pop(), x = i % W, y = (i - x) / W; for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) { if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const j = ny * W + nx; if (!outside[j] && v.data[j * 4 + 3] < 128) { outside[j] = 1; st.push(j); } } }
     for (let i = 0; i < N; i++) {
       const o = i * 4, mm = m[i], as = base.data[o + 3] / 255, av = v.data[o + 3] / 255; if (mm > 0.5) moved++;
-      let a = mm * av + (1 - mm) * as; if (core[i]) a = 1;
+      // alpha 保底:原圖實心內部只在「沒動」的地方(mm < 0.5)保底;動了的地方改用這一格影片自己的實心內部保底
+      // (整個符號位移 / 縮放 / 彈跳時,影片已經透明的原位置不會留下原圖殘影);影片內部被包住的低 alpha 洞(色鍵殘色)仍保底
+      let a = mm * av + (1 - mm) * as; if ((core[i] && (mm < 0.5 || !outside[i])) || vcore[i]) a = 1;
       // 顏色權重:影片那邊依它的 alpha 算(mm × av),原圖補上其餘(1 − mm × av)。影片 alpha 很低(色鍵殘色)時顏色回到原圖,
       // core 區 alpha 被拉到 255 也不會留下不透明的暗青 / 紫斑
       const wv = mm * av, ws = (1 - wv) * as, den = ws + wv;
@@ -786,7 +793,7 @@ if (isMain) {
       if (flags.record != null) {
         if (flags.ref == null) die('--record 只和 --ref 一起用');
         const fr = info.filter(x => x.sharpness != null);
-        recordQuality(flags.record, flags.id, pixelSha16File(pos[0]), { check_ref: errs.length ? 'fail' : 'pass', symbol_sha: pixelSha16File(flags.ref), frames, density: Number(flags.density), first_1x: fr[0]?.sharpness_1x ?? null, sharp_min: fr.length ? Math.min(...fr.map(x => x.sharpness)) : null, fringe_max: fr.length ? Math.max(...fr.map(x => x.fringe)) : null, block_min: fr.length ? Math.min(...fr.map(x => x.block)) : null });
+        recordQuality(flags.record, flags.id, pixelSha16File(pos[0]), { check_ref: errs.length ? 'fail' : 'pass', symbol_sha: pixelSha16File(flags.ref), frames, columns: opts.columns ?? (frames > 1 ? sheetLayout(frames, opts.width).columns : 1), density: Number(flags.density), first_1x: fr[0]?.sharpness_1x ?? null, sharp_min: fr.length ? Math.min(...fr.map(x => x.sharpness)) : null, fringe_max: fr.length ? Math.max(...fr.map(x => x.fringe)) : null, block_min: fr.length ? Math.min(...fr.map(x => x.block)) : null });
       }
       console.log(JSON.stringify({ ok: errs.length === 0, errors: errs, frames: info }));
       process.exit(errs.length ? 1 : 0);
@@ -851,7 +858,7 @@ if (isMain) {
       if (sheetImg.width !== W * cols || sheetImg.height !== H * Math.ceil(frames / cols)) die(`sheet 尺寸 ${sheetImg.width}×${sheetImg.height} 和 --frames ${frames} --columns ${cols} --width ${W} --height ${H} 不符(應為 ${W * cols}×${H * Math.ceil(frames / cols)});不寫記錄`);
       const r = compareStrip(load(pos[0]), sheetImg, { width: W, height: H, frames, columns: cols, density: dens });
       mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, encodePng(r));
-      if (flags.record != null) { const sh = pixelSha16File(pos[1]); recordQuality(flags.record, flags.id, sh, { compare: relative(dirname(flags.record), out).split('\\').join('/'), compare_sheet_sha: sh }); }
+      if (flags.record != null) { const sh = pixelSha16File(pos[1]); recordQuality(flags.record, flags.id, sh, { compare: relative(dirname(flags.record), out).split('\\').join('/'), compare_sheet_sha: sh, compare_frames: frames, compare_columns: cols, compare_density: dens }); }
       console.log(JSON.stringify({ file: out, width: r.width, height: r.height }));
     } else die('用法:sprite.mjs info | density | fit | cover | check | clean | headshot | slices | anim-ref | hybrid | compare(見檔頭)');
   } catch (e) {

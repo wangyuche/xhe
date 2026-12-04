@@ -20,7 +20,7 @@ import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { decodePng } from './sprite.mjs';
-import { pixelHash, animationsFrom, frameSequences, animSummary } from './stems.mjs';
+import { pixelHash, animationsFrom, atlasSequences, animSummary } from './stems.mjs';
 
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const USAGE = '用法:node inventory.mjs <網址> --out <目錄> [--wait 15] [--click x,y[@秒]]... [--mobile] [--load-timeout 30]';
@@ -182,7 +182,8 @@ function spineAtlas(text, atlasUrl) {
       const rot = r.rotate?.[0]; const rotated = !!rot && rot !== 'false' && rot !== '0';
       const ow = r.orig ? n(r.orig, 0) : r.offsets ? n(r.offsets, 2) : w, oh = r.orig ? n(r.orig, 1) : r.offsets ? n(r.offsets, 3) : h;
       // Spine 3 的 rotate: true 時 size 是旋轉前的尺寸,在圖集上佔 h×w;Spine 4 的 bounds 也是旋轉前的尺寸
-      frames.push({ name: r.name, width: ow > 0 ? ow : w, height: oh > 0 ? oh : h, frame_width: w, frame_height: h, x, y, rotated });
+      const idx = n(r.index, 0); // 同名 region 的序列編號(-1 = 不是序列)
+      frames.push({ name: r.name, width: ow > 0 ? ow : w, height: oh > 0 ? oh : h, frame_width: w, frame_height: h, x, y, rotated, ...(Number.isInteger(idx) && idx >= 0 ? { index: idx } : {}) });
     }
     if (frames.length) { let image, image_key; try { const x = new URL(p.name, atlasUrl); x.hash = ''; image_key = x.href; image = stripQuery(x.href); } catch { image = null; image_key = null; } res.push({ url: stripQuery(atlasUrl), kind: 'spine', image, image_key, frames }); }
   }
@@ -305,6 +306,7 @@ function collect() {
     if (info.format === 'png') { try { im.pixel_sha256 = pixelHash(decodePng(b.buf)); } catch { /* interlace 等不支援 */ } }
     result.images.push(im);
   }
+  const atlasStart = result.atlases.length;
   for (const [u, b] of bodies) {
     if (b.kind !== 'text') continue;
     const text = b.buf.toString('utf8');
@@ -326,9 +328,10 @@ function collect() {
         f.sha256 = pixelHash(crop);
       }
       result.atlases.push(a);
-      const seq = frameSequences(a); if (seq) result.animations.push(seq);
     }
   }
+  // 同一圖集網址的各頁合併後再找序列(multipack 的序列分在不同頁)
+  for (const seq of atlasSequences(result.atlases.slice(atlasStart))) result.animations.push(seq);
 }
 
 // ---------- 主流程 ----------

@@ -479,9 +479,9 @@ export function pendingItems(planPath, { art: artArg, redo = [] }) {
   }
   // 中獎動畫(ComfyUI,不送 Codex、不算 Codex 張數,也不算進 ComfyUI 的 40 次、次數只記在回報):還沒交付的列在 win_anims.todo
   // 已交付但品質記錄不齊或第一格符號換過 → 也列 todo(附原因);assets.json 只讀一次
-  const af = join(art, 'assets', 'assets.json'); let assetsList = []; if (existsSync(af)) { try { assetsList = JSON.parse(readFileSync(af, 'utf8')).assets ?? []; } catch { /* 交給 anims 檢查 */ } }
-  const win_anims = { todo: [], delivered: [] };
-  for (const i of plan.items.filter(x => x.win_anim?.has)) {
+  const af = join(art, 'assets', 'assets.json'); let assetsList = [], assetsErr = null; if (existsSync(af)) { try { assetsList = JSON.parse(readFileSync(af, 'utf8')).assets ?? []; } catch (e) { assetsErr = `art/assets/assets.json 讀不到(${e.message}):中獎動畫的交付狀態無法判定`; } }
+  const win_anims = { todo: [], delivered: [], ...(assetsErr ? { error: assetsErr } : {}) };
+  for (const i of assetsErr ? [] : plan.items.filter(x => x.win_anim?.has)) {
     const id = winAnimId(i), a = assetsList.find(x => x?.id === id);
     if (!a) { win_anims.todo.push({ id, reason: '還沒交付' }); continue; }
     const bad = animDeliveryProblems(art, i, a);
@@ -538,7 +538,9 @@ export function animQuality(art, sym, a, assetsList = null) {
   if (!hit) return { problem: `沒有交付的這張的 check --ref 記錄(或記錄的是別張):${how}${broken.length ? `;這些品質記錄壞了(不是 JSON),讀不到:${broken.join(', ')}` : ''}` };
   if (hit.r.check_ref !== 'pass') return { problem: `check --ref 記錄是 ${hit.r.check_ref ?? '空的'}(不通過的不能交付):照訊息 hybrid 或重跑影片` };
   if (!hit.r.compare || hit.r.compare_sheet_sha !== sheet || !existsSync(join(out, hit.d, hit.r.compare))) return { problem: `沒有這張的對照圖記錄:${how}` };
-  if (hit.r.frames !== a.frames?.count || (a.density != null && Math.abs((hit.r.density ?? 0) - a.density) > 1e-3)) return { problem: `品質記錄檢查的是 ${hit.r.frames} 格、density ${hit.r.density},交付的是 ${a.frames?.count} 格、density ${a.density}:用交付的參數重跑 check --ref --record` };
+  const dOk = (v) => a.density == null || Math.abs((v ?? 0) - a.density) <= 1e-3, cOk = (v) => a.frames?.columns == null || v == null || v === a.frames.columns;
+  if (hit.r.frames !== a.frames?.count || !dOk(hit.r.density) || !cOk(hit.r.columns)) return { problem: `品質記錄檢查的是 ${hit.r.frames} 格、density ${hit.r.density}、columns ${hit.r.columns ?? '—'},交付的是 ${a.frames?.count} 格、density ${a.density}、columns ${a.frames?.columns}:用交付的參數重跑 check --ref --record` };
+  if (hit.r.compare_frames !== a.frames?.count || !dOk(hit.r.compare_density) || !cOk(hit.r.compare_columns)) return { problem: `對照圖記錄的參數(${hit.r.compare_frames ?? '—'} 格、density ${hit.r.compare_density ?? '—'}、columns ${hit.r.compare_columns ?? '—'})和交付的不同:用交付的參數重跑 compare --record` };
   if (hit.r.symbol_sha !== symSha) return { problem: `第一格的 ${sym.id} 已經換過(重做符號後):以新的 ${sym.id} 重做中獎動畫`, stale: true };
   return { ok: true, records: [...new Set(recs.map(x => `out/${x.d}/quality.json`))] };
 }
