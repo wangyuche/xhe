@@ -100,9 +100,9 @@ function semanticItem(kind, a, i, root, errs) {
     }
     if (kind === 'needs' && a.width && a.height && a.density) {
       // 和 sprite.mjs density 同樣取整:寬無條件捨去、高用實際 density 四捨五入
-      // frames 的高 = 最近的偶數(sprite.mjs density 同樣算法),這裡取可能較大的那個偶數做上限檢查
-      const W = Math.floor(a.width * a.density + 1e-9), H0 = Math.round(a.height * +(W / a.width).toFixed(4)), n = a.frames?.count ?? 1;
-      const H = a.type === 'frames' && H0 % 2 ? H0 + 1 : H0;
+      // frames 和 sprite.mjs density 一致:寬向下取偶數,高 = 用那個寬的 density 換算後最近的偶數
+      const fr = a.type === 'frames', W0 = Math.floor(a.width * a.density + 1e-9), W = fr && W0 % 2 && W0 > 2 ? W0 - 1 : W0, n = a.frames?.count ?? 1;
+      const dens = +(W / a.width).toFixed(4), H = fr ? Math.max(2, 2 * Math.round((a.height * dens) / 2)) : Math.round(a.height * dens);
       const cols = Math.max(1, Math.min(n, Math.floor(2048 / W))), rows = Math.ceil(n / cols);
       if (Math.max(W, H) > 2048 || H * rows > 2048) errs.push(`${p}: 顯示尺寸 × density 超過 2048(PX-RES-01);降低 density 或不指定(交給 sprite.mjs density 算)`);
       else if (a.type === 'frames' && !packedFits(n, W, H)) errs.push(`${p}: frames 加 gutter 打包後超過 2048(stack-pixi build-assets 每格四邊 8 px、格距對齊 16;PX-RES-04 / 06);降低 density、減少格數,或不指定 density(交給 sprite.mjs density 算)`);

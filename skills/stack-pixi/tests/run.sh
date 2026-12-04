@@ -60,6 +60,10 @@ t "typecheck" npm run typecheck
 t "vitest" npx --no vitest run
 t "build 輸出到暫存(--outDir),專案內沒有 dist/" bash -c "npm run build -- --outDir '$W/dist-check' --emptyOutDir >/dev/null 2>&1 && test -f '$W/dist-check/.vite/manifest.json' && test ! -e dist"
 D="$W/dist-check"
+# src/components/fx/ 是可選的:刪掉後 typecheck、vitest、build 仍要過(quality-probe 用 glob 載入 fx)
+mv "$P/src/components/fx" "$W/fx.bak"
+t  "刪掉可選的 src/components/fx/ 後 typecheck / vitest / build 仍通過" bash -c "npm run typecheck >/dev/null 2>&1 && npx --no vitest run >/dev/null 2>&1 && npx --no vite build --outDir '$W/dist-nofx' >/dev/null 2>&1"
+mv "$W/fx.bak" "$P/src/components/fx"; rm -rf "$W/dist-nofx"
 
 # --- 檢查腳本 ---
 t  "check-layers 通過" node "$K/scripts/check-layers.mjs" "$P"

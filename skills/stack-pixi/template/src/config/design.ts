@@ -20,7 +20,7 @@ export const FX_TRIGGERS: readonly string[] = [];
 export const FX_TINT: Readonly<Record<string, FxTint>> = {};
 /** 沒有設定色的 key 直接丟錯(不靜默變成白光);上線前由 fx-tint.test.ts 擋下。 */
 export function fxTint(key: string): FxTint {
-  const t = FX_TINT[key];
+  const t = Object.prototype.hasOwnProperty.call(FX_TINT, key) ? FX_TINT[key] : undefined; // 'constructor' etc. are not colours
   if (!t) throw new Error(`FX_TINT has no colour for "${key}" (PX-FX-02: add it in src/config/design.ts)`);
   return t;
 }

@@ -96,7 +96,12 @@ export class SceneManager {
     if (groupTier(group) !== '0.5x' || this.tierOf(group) !== '1x' || this.failedTiers.has(`${group}:1x`)) return;
     this.upgrading = group;
     void prepareTier(group, '1x').then((ok) => {
-      if (!ok) { if (this.current === cur) this.failedTiers.add(`${group}:1x`); this.upgrading = undefined; return; }
+      if (!ok) {
+        this.upgrading = undefined;
+        if (this.current === cur) this.failedTiers.add(`${group}:1x`);
+        else this.checkTier(); // cancelled because the scene changed: the new scene decides for itself
+        return;
+      }
       if (this.current !== cur) { this.dropUpgrade(group); return; }
       const tick = (): void => {
         if (this.current !== cur) { this.stopCommitTick(); this.dropUpgrade(group); return; }

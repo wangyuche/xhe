@@ -1,7 +1,6 @@
-import { Container, Graphics, NineSliceSprite, Sprite, type Application } from 'pixi.js';
+import { Container, Graphics, NineSliceSprite, Sprite, type Application, type Texture } from 'pixi.js';
 import { acquireGroup, describeTexture, entry, frameTextures, groupTier, releaseGroup, texture } from '../../src/assets';
 import { tierFor } from '../../src/assets/tier';
-import { FxTextures } from '../../src/components/fx/fx-textures';
 import { computeFit, orientedFit } from '../../src/core/layout';
 import { readSafeArea } from '../../src/core/safe-area';
 
@@ -15,7 +14,14 @@ export const BACKDROP = 0x808080;
 
 let overlay: Container | undefined;
 let held: string | undefined;
-let fx: FxTextures | undefined;
+/**
+ * The fx folder is optional (projects without light effects delete it): load it through a glob, which is simply empty when the
+ * folder is gone, so typecheck / build / the other quality tests keep working and only the glow test skips.
+ */
+const fxModules = import.meta.glob<{ FxTextures: new () => { glow: Texture } }>('../../src/components/fx/fx-textures.ts');
+let fx: { glow: Texture } | undefined;
+/** ticker state before the probe stopped it (restored by hide). */
+let tickerWasStarted: boolean | undefined;
 
 export interface Shown {
   /** device-pixel rect of the drawn image */
@@ -41,6 +47,7 @@ function backdrop(app: Application): Container {
   o.addChild(new Graphics().rect(0, 0, app.screen.width, app.screen.height).fill(BACKDROP));
   app.stage.addChild(o);
   overlay = o;
+  tickerWasStarted ??= app.ticker.started;
   app.ticker.stop();
   return o;
 }
@@ -63,10 +70,12 @@ export async function show(app: Application, group: string, id: string, frame = 
   return { ...r, tier: groupTier(group), mipLevels: tex.source.mipLevelCount, mipmap: e.mipmap === true, file1x: e.files['1x.png'] ?? e.files['1x.jpg'], frames: e.frames };
 }
 
-/** Draw the fx glow texture (PX-FX-01) at `cssSize` px, tinted, additive, over the backdrop. */
-export function showGlow(app: Application, cssSize: number, tint = 0xffc040): Shown {
+/** Draw the fx glow texture (PX-FX-01) at `cssSize` px, tinted, additive, over the backdrop; null when src/components/fx/ was deleted. */
+export async function showGlow(app: Application, cssSize: number, tint = 0xffc040): Promise<Shown | null> {
   hide(app);
-  fx ??= new FxTextures();
+  const load = Object.values(fxModules)[0];
+  if (!load) return null;
+  fx ??= new (await load()).FxTextures();
   const o = backdrop(app);
   const sprite = new Sprite(fx.glow);
   sprite.blendMode = 'add';
@@ -82,7 +91,8 @@ export function hide(app: Application): void {
   overlay = undefined;
   if (held) releaseGroup(held);
   held = undefined;
-  app.ticker.start();
+  if (tickerWasStarted) app.ticker.start(); // only restart what the probe stopped
+  tickerWasStarted = undefined;
 }
 
 export const tiers = (groups: readonly string[]): Record<string, string | undefined> => Object.fromEntries(groups.map((g) => [g, groupTier(g)]));

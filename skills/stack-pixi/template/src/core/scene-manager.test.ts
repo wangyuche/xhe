@@ -71,6 +71,18 @@ describe('PX-RES-07 tier upgrade in SceneManager', () => {
     expect(assets.prepareTier).toHaveBeenCalledWith('title', '1x');
   });
 
+  it('A was upgrading when B took over: the load of A comes back cancelled (false) → B is checked, not marked failed', async () => {
+    const { sm, scene } = setup();
+    sm.current = scene('title');
+    const d = deferred();
+    assets.prepareTier.mockReturnValueOnce(d.p).mockReturnValue(new Promise(() => {}));
+    sm.layout(); // A (title) starts its 1x load
+    sm.current = scene('play'); // B is now current (it grew while loading; its own check was skipped)
+    d.resolve(false); // B's switch released A's group, which cancelled the prepared tier
+    await flush();
+    expect(assets.prepareTier).toHaveBeenLastCalledWith('play', '1x');
+  });
+
   it('a failed 1x load is not retried on every resize, only after a scene switch', async () => {
     const { sm, scene } = setup();
     sm.current = scene('title');

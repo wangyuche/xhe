@@ -13,5 +13,7 @@ describe('PX-FX-02 effect colours come from the asset (one table, no fallback)',
   });
   it('an unknown key throws instead of silently drawing white light', () => {
     expect(() => fxTint('__no_such_key__')).toThrow(/FX_TINT/);
+    expect(() => fxTint('constructor')).toThrow(/FX_TINT/);
+    expect(() => fxTint('toString')).toThrow(/FX_TINT/);
   });
 });

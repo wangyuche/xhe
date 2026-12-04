@@ -202,7 +202,9 @@ test('quality: fx glow renders as a smooth gradient in game — no bands, no har
   const { context, page } = await openContext(browser, size);
   await gotoReady(page);
   await loadProbe(page);
-  const s = await page.evaluate(() => (window as any).__q.showGlow((window as any).__app, 512)) as Shown;
+  const s = await page.evaluate(() => (window as any).__q.showGlow((window as any).__app, 512)) as Shown | null;
+  test.skip(s === null, '專案刪掉了可選的 src/components/fx/(沒有程式光效);有光效時要用 fx 元件或同等的平滑漸層紋理');
+  if (!s) return;
   const shot = await page.screenshot({ scale: 'device', animations: 'disabled' });
   await page.evaluate(() => (window as any).__q.hide((window as any).__app));
   const px = await rgb(shot, s);

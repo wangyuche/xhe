@@ -411,6 +411,8 @@ echo '{"version":1,"design":{"width":1920,"height":1080},"needs":[{"id":"fx.ok",
 node -e 'const j={version:1,assets:[{id:"fx.even",type:"frames",group:"table",files:["table/fx.even.png"],width:101,height:99,density:1.4851,anchor:[0.5,0.5],frames:{count:2,fps:10,frameWidth:150,frameHeight:148,columns:2},source:"out/x/manifest.json#e",review:"pending"}]};require("fs").writeFileSync(process.argv[1],JSON.stringify(j));j.assets[0].frames.frameWidth=151;j.assets[0].density=1.495;require("fs").writeFileSync(process.argv[2],JSON.stringify(j))' "$W/v/even.json" "$W/v/odd.json"
 o="$(V assets "$W/v/even.json" 2>&1)"; o2="$(V assets "$W/v/odd.json" 2>&1)"
 echo "$o" | grep -q '"ok":true' && echo "$o2" | grep -q '要是偶數' && ok "schema assets:frames 高就近偶數(148,±1)接受、奇數格寬(151)拒絕" || bad "schema assets 偶數" "$o | $o2"
+echo '{"version":1,"design":{"width":1920,"height":1080},"needs":[{"id":"fx.odd","type":"frames","group":"g","purpose":"p","width":1009,"height":1009,"frames":{"count":2,"fps":10},"density":1}]}' > "$W/v/odd-w.json"
+o="$(V needs "$W/v/odd-w.json")" && ok "schema needs:frames 1009×1009 density 1 兩格(寬高先取偶數 1008,和 sprite.mjs 一致)→ 通過" || bad "schema needs 1009" "$o"
 o="$(V needs "$W/v/gutter-ok.json")" && ok "schema needs:1012 px 寬 2 格(格距 2048)與非 frames 的 1020 px 單張都通過" || bad "schema needs gutter ok" "$o"
 mkdir -p "$W/v/table"
 echo '{"version":1,"design":{"width":1920,"height":1080},"needs":[{"id":"hero.run","type":"frames","group":"table","purpose":"跑","width":120,"height":160,"frames":{"count":4,"fps":10},"character":"farmer"},{"id":"sfx.jump","type":"sfx","group":"table","purpose":"跳","durationSec":1}]}' > "$W/v/needs.json"
