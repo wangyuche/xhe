@@ -1,5 +1,5 @@
 {
-  "$comment": "素材改風格的 art/restyle/plan.json(game-concept-artist 寫;restyle.mjs needs / trial / gen 讀)。width/height 是交付的顯示尺寸;stretch_to 是原顯示尺寸(遊戲端用 nineSlice 拉到這個尺寸)。source_fingerprints / source_stems 由 restyle.mjs plan-sources 產生,不含原檔名。source_url 是本機 / 區網位址(localhost、*.local、127/10/192.168/172.16–31/169.254/100.64–127 開頭)時改寫成固定字串 \"<local>\"(環境值不進 git)。驗證:node <kit>/schemas/validate.mjs plan <檔案> [--inventory <inventory.json>]",
+  "$comment": "素材改風格的 art/restyle/plan.json(game-concept-artist 寫;restyle.mjs needs / trial / gen 讀)。width/height 是交付的顯示尺寸;stretch_to 是原顯示尺寸(遊戲端用 nineSlice 拉到這個尺寸)。source_fingerprints / source_stems 由 restyle.mjs plan-sources 產生,不含原檔名。item.win_anim(symbol-*)記參考遊戲哪些符號有中獎動畫(只有有無 / 秒數 / 來源,不存原動畫名稱)。source_url 是本機 / 區網位址(localhost、*.local、127/10/192.168/172.16–31/169.254/100.64–127 開頭)時改寫成固定字串 \"<local>\"(環境值不進 git)。驗證:node <kit>/schemas/validate.mjs plan <檔案> [--inventory <inventory.json>]",
   "type": "object",
   "required": ["version", "source_url", "captured_at", "design", "scale", "trials", "items", "skipped", "source_fingerprints", "source_stems"],
   "additionalProperties": false,
@@ -19,6 +19,7 @@
     "skipped": { "type": "array", "items": { "$ref": "#/$defs/skip" } },
     "source_fingerprints": { "type": "array", "items": { "$ref": "#/$defs/fingerprint" } },
     "source_stems": { "type": "array", "items": { "type": "string", "pattern": "^[0-9a-f]{16}$" } },
+    "win_anim_confirmed_none": { "type": "boolean", "$comment": "盤點看到像中獎演出的動畫、但判斷參考遊戲沒有任何符號有中獎動畫時才寫 true(明確放行;回報必列,請使用者確認)" },
     "allowed_stems": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9]+$" } }
   },
   "$defs": {
@@ -42,7 +43,12 @@
         "stretch_to": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 },
         "subject": { "type": "string", "minLength": 1 },
         "gen_aspect": { "enum": ["square", "portrait", "landscape"] },
-        "estimated": { "type": "boolean" }
+        "estimated": { "type": "boolean" },
+        "win_anim": {
+          "$comment": "只用在 symbol-*:參考遊戲這個符號有沒有中獎動畫(has)、長度(seconds,看得到才寫,只是參考、不影響交付)、從哪裡看出來(source)。不存原動畫名稱與原圖;has: true 時 restyle.mjs needs 自動加 anim.<名稱>-win(frames 8 格、12 fps、尺寸同符號)",
+          "type": "object", "required": ["has"], "additionalProperties": false,
+          "properties": { "has": { "type": "boolean" }, "seconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 30 }, "source": { "enum": ["spine", "sequence", "screen"] } }
+        }
       },
       "allOf": [
         { "if": { "required": ["stretch_to"] }, "then": { "required": ["nineSlice"] } }

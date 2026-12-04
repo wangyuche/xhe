@@ -3,9 +3,15 @@
 // ipadapter-only:只有 Flux dev + IP-Adapter 節點與模型(沒有 Qwen-Image-Edit、Kontext),測 check 不列沒有骨架的方法。
 // 行為:/prompt 收到未知節點 → 400 node_errors;含 "FAIL" 提示詞 → 執行錯誤;含 "SLOW" → 永遠不完成(測逾時);
 // 其他 → 0.3 秒後完成,輸出一張 width×height 的 PNG(取 EmptySD3LatentImage 的尺寸,沒有就 64×64)。
+// 圖生影片(LoadImage 指到這次 /upload/image 上傳過的 PNG):依 length 輸出 N 格,以上傳圖為底(色鍵底保留),非底色區域加一個逐格移動的亮點、整體亮度微幅變化;
+// 上傳圖找不到時照舊輸出 3 張純色格。
 import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
 import { deflateSync, crc32 } from 'node:zlib';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const { decodePng, encodePng } = await import(join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'sprite.mjs'));
+const uploads = new Map(); // 上傳檔名 → PNG 內容
 
 const [port, logFile, profile] = process.argv.slice(2);
 const log = (o) => appendFileSync(logFile, JSON.stringify(o) + '\n');
@@ -80,6 +86,15 @@ function wav(silent = false) {
   for (let i = 0; i < n; i++) b.writeInt16LE(silent ? 0 : Math.round(Math.sin(2 * Math.PI * 440 * i / sr) * 8000), 44 + i * 2);
   return b;
 }
+// 圖生影片的第 k 格:上傳圖(先等比蓋滿成 w×h)為底;外框中位色 = 底色,底色以外的像素亮度 ±3%,主體中央附近一個亮點逐格往右移(第 0 格沒有)
+function videoFrame(src, k, w, h) {
+  const out = { width: w, height: h, data: Buffer.alloc(w * h * 4) }, s = Math.max(w / src.width, h / src.height);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const sx = Math.min(src.width - 1, Math.floor((x - w / 2) / s + src.width / 2)), sy = Math.min(src.height - 1, Math.floor((y - h / 2) / s + src.height / 2)); src.data.copy(out.data, (y * w + x) * 4, (sy * src.width + sx) * 4, (sy * src.width + sx) * 4 + 4); }
+  const bg = [0, 1, 2].map(c => out.data[c]), isBg = (o) => Math.max(...[0, 1, 2].map(c => Math.abs(out.data[o + c] - bg[c]))) < 40, f = 1 + 0.03 * Math.sin(k);
+  for (let o = 0; o < out.data.length; o += 4) { out.data[o + 3] = 255; if (!isBg(o)) for (let c = 0; c < 3; c++) out.data[o + c] = Math.min(255, Math.round(out.data[o + c] * f)); }
+  if (k > 0) { const cx = w / 2 - w * 0.08 + (k % 8) * w * 0.02, cy = h / 2, r = w * 0.025; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = (y * w + x) * 4; if (Math.hypot(x - cx, y - cy) < r && !isBg(o)) { out.data[o] = 255; out.data[o + 1] = 240; out.data[o + 2] = 160; } } }
+  return encodePng(out);
+}
 const jobs = new Map(); // id → {graph, done, error, w, h}
 let n = 0;
 const body = (req) => new Promise(r => { const c = []; req.on('data', d => c.push(d)); req.on('end', () => r(Buffer.concat(c))); });
@@ -93,6 +108,10 @@ createServer(async (req, res) => {
     const s = b.toString('latin1');
     entry.type = (s.match(/name="type"\r\n\r\n([^\r]*)/) || [])[1];
     entry.filename = (s.match(/filename="([^"]+)"/) || [])[1];
+    // 取出檔案內容(multipart:filename 那段的標頭之後、到下一個 boundary 之前)
+    const bnd = (/boundary=([^;]+)/.exec(req.headers['content-type'] || '') || [])[1];
+    const at = s.indexOf('filename="'); const st = at >= 0 ? s.indexOf('\r\n\r\n', at) + 4 : -1;
+    if (bnd && st > 3) { const en = s.indexOf('\r\n--' + bnd, st); if (en > st) uploads.set(entry.filename, b.subarray(st, en)); }
   } else if (b.length) { try { entry.body = JSON.parse(b.toString()); } catch { entry.body = b.length; } }
   log(entry);
   const p = u.pathname;
@@ -108,9 +127,12 @@ createServer(async (req, res) => {
     const id = `fake-${++n}`;
     const VIDEO_LATENTS = ['EmptyLTXVLatentVideo', 'Wan22ImageToVideoLatent', 'WanImageToVideo', 'EmptyHunyuanLatentVideo'];
     const lat = Object.values(g).find(v => ['EmptySD3LatentImage', ...VIDEO_LATENTS].includes(v.class_type))?.inputs ?? {};
-    const frames = Object.values(g).some(v => VIDEO_LATENTS.includes(v.class_type)) ? 3 : 1; // 影片:逐格輸出 3 張
+    const isVideo = Object.values(g).some(v => VIDEO_LATENTS.includes(v.class_type));
+    const upName = String(Object.values(g).find(v => v.class_type === 'LoadImage')?.inputs?.image ?? '').replace(/ \[temp\]$/, '');
+    const src = isVideo && uploads.has(upName) ? (() => { try { return decodePng(uploads.get(upName)); } catch { return null; } })() : null;
+    const frames = isVideo ? (src && Number(lat.length) > 0 ? Number(lat.length) : 3) : 1; // 影片:有上傳圖時依 length,否則 3 張
     const text = JSON.stringify(g);
-    const job = { frames, audio: Object.values(g).some(v => v.class_type === 'PreviewAudio'), alpha: Object.values(g).some(v => v.class_type === 'JoinImageWithAlpha'), w: lat.width ?? 64, h: lat.height ?? 64, done: false, error: /FAIL/.test(text), slow: /SLOW/.test(text), dropview: /DROPVIEW/.test(text), silent: /SILENT/.test(text), pending: /QUEUED/.test(text), queueErr: /QUEUEDOWN/.test(text) ? 1e9 : /QUEUEERR/.test(text) ? 3 : 0, histDrop: /FLAKYHIST/.test(text) ? 2 : 0 };
+    const job = { frames, src, audio: Object.values(g).some(v => v.class_type === 'PreviewAudio'), alpha: Object.values(g).some(v => v.class_type === 'JoinImageWithAlpha'), w: lat.width ?? 64, h: lat.height ?? 64, done: false, error: /FAIL/.test(text), slow: /SLOW/.test(text), dropview: /DROPVIEW/.test(text), silent: /SILENT/.test(text), pending: /QUEUED/.test(text), queueErr: /QUEUEDOWN/.test(text) ? 1e9 : /QUEUEERR/.test(text) ? 3 : 0, histDrop: /FLAKYHIST/.test(text) ? 2 : 0 };
     jobs.set(id, job);
     // QUEUED:先排隊 2.5 秒(queue_pending),再執行 0.3 秒
     if (job.pending) setTimeout(() => { job.pending = false; setTimeout(() => { job.done = true; }, 300); }, 2500);
@@ -131,6 +153,7 @@ createServer(async (req, res) => {
     if (!j) return send(res, 404, {});
     if (j.dropview) return req.socket.destroy();
     if (j.audio) return send(res, 200, wav(j.silent), 'audio/wav');
+    if (j.src) return send(res, 200, videoFrame(j.src, Number((/_(\d+)\.png$/.exec(u.searchParams.get('filename')) || [])[1] ?? 0), j.w, j.h), 'image/png');
     return send(res, 200, png(j.w, j.h, j.alpha), 'image/png');
   }
   if (p === '/queue' && req.method === 'GET' && [...jobs.values()].some(j => j.queueErr > 0 && !j.done)) { for (const j of jobs.values()) if (j.queueErr > 0) j.queueErr--; return send(res, 500, { error: 'busy' }); }

@@ -618,7 +618,7 @@ CH="${CHROME_PATH:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}
 INV="$RW/inv/inventory.json"
 nochrome() { ! pgrep -f "user-data-dir=$RW/" >/dev/null; }
 if [ -x "$CH" ]; then
-  o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/slot/" --out "$RW/inv" --wait 6 --click 100,100)"; rc=$?
+  o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/slot/" --out "$RW/inv" --wait 6 --click 100,100)"; rc=$?; INVO="$o"
   [ $rc -eq 0 ] && [ -s "$RW/inv/shot-1.png" ] && [ -s "$RW/inv/shot-2.png" ] && [ -s "$RW/inv/shot-3.png" ] && [ ! -e "$RW/inv/chrome" ] && nochrome \
     && ok "inventory:載入、3 張截圖、結束後 Chrome 關掉且拋棄式 profile 已刪" || bad "inventory 基本" "rc=$rc $o"
   [ "$(jq_ 'j.images.map(i=>i.url.split("/").pop()+":"+i.format+":"+i.width+"x"+i.height).sort().join(",")' < "$INV")" = "after_click.png:png:20x20,bg_dragon_palace.png:png:160x90,hero.png:png:48x24,lantern.jpg:jpeg:70x50,spark.gif:gif:1x1,sym:png:8x8,sym:png:8x8,sym_avif.avif:avif:24x16,symbols.png:png:64x32,ui_panel.png:png:300x100,ui_spin_btn.png:png:64x64,ui_turbo.png:png:48x48" ] \
@@ -634,6 +634,8 @@ if [ -x "$CH" ]; then
   px() { node --input-type=module -e "const { decodePng } = await import(process.argv[1] + '/scripts/sprite.mjs'); const fs = await import('node:fs'); const i = decodePng(fs.readFileSync(process.argv[2])); const o = (Number(process.argv[4]) * i.width + Number(process.argv[3])) * 4; console.log([...i.data.subarray(o, o + 3)].join(','))" "$K" "$@"; }
   [ "$(px "$RW/inv/shot-3.png" 400 260)" = "255,0,0" ] && [ "$(px "$RW/inv/shot-3.png" 1184 624)" = "40,180,60" ] && [ "$(px "$RW/inv/shot-3.png" 100 100)" = "250,250,0" ] && [ "$(px "$RW/inv/shot-3.png" 700 100)" = "30,60,90" ] \
     && ok "fake-slot:素材真的畫在 canvas 上(截圖看得到背景、圖集 frame、按鈕、點擊後的圖)" || bad "fake-slot 截圖內容" "$(px "$RW/inv/shot-3.png" 400 260) $(px "$RW/inv/shot-3.png" 1184 624) $(px "$RW/inv/shot-3.png" 100 100) $(px "$RW/inv/shot-3.png" 700 100)"
+  [ "$(jq_ 'j.animations.map(a=>a.kind+":"+a.animations.map(x=>x.name+"="+(x.seconds??x.frames)+(x.win_like?"*":"")).join("|")).sort().join(",")' < "$INV")" = "sequence:pearl_win=3*,spine:tiger_claw_win=1.2*|idle=2" ] && echo "$INVO" | grep -q '"win_like":2' \
+    && ok "inventory:動畫設定(Spine skeleton JSON 的動畫名稱與秒數、Pixi spritesheet animations 的格數;像中獎演出的標 win_like)" || bad "inventory 動畫" "$(jq_ 'j.animations' < "$INV") $INVO"
   o="$(HOME="$REAL_HOME" node "$K/scripts/inventory.mjs" "http://127.0.0.1:$SPORT/adaptive/" --out "$RW/inv2" --wait 3)"; rc=$?
   [ $rc -eq 0 ] && [ "$(jq_ 'j.adaptive_canvas+":"+j.atlases[0].frames[0].name' < "$RW/inv2/inventory.json")" = "true:btn_koi.png" ] && [ ! -e "$RW/inv2/chrome" ] \
     && ok "inventory:自適應 canvas(兩種視窗屬性尺寸不同)→ adaptive_canvas true;TexturePacker array frames" || bad "inventory adaptive" "rc=$rc $o"
@@ -664,7 +666,8 @@ const red = { width: 32, height: 32, data: Buffer.alloc(32 * 32 * 4) }; for (let
 const bg = Buffer.from(await (await fetch(u + '/slot/assets/bg_dragon_palace.png')).arrayBuffer());
 const inv = { version: 1, url: u + '/slot/', final_url: u + '/slot/', images: [{ url: u + '/slot/assets/bg_dragon_palace.png', width: 160, height: 90, sha256: c.createHash('sha256').update(bg).digest('hex') }],
   atlases: [{ url: u + '/slot/assets/symbols.json', kind: 'texturepacker', frames: [{ name: 'dragon_gold.png', width: 32, height: 32, frame_width: 32, frame_height: 32, sha256: pixelHash(red) }, { name: 'sym_PearlHigh.png', width: 40, height: 40 }] },
-    { url: u + '/slot/assets/hero.atlas', kind: 'spine', frames: [{ name: 'tiger_claw', width: 24, height: 24 }, { name: 'phoenixFeather', width: 24, height: 24 }] }] };
+    { url: u + '/slot/assets/hero.atlas', kind: 'spine', frames: [{ name: 'tiger_claw', width: 24, height: 24 }, { name: 'phoenixFeather', width: 24, height: 24 }] }],
+  animations: [{ kind: 'spine', url: u + '/slot/assets/hero.json', animations: [{ name: 'tiger_claw_win', seconds: 1.2, win_like: true }, { name: 'idle', seconds: 2, win_like: false }] }, { kind: 'sequence', url: u + '/slot/assets/symbols.json', animations: [{ name: 'pearl_win', frames: 3, win_like: true }] }] };
 fs.writeFileSync(INV, JSON.stringify(inv));
 EOF
 )" "$K" "$INV" "$SPORT"
@@ -681,9 +684,9 @@ const fs = require("fs"), src = JSON.parse(fs.readFileSync(process.argv[1], "utf
 const plan = { version: 1, source_url: "https://example.com/slot/", captured_at: "2026-12-01T10:00:00Z", design: { width: 1280, height: 720 }, scale: 1,
   trials: [{ n: 1, interpretation: "bold ink outlines, flat washi paper colors, warm red and indigo" }, { n: 2, interpretation: "thin lines, soft watercolor shading, pastel tones" }, { n: 3, interpretation: "no outlines, glossy lacquer rendering, deep black and amber" }],
   items: [
-    { id: "symbol.high1", group: "symbols", role: "symbol-high", type: "sprite", width: 120, height: 120, subject: "a red paper lamp with silk tassels", gen_aspect: "square" },
-    { id: "symbol.wild", group: "symbols", role: "symbol-wild", type: "sprite", width: 120, height: 120, subject: "a jade koi fish leaping", gen_aspect: "square" },
-    { id: "symbol.low-a", group: "symbols", role: "symbol-low", type: "sprite", width: 120, height: 120, subject: "the playing-card letter A carved in cedar wood", gen_aspect: "square" },
+    { id: "symbol.high1", group: "symbols", role: "symbol-high", type: "sprite", width: 120, height: 120, subject: "a red paper lamp with silk tassels", gen_aspect: "square", win_anim: { has: true, seconds: 1.2, source: "spine" } },
+    { id: "symbol.wild", group: "symbols", role: "symbol-wild", type: "sprite", width: 120, height: 120, subject: "a jade koi fish leaping", gen_aspect: "square", win_anim: { has: false } },
+    { id: "symbol.low-a", group: "symbols", role: "symbol-low", type: "sprite", width: 120, height: 120, subject: "the playing-card letter A carved in cedar wood", gen_aspect: "square", win_anim: { has: false } },
     { id: "bg.main", group: "bg", role: "background", type: "background", width: 1280, height: 720, opaque: true, subject: "a misty bamboo forest at dawn", gen_aspect: "landscape" },
     { id: "ui.panel", group: "ui", role: "panel", type: "ui", width: 300, height: 200, nineSlice: [20, 20, 20, 20], stretch_to: [600, 200], subject: "a lacquered wooden panel with brass corners", gen_aspect: "landscape" } ],
   skipped: [{ what: "animated main character", reason: "Spine 動畫" }], ...src };
@@ -713,9 +716,42 @@ pmod 'p.source_url="<local>"' "$RW/pl.json"; o="$(V plan "$RW/pl.json")" && pmod
   && ok "validate plan:source_url 是本機 / 區網位址(192.168 / 127 / .local / localhost / 172.16–31)→ 要改寫成 \"<local>\";\"<local>\" 與公開位址通過" || bad "plan source_url <local>" "$o $o2"
 
 # needs
-o="$(R needs --plan "$PL")" && V needs "$RA/restyle/assets.needs.json" >/dev/null && grep -q 'nineSlice 拉到 600×200' "$RA/restyle/assets.needs.json" && [ "$(jq_ 'j.needs.length+":"+j.design.width' < "$RA/restyle/assets.needs.json")" = "5:1280" ] \
-  && ok "restyle needs:plan → assets.needs.json(通過 needs 驗證、stretch_to 寫進 purpose)" || bad "restyle needs" "$o"
+o="$(R needs --plan "$PL")" && V needs "$RA/restyle/assets.needs.json" >/dev/null && grep -q 'nineSlice 拉到 600×200' "$RA/restyle/assets.needs.json" && [ "$(jq_ 'j.needs.length+":"+j.design.width' < "$RA/restyle/assets.needs.json")" = "6:1280" ] && grep -q '"id": "anim.high1-win"' "$RA/restyle/assets.needs.json" \
+  && ok "restyle needs:plan → assets.needs.json(通過 needs 驗證、stretch_to 寫進 purpose、有中獎動畫的符號自動加 anim.<名稱>-win)" || bad "restyle needs" "$o"
 o="$(R needs --plan "$RW/p1.json" --art "$RA" 2>&1)"; [ $? -eq 2 ] && ok "restyle needs:plan 驗證不通過 → 結束碼 2" || bad "needs 壞 plan" "$o"
+# 中獎動畫(使用者 2026-12-04:盤點漏掉哪些符號有中獎動畫)
+o="$(V needs "$RA/restyle/assets.needs.json")" && [ "$(jq_ 'JSON.stringify([j.needs.find(n=>n.id==="anim.high1-win")].map(n=>[n.type,n.group,n.width,n.height,n.frames]))' < "$RA/restyle/assets.needs.json")" = '[["frames","anim",120,120,{"count":8,"fps":12}]]' ] && ! grep -qi 'tiger\|pearl_win\|claw' "$RA/restyle/assets.needs.json" "$PL" \
+  && ok "中獎動畫:anim.high1-win 是 frames 8 格 12 fps、尺寸同符號;plan / needs 不含原動畫名稱" || bad "anim needs" "$o $(cat "$RA/restyle/assets.needs.json")"
+pmod 'p.items.forEach(i=>delete i.win_anim)' "$RW/pw1.json"; o="$(V plan "$RW/pw1.json" --inventory "$INV")"; rc=$?
+[ $rc -eq 1 ] && echo "$o" | grep -q '盤點看到 2 個像中獎演出的動畫,這些符號沒標 win_anim:symbol.high1, symbol.wild, symbol.low-a' && o2="$(V plan "$RW/pw1.json")" \
+  && ok "validate plan --inventory:盤點看到中獎動畫、plan 沒標 win_anim(重現 brass-fortune 漏掉)→ 不通過並列出符號;沒帶 inventory(第二次)不要求" || bad "win_anim 漏標" "rc=$rc $o ${o2:-}"
+pmod 'p.items.forEach(i=>{if(i.win_anim)i.win_anim={has:false}})' "$RW/pw2.json"; o="$(V plan "$RW/pw2.json" --inventory "$INV")"; [ $? -eq 1 ] && echo "$o" | grep -q '沒有任何符號標 has: true' && ok "validate plan --inventory:看到中獎動畫但全部 has: false → 不通過" || bad "win_anim 全 false" "$o"
+pmod 'p.items.forEach(i=>{if(i.win_anim)i.win_anim={has:false}});p.win_anim_confirmed_none=true' "$RW/pw2b.json"; o="$(V plan "$RW/pw2b.json" --inventory "$INV")" \
+  && pmod 'p.win_anim_confirmed_none=true' "$RW/pw2c.json" && { o2="$(V plan "$RW/pw2c.json")"; [ $? -eq 1 ]; } && echo "$o2" | grep -q '互相矛盾' \
+  && ok "validate plan:全部 has: false 要明確寫 win_anim_confirmed_none: true 才放行;和 has: true 同時出現 → 不通過" || bad "win_anim_confirmed_none" "$o ${o2:-}"
+node -e 'const fs=require("fs"),i=JSON.parse(fs.readFileSync(process.argv[1]));i.animations=[{kind:"spine",url:i.url,animations:[{name:"bigwin_intro",seconds:3,win_like:false},{name:"mega_win",seconds:4,win_like:false},{name:"twinkle",seconds:1,win_like:false}]}];fs.writeFileSync(process.argv[2],JSON.stringify(i))' "$INV" "$RW/inv-big.json"
+R plan-sources --inventory "$RW/inv-big.json" --plan "$RW/pw1.json" > "$RW/src-big.json"; node -e 'const fs=require("fs"),p=JSON.parse(fs.readFileSync(process.argv[1])),s=JSON.parse(fs.readFileSync(process.argv[2]));Object.assign(p,s);fs.writeFileSync(process.argv[3],JSON.stringify(p))' "$RW/pw1.json" "$RW/src-big.json" "$RW/pw1b.json"
+o="$(V plan "$RW/pw1b.json" --inventory "$RW/inv-big.json")" && o2="$(node --input-type=module -e "const { isWinLike } = await import('$K/scripts/stems.mjs'); console.log(['symbol_win','wildHit','highlight_01','BigWin','big_win_intro','mega_win','twinkle','white_glow','window'].map(isWinLike).join())")" && [ "$o2" = "true,true,true,false,false,false,false,false,false" ] \
+  && ok "win_like:拆詞後整詞比對(twinkle / white / window 不算)、BigWin / mega_win 這類整體大獎演出不算;參考遊戲只有大獎演出時 plan 不用標 win_anim 也通過" || bad "win_like 只有 bigwin" "$o ${o2:-}"
+pmod 'p.items[3].win_anim={has:true};p.items[1].win_anim={has:false,seconds:1}' "$RW/pw3.json"; o="$(V plan "$RW/pw3.json")"; [ $? -eq 1 ] && echo "$o" | grep -q 'win_anim 只用在 symbol-\*' && echo "$o" | grep -q 'has 是 false 時不寫' && ok "validate plan:win_anim 只用在 symbol-*、has false 不寫秒數" || bad "win_anim 語意" "$o"
+pmod 'p.items.push({id:"anim.high1-win",group:"anim",role:"effect",type:"sprite",width:10,height:10,subject:"x",gen_aspect:"square"})' "$RW/pw4.json"; o="$(V plan "$RW/pw4.json")"; [ $? -eq 1 ] && echo "$o" | grep -q '撞名' && ok "validate plan:中獎動畫 id 和既有 item 撞名 → 不通過" || bad "win_anim 撞名" "$o"
+o="$(node --input-type=module -e "const { frameSequences } = await import('$K/scripts/stems.mjs'); console.log(JSON.stringify(frameSequences({ url: 'u', frames: ['coin_win_0001.png','coin_win_0002.png','coin_win_0003.png','btn.png','a1.png','a2.png'].map(name => ({ name })) })))")"
+[ "$o" = '{"kind":"sequence","url":"u","animations":[{"name":"coin_win","frames":3,"win_like":true}]}' ] && ok "stems frameSequences:圖集同名 + 流水號 ≥ 3 張 → 序列動畫(少於 3 張不算)" || bad "frameSequences" "$o"
+AN="$RW/an/art"; mkdir -p "$AN/restyle" "$AN/assets/symbols" "$AN/assets/anim"; cp "$PL" "$AN/restyle/plan.json"; APL="$AN/restyle/plan.json"
+o="$(R anims --plan "$APL" --needs-only 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '沒有 .*assets.needs.json' && ok "restyle anims:沒有 needs → 不通過,提示重跑 restyle.mjs needs" || bad "anims 沒 needs" "$o"
+R needs --plan "$APL" >/dev/null; o="$(R anims --plan "$APL" --needs-only)" && [ "$(echo "$o" | jq_ 'j.win_anims.map(w=>w.id+"<"+w.symbol).join()')" = "anim.high1-win<symbol.high1" ] && ok "restyle anims --needs-only:needs 有 anim.high1-win → 通過" || bad "anims needs-only" "$o"
+node -e 'const fs=require("fs"),f=process.argv[1],d=JSON.parse(fs.readFileSync(f));d.needs=d.needs.filter(n=>n.group!=="anim");fs.writeFileSync(f,JSON.stringify(d))' "$AN/restyle/assets.needs.json"
+o="$(R anims --plan "$APL" --needs-only 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q 'assets.needs.json 少了 anim.high1-win(symbol.high1 有中獎動畫):重跑 restyle.mjs needs' && ok "restyle anims:plan 標了中獎動畫、needs 沒有對應 anim 項 → 不通過並指出要補的 id" || bad "anims 漏 needs" "$o"
+R needs --plan "$APL" >/dev/null; pmod 'p.items[0].win_anim={has:false}' "$RW/pw5.json"; o="$(R anims --plan "$RW/pw5.json" --art "$AN" --needs-only 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '有 anim.high1-win,但 plan 沒有符號標' && ok "restyle anims:needs 留著 plan 沒標的 anim 項 → 不通過" || bad "anims 多餘 needs" "$o"
+o="$(R anims --plan "$APL" 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q 'anim.high1-win 沒交付:先交付 symbol.high1' && ok "restyle anims:符號都還沒交付 → 不通過、提示先交付符號" || bad "anims 沒符號" "$o"
+o="$(R pending --plan "$APL")" && [ "$(echo "$o" | jq_ 'j.win_anims.todo.map(t=>t.id+":"+t.reason).join()+"/"+j.win_anims.delivered.length')" = "anim.high1-win:還沒交付/0" ] && ok "restyle pending:列出還沒交付的中獎動畫(第 0 步算 ComfyUI 生成數)" || bad "pending win_anims" "$o"
+node -e 'const fs=require("fs");fs.writeFileSync(process.argv[1],JSON.stringify({version:1,assets:[{id:"symbol.high1",type:"sprite",group:"symbols",files:["symbols/symbol.high1.png"],width:120,height:120,density:2,anchor:[0.5,0.5],source:"out/x/manifest.json#a",review:"pending"}]}))' "$AN/assets/assets.json"; : > "$AN/assets/symbols/symbol.high1.png"
+o="$(R anims --plan "$APL" 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q 'anim.high1-win 沒交付(symbol.high1 在參考遊戲有中獎動畫):以交付的 symbol.high1 為第一格:sprite.mjs anim-ref → ComfyUI wan22-i2v-14b → sprite.mjs hybrid' && ok "restyle anims:符號已交付、中獎動畫沒交付(重現漏做)→ 不通過並寫出補做流程" || bad "anims 沒交付" "$o"
+node -e 'const fs=require("fs"),f=process.argv[1],d=JSON.parse(fs.readFileSync(f));d.assets.push({id:"anim.high1-win",type:"frames",group:"anim",files:["anim/anim.high1-win.png"],width:120,height:120,density:2,frames:{count:4,fps:12,frameWidth:240,frameHeight:240,columns:4},anchor:[0.5,0.5],source:"out/x/manifest.json#b",review:"pending"});fs.writeFileSync(f,JSON.stringify(d))' "$AN/assets/assets.json"
+o="$(R anims --plan "$APL" 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '交付內容不對:要是 frames 8 格 12 fps;檔案不存在' && ok "restyle anims:交付的格數不對、檔案不存在 → 不通過" || bad "anims 交付內容" "$o"
+node -e 'const fs=require("fs"),f=process.argv[1],d=JSON.parse(fs.readFileSync(f));d.assets[1].frames={count:8,fps:12,frameWidth:240,frameHeight:240,columns:8};fs.writeFileSync(f,JSON.stringify(d))' "$AN/assets/assets.json"; : > "$AN/assets/anim/anim.high1-win.png"
+o="$(R anims --plan "$APL" 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q 'anim.high1-win 沒有交付的這張的 check --ref 記錄' && ok "restyle anims:格數尺寸都對、但沒有 check --ref / 對照圖的品質記錄 → 不通過(不知道有沒有檢查就不算完成)" || bad "anims 缺品質記錄" "$o"
+rm -rf "$RW/an"
 o="$(R prompt --plan "$PL" --trial 2)" && echo "$o" | grep -q 'soft watercolor' && echo "$o" | grep -q 'red paper lamp' && echo "$o" | grep -q 'jade koi' && echo "$o" | grep -q 'letter A' && ok "restyle prompt --trial:代表組合(高分 1、Wild、低分 A)+ 該詮釋" || bad "prompt trial" "$o"
 
 # trial(假 codex,不附圖)
@@ -971,6 +1007,84 @@ rm -rf "$TT"; [ "$GAKROOT_EXISTED" = 0 ] && rmdir "$GAKROOT" 2>/dev/null # 只�
 o="$(node "$K/scripts/comfy.mjs" scrub-check "$RA" --paths)" && ! grep -rq "$W" "$RA" && ok "素材改風格產出不含本機絕對路徑(scrub-check --paths)" || bad "restyle 路徑" "$o"
 unset CODEX_EXE CODEX_HOME FAKE_CODEX_LOG
 
+# symbol 中獎循環:anim-ref / hybrid / check --ref / compare(使用者 2026-12-04:影片格直接縮回 1x 糊、有紫紅雜邊卻被交付)
+HY="$W/hy"; mkdir -p "$HY"
+node --input-type=module -e "$(cat <<'JS'
+const [K, D] = process.argv.slice(1);
+const S = await import(K + '/scripts/sprite.mjs'); const fs = await import('node:fs');
+const put = (f, im) => fs.writeFileSync(D + '/' + f, S.encodePng(im));
+// 原 symbol:120×120 透明,橘色圓盤 + 深棕描邊 + 格紋細節(銳利)
+const sym = S.blank(120, 120);
+for (let y = 0; y < 120; y++) for (let x = 0; x < 120; x++) { const r = Math.hypot(x - 59.5, y - 59.5), o = (y * 120 + x) * 4; if (r > 42) continue; const c = r > 38 ? [60, 30, 10] : ((x >> 2) + (y >> 2)) & 1 ? [235, 150, 40] : [200, 100, 20]; sym.data.set([...c, 255], o); }
+sym.hasAlpha = true; put('sym.png', sym);
+const greenSym = S.blank(120, 120); for (let i = 0; i < sym.data.length; i += 4) if (sym.data[i + 3]) greenSym.data.set([30, 200, 40, 255], i); put('green.png', greenSym);
+// 模擬影片:anim-ref 的綠底 480×480、整張模糊(影片較軟)、圓盤內一個亮點逐格移動;bad 版另在輪廓外加 2 px 紫紅邊(第一輪的雜邊)
+const ref = S.animRef(sym, 480, 480, 'auto').image, p = S.refPlacement(sym, 480, 480);
+const blur = (im, r) => { const o = { width: im.width, height: im.height, data: Buffer.from(im.data) }; for (let y = 0; y < im.height; y++) for (let x = 0; x < im.width; x++) for (let c = 0; c < 3; c++) { let s = 0, n = 0; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) { const xx = Math.min(im.width - 1, Math.max(0, x + dx)), yy = Math.min(im.height - 1, Math.max(0, y + dy)); s += im.data[(yy * im.width + xx) * 4 + c]; n++; } o.data[(y * im.width + x) * 4 + c] = Math.round(s / n); } return o; };
+const cx = p.ox + 60 * p.k, cy = p.oy + 60 * p.k, R = 42 * p.k;
+for (const kind of ['ok', 'bad']) for (let i = 1; i <= 5; i++) {
+  const f = { width: 480, height: 480, data: Buffer.from(ref.data) };
+  for (let y = 0; y < 480; y++) for (let x = 0; x < 480; x++) { const o = (y * 480 + x) * 4, d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+    if (kind === 'bad' && d > R && d <= R + 2 * p.k) f.data.set([190, 40, 200], o);
+    if (i > 1 && Math.hypot(x - (cx - 40 + i * 14), y - cy) < 14) f.data.set([255, 240, 160], o); }
+  put(kind + '-' + i + '.png', blur(f, 3));
+}
+// 第一輪的做法:影片格簡單門檻去背、沒有去溢色 / 混合,直接縮回 1x(糊 + 紫紅邊)
+const naive = S.blank(120 * 5, 120);
+for (let i = 1; i <= 5; i++) { const f = S.decodePng(fs.readFileSync(D + '/bad-' + i + '.png')); for (let q = 0; q < f.data.length; q += 4) f.data[q + 3] = f.data[q + 1] - Math.max(f.data[q], f.data[q + 2]) > 60 ? 0 : 255; f.hasAlpha = true; S.blit(naive, S.resample(f, p.ox, p.oy, 120 * p.k, 120 * p.k, 120, 120), (i - 1) * 120, 0); }
+naive.hasAlpha = true; put('naive.png', naive);
+JS
+)" "$K" "$HY"
+o="$(S anim-ref "$HY/sym.png" --out "$HY/ref.png" --width 480 --height 480)" && [ "$(echo "$o" | jq_ 'j.key+":"+j.background+":"+j.width')" = "green:#00b140:480" ] && o2="$(S anim-ref "$HY/green.png" --out "$HY/ref2.png" --width 480 --height 480)" && [ "$(echo "$o2" | jq_ 'j.key')" = magenta ] \
+  && { o3="$(S anim-ref "$HY/green.png" --out "$HY/ref3.png" --width 480 --height 480 --key green 2>&1)"; [ $? -eq 1 ]; } && echo "$o3" | grep -q '換另一個 --key' && ok "sprite anim-ref:色鍵底(預設綠 #00b140,主體偏綠自動改洋紅;指定的色鍵會吃掉主體 → 結束碼 1)" || bad "anim-ref" "$o ${o2:-} ${o3:-}"
+o="$(S check "$HY/naive.png" --width 120 --height 120 --frames 5 --columns 5 --ref "$HY/sym.png" --density 2)"; rc=$?
+[ $rc -eq 1 ] && echo "$o" | grep -q '第 1 格比原 symbol 糊' && echo "$o" | grep -q '輪廓外有異色雜邊' && echo "$o" | grep -q 'sprite.mjs hybrid' \
+  && ok "sprite check --ref:重現第一輪(影片格直接縮回 1x:糊 + 紫紅邊)→ 不通過,訊息指出改用 hybrid 或重跑" || bad "check --ref 擋糊 / 紫邊" "rc=$rc $o"
+o="$(S check "$HY/naive.png" --width 120 --height 120 --frames 5 --columns 5)"; [ $? -eq 0 ] && ok "sprite check(不加 --ref):同一組糊 + 紫紅邊的序列照樣通過 → 證明舊檢查擋不到,要加 --ref" || bad "check 對照" "$o"
+o="$(S hybrid "$HY"/bad-{1,2,3,4,5,4,3,2}.png --symbol "$HY/sym.png" --out "$HY/hy.png" --width 120 --height 120 --frames-dir "$HY/hyf")" && [ "$(echo "$o" | jq_ 'j.key+":"+j.frames+":"+j.columns+":"+(j.motion[0]===0&&j.motion[3]>0.01)')" = "green:8:8:true" ] && [ -s "$HY/hyf/frame-8.png" ] \
+  && o2="$(S check "$HY/hy.png" --width 120 --height 120 --frames 8 --columns 8 --ref "$HY/sym.png" --density 2)" && [ "$(echo "$o2" | jq_ 'j.frames[0].sharpness_1x>=0.99&&j.frames.every(f=>f.fringe===0)')" = true ] \
+  && ok "sprite hybrid:同一組糊 + 紫紅邊的影片格(pingpong 8 格)混合後:第 1 格 = 原圖、靜止區用原圖像素、只有移動的亮點用影片 → check --ref 通過" || bad "hybrid" "$o ${o2:-}"
+o="$(S hybrid "$HY/ok-1.png" "$HY/ok-1.png" --symbol "$HY/sym.png" --out "$HY/still.png" --width 120 --height 120)"; [ $? -eq 1 ] && echo "$o" | grep -q '影片沒有動作' && ok "sprite hybrid:每格都一樣(影片沒動)→ 結束碼 1" || bad "hybrid 沒動" "$o"
+o="$(S hybrid "$HY/sym.png" "$HY/sym.png" --symbol "$HY/sym.png" --out "$HY/x.png" --width 120 --height 120 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '不是白 / 綠 / 洋紅' && ok "sprite hybrid:影片格底色不是白 / 綠 / 洋紅(不是 anim-ref 的底)→ 結束碼 2" || bad "hybrid 底色" "$o"
+o="$(S check "$HY/hy.png" --width 120 --height 120 --frames 8 --columns 8 --ref "$HY/sym.png" 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '要一起給' && ok "sprite check:--ref 沒給 --density → 結束碼 2(以顯示大小比較)" || bad "check --ref 缺 density" "$o"
+o="$(S compare "$HY/sym.png" "$HY/hy.png" --frames 8 --width 120 --height 120 --columns 8 --density 2 --out "$HY/cmp.png")" && [ "$(C pngsize "$HY/cmp.png")" = '{"width":620,"height":76}' ] && ok "sprite compare:原圖 | 8 格,顯示大小(÷ density)、深色底對照圖" || bad "compare" "$o $(C pngsize "$HY/cmp.png")"
+# 端到端(離線):anim-ref → 假 ComfyUI wan22-i2v-14b(依 length 出格、以上傳圖為底)→ hybrid → check --ref --record → compare --record → 交付 → restyle anims 通過;重做符號後 → 不通過
+E="$HY/e2e"; EA="$E/art"; EQ="$EA/out/20261204-anim/quality.json"; mkdir -p "$EA/restyle" "$EA/assets/symbols" "$EA/assets/anim" "$EA/out/20261204-anim"
+pmod 'p.items[0].width=60;p.items[0].height=60' "$EA/restyle/plan.json"; R needs --plan "$EA/restyle/plan.json" >/dev/null; cp "$HY/sym.png" "$EA/assets/symbols/symbol.high1.png"
+node -e 'require("fs").writeFileSync(process.argv[1],JSON.stringify({version:1,assets:[{id:"symbol.high1",type:"sprite",group:"symbols",files:["symbols/symbol.high1.png"],width:60,height:60,density:2,anchor:[0.5,0.5],source:"out/x/manifest.json#a",review:"pending"}]}))' "$EA/assets/assets.json"
+S anim-ref "$EA/assets/symbols/symbol.high1.png" --out "$E/ref.png" --width 480 --height 480 >/dev/null; LI="$(C upload "$E/ref.png" --prefix e2e-anim | jq_ 'j.loadImage')"
+r="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$E/v" --name anim.high1-win-v1 --set unet_high=h --set unet_low=l --set clip=c --set vae=v --set lora_strength=1 --set prompt=p --set negative=n --set width=480 --set height=480 --set length=17 --set seed=1 --set "ref=$LI" --set lora_high=lh --set lora_low=ll --set steps=4 --set cfg=1 --set shift=5 --set split=2 2>&1)"
+D="$(S density --width 60 --height 60 --frames 8)"; C8="$(echo "$D" | jq_ 'j.columns')"
+V1="$E/v/anim.high1-win-v1"; o="$(S hybrid "$V1"-{1,3,5,7,9,7,5,3}.png --symbol "$EA/assets/symbols/symbol.high1.png" --out "$E/stage/anim/anim.high1-win.png" --width 120 --height 120 2>&1)" \
+  && o2="$(S check "$E/stage/anim/anim.high1-win.png" --width 120 --height 120 --frames 8 --columns "$C8" --ref "$EA/assets/symbols/symbol.high1.png" --density 2 --record "$EQ" --id anim.high1-win)" \
+  && o3="$(S compare "$EA/assets/symbols/symbol.high1.png" "$E/stage/anim/anim.high1-win.png" --frames 8 --width 120 --height 120 --columns "$C8" --density 2 --out "$EA/out/20261204-anim/anim.high1-win-compare.png" --record "$EQ" --id anim.high1-win)" \
+  && [ -s "$V1-17.png" ] && [ ! -e "$V1-18.png" ] && [ "$(jq_ 'j.items["anim.high1-win"].check_ref+":"+j.items["anim.high1-win"].compare' < "$EQ")" = "pass:anim.high1-win-compare.png" ] \
+  && ok "端到端:anim-ref → 假 ComfyUI 影片(依 length 出 17 格、保留色鍵底)→ hybrid → check --ref 通過並寫品質記錄 → compare 記對照圖" || bad "中獎動畫端到端" "$r $o ${o2:-} ${o3:-}"
+cp "$E/stage/anim/anim.high1-win.png" "$EA/assets/anim/"
+node -e 'const fs=require("fs"),f=process.argv[1],d=JSON.parse(fs.readFileSync(f));d.assets.push({id:"anim.high1-win",type:"frames",group:"anim",files:["anim/anim.high1-win.png"],width:60,height:60,density:2,frames:{count:8,fps:12,frameWidth:120,frameHeight:120,columns:Number(process.argv[2])},anchor:[0.5,0.5],source:"out/20261204-anim/manifest.json#anim.high1-win.png",review:"pending"});fs.writeFileSync(f,JSON.stringify(d))' "$EA/assets/assets.json" "$C8"
+o="$(R anims --plan "$EA/restyle/plan.json")" && [ "$(echo "$o" | jq_ 'j.delivered.join()')" = "anim.high1-win" ] && o2="$(R pending --plan "$EA/restyle/plan.json")" && [ "$(echo "$o2" | jq_ 'j.win_anims.todo.length+":"+j.win_anims.delivered.join()')" = "0:anim.high1-win" ] \
+  && ok "restyle anims:交付的動畫有 check --ref pass 與對照圖記錄、第一格是目前的符號 → 通過;pending 不再列 todo" || bad "anims 端到端通過" "$o ${o2:-}"
+node -e 'const fs=require("fs"),f=process.argv[1],d=JSON.parse(fs.readFileSync(f));d.items["anim.high1-win"].check_ref="fail";fs.writeFileSync(process.argv[2],JSON.stringify(d))' "$EQ" "$E/q-fail.json"; cp "$EQ" "$E/q-ok.json"; cp "$E/q-fail.json" "$EQ"
+o="$(R anims --plan "$EA/restyle/plan.json" 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q 'check --ref 記錄是 fail' && ok "restyle anims:品質記錄是 fail → 不通過" || bad "anims 記錄 fail" "$o"; cp "$E/q-ok.json" "$EQ"
+node --input-type=module -e "const S = await import('$K/scripts/sprite.mjs'); const fs = await import('node:fs'); const f = '$EA/assets/symbols/symbol.high1.png'; const im = S.decodePng(fs.readFileSync(f)); for (let i = 0; i < im.data.length; i += 4) if (im.data[i + 3]) im.data[i + 2] = 120; fs.writeFileSync(f, S.encodePng(im));"
+o="$(R anims --plan "$EA/restyle/plan.json" 2>&1)"; rc=$?; o2="$(R pending --plan "$EA/restyle/plan.json")"
+[ $rc -eq 1 ] && echo "$o" | grep -q '第一格的 symbol.high1 已經換過' && echo "$o2" | jq_ 'j.win_anims.todo.map(t=>t.id).join()' | grep -q '^anim.high1-win$' \
+  && ok "重做符號後舊的中獎動畫不算完成:anims 不通過、pending 列回 todo(比對品質記錄裡第一格符號的雜湊)" || bad "符號重做後 anim" "rc=$rc $o ${o2:-}"
+node --input-type=module -e "$(cat <<'JS'
+const [K, D] = process.argv.slice(1);
+const S = await import(K + '/scripts/sprite.mjs'); const fs = await import('node:fs');
+// 平滑的原圖(漸層 + 細紋,沒有格紋)→ 縮一半再最近鄰放大 2 倍(點陣感:顯示大小的銳利度反而不低)
+const W = 120, sym = S.blank(W, W); let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const r = Math.hypot(x - 59.5, y - 59.5); if (r > 42) continue; const n = rnd() * 40; sym.data.set(r > 39 ? [60, 30, 10, 255] : [Math.round(150 + x * 0.6 + n), Math.round(90 + y * 0.5 + n / 2), 30, 255], (y * W + x) * 4); }
+sym.hasAlpha = true; fs.writeFileSync(D + '/smooth.png', S.encodePng(sym));
+const sm = S.resample(sym, 0, 0, W, W, W / 2, W / 2), nn = S.blank(W, W);
+for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) sm.data.copy(nn.data, (y * W + x) * 4, ((y >> 1) * (W / 2) + (x >> 1)) * 4, ((y >> 1) * (W / 2) + (x >> 1)) * 4 + 4);
+nn.hasAlpha = true; fs.writeFileSync(D + '/nn.png', S.encodePng(nn));
+JS
+)" "$K" "$HY"
+o="$(S check "$HY/nn.png" --width 120 --height 120 --ref "$HY/smooth.png" --density 2)"; rc=$?; o2="$(S check "$HY/smooth.png" --width 120 --height 120 --ref "$HY/smooth.png" --density 2)"
+[ $rc -eq 1 ] && echo "$o" | grep -q '方塊 / 點陣感' && echo "$o2" | grep -q '"ok":true' && ok "sprite check --ref:最近鄰放大的方塊 / 點陣感 → 不通過(原圖本身照常通過)" || bad "check --ref 方塊" "rc=$rc $o ${o2:-}"
+rm -rf "$HY"
 # sprite.mjs slices
 node --input-type=module -e "
 const { encodePng } = await import(process.argv[1] + '/scripts/sprite.mjs'); const fs = await import('node:fs');

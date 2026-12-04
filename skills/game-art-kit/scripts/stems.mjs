@@ -51,7 +51,7 @@ export function stemHits(text, stemSet, allowed = [], generic = genericWords()) 
 // 盤點結果 → plan 的 source_fingerprints(檔案雜湊 + PNG 像素雜湊 + 圖集 frame 像素雜湊,前 16 碼,不含檔名)與 source_stems
 // 詞幹來源:每個圖片 / 圖集網址的主機名與路徑、frame 名稱、頁面網址(含轉址後)的主機名與路徑
 // 多個 inventory(盤點 + 說明頁 / 可玩畫面那幾次)合併成一個:第一個的網址當主網址,其他的網址進 extra_urls;restyle.mjs plan-sources 與 validate.mjs plan 共用
-export const mergeInventories = (invs) => ({ url: invs[0]?.url, final_url: invs[0]?.final_url, images: invs.flatMap(v => v?.images ?? []), atlases: invs.flatMap(v => v?.atlases ?? []), extra_urls: invs.slice(1).flatMap(v => [v?.url, v?.final_url]) });
+export const mergeInventories = (invs) => ({ url: invs[0]?.url, final_url: invs[0]?.final_url, images: invs.flatMap(v => v?.images ?? []), atlases: invs.flatMap(v => v?.atlases ?? []), animations: invs.flatMap(v => Array.isArray(v?.animations) ? v.animations : []), extra_urls: invs.slice(1).flatMap(v => [v?.url, v?.final_url]) });
 export function planSources(inv) {
   const fp = new Map();
   // 讀不到尺寸的圖(例如沒有 ispe 的 AVIF)照樣記指紋,尺寸寫 1(只有雜湊會被比對)
@@ -64,8 +64,35 @@ export function planSources(inv) {
     urlWords(at.url); if (at.image) urlWords(at.image);
     for (const f of at.frames ?? []) { names.push(f.name); add(f.sha256, f.frame_width ?? f.width, f.frame_height ?? f.height); }
   }
+  // 動畫設定(Spine skeleton / 序列):網址與動畫名稱也是原作用語
+  for (const an of inv?.animations ?? []) { urlWords(an.url); for (const a of an.animations ?? []) names.push(a.name); }
   return { source_fingerprints: [...fp.values()].sort((a, b) => a.sha256.localeCompare(b.sha256)), source_stems: stemHashes(names) };
 }
 
 // PNG 像素雜湊(重新編碼過的複本也認得):sha256("<寬>x<高>\n" + RGBA8),img = sprite.mjs decodePng 的結果
 export const pixelHash = (img) => createHash('sha256').update(`${img.width}x${img.height}\n`).update(img.data).digest('hex');
+
+// ---------- 中獎動畫偵測(inventory.mjs 盤點時用;結果只在 <tmp>/inventory.json,名稱不進 art/)----------
+// 名稱像「符號中獎」演出 → win_like:名稱用 words() 拆開(_ - . 空白、camelCase、字母數字交界)後整詞比對 win / hit / celebrate / payout / highlight 等;
+// twinkle、white、window 不會中;有 big / mega / super / epic / huge / ultra / grand / total / jackpot 的(BigWin、mega_win)是整體大獎演出,不算符號的中獎動畫
+const WIN_WORDS = new Set(['win', 'wins', 'winning', 'winner', 'hit', 'hits', 'celebrate', 'celebration', 'payout', 'highlight', 'highlighted']);
+const BIG_WORDS = new Set(['big', 'bigwin', 'mega', 'megawin', 'super', 'superwin', 'epic', 'epicwin', 'huge', 'ultra', 'grand', 'total', 'jackpot']);
+export const isWinLike = (name) => { const w = words(name); return w.some(x => WIN_WORDS.has(x)) && !w.some(x => BIG_WORDS.has(x)); };
+const maxTime = (v) => { let m = 0; const walk = (x) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') for (const [k, y] of Object.entries(x)) { if (k === 'time' && typeof y === 'number' && y > m) m = y; else walk(y); } }; walk(v); return m; };
+// Spine skeleton JSON({skeleton, animations})→ 每個動畫的名稱與長度(秒 = 時間軸最大 time);Pixi spritesheet 的 animations → 名稱與格數
+export function animationsFrom(obj, url) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !obj.animations || typeof obj.animations !== 'object' || Array.isArray(obj.animations)) return null;
+  if (obj.skeleton && typeof obj.skeleton === 'object') {
+    const list = Object.entries(obj.animations).map(([name, a]) => ({ name, seconds: +maxTime(a).toFixed(3), win_like: isWinLike(name) }));
+    return list.length ? { kind: 'spine', url, animations: list } : null;
+  }
+  const list = Object.entries(obj.animations).filter(([, v]) => Array.isArray(v) && v.length >= 2).map(([name, v]) => ({ name, frames: v.length, win_like: isWinLike(name) }));
+  return list.length ? { kind: 'sequence', url, animations: list } : null;
+}
+// 圖集裡「同名 + 流水號」的 frame(coin_win_0001…)≥ 3 張 → 序列動畫
+export function frameSequences(atlas) {
+  const groups = new Map();
+  for (const f of atlas?.frames ?? []) { const m = /^(.*?)[-_. ]?(\d{1,4})(\.[a-z0-9]+)?$/i.exec(String(f.name)); if (!m || !m[1]) continue; groups.set(m[1], (groups.get(m[1]) ?? 0) + 1); }
+  const list = [...groups].filter(([, n]) => n >= 3).map(([name, frames]) => ({ name, frames, win_like: isWinLike(name) }));
+  return list.length ? { kind: 'sequence', url: atlas.url, animations: list } : null;
+}
