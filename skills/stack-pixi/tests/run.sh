@@ -94,6 +94,12 @@ r=$(node "$K/scripts/check-quality.mjs" "$P"); rc=$?
 [ $rc = 1 ] && echo "$r" | grep -q 'FX_TRIGGERS' && ok "check-quality:用了 fx 元件但 FX_TRIGGERS 空白 → 失敗" || bad "check-quality FX_TRIGGERS" "$r"
 cp "$P/src/config/design.ts" "$W/design0.bak"; repl "$P/src/config/design.ts" "export const FX_TRIGGERS: readonly string[] = [];" "export const FX_TRIGGERS: readonly string[] = Object.keys(FX_TINT);"
 t  "check-quality:FX_TRIGGERS 用非字面值(Object.keys(…))也算有設定" node "$K/scripts/check-quality.mjs" "$P"
+repl "$P/src/config/design.ts" "Object.keys(FX_TINT);" "[] as const;"
+tc 1 "check-quality:FX_TRIGGERS = [] as const 仍算空白" node "$K/scripts/check-quality.mjs" "$P"
+repl "$P/src/config/design.ts" "[] as const;" "[
+  'gem.red',
+] as const satisfies readonly string[];"
+t  "check-quality:多行陣列 + as const satisfies … 算有設定" node "$K/scripts/check-quality.mjs" "$P"
 cp "$W/design0.bak" "$P/src/config/design.ts"
 rm "$P/src/components/WinGlow.ts"
 cp "$P/src/core/resolution.ts" "$W/res.bak"; repl "$P/src/core/resolution.ts" "MAX_RESOLUTION = 3" "MAX_RESOLUTION = 2"
@@ -262,6 +268,11 @@ echo '{"minifiedGroups":["play"],"avif":{"play":{"2x":{"quality":20}}}}' > scrip
 tf "assets.config.json 級別寫錯 → build-assets 失敗" node scripts/build-assets.mjs --src "$A"
 echo '{"minifed":["play"]}' > scripts/assets.config.json
 tf "assets.config.json 未知欄位(拼錯)→ build-assets 失敗" node scripts/build-assets.mjs --src "$A"
+for bad in '[]' '{"avif":[]}' '{"avif":{"play":5}}' '{"avif":{"play":{"0.5x":70}}}'; do
+  echo "$bad" > scripts/assets.config.json
+  r=$(node scripts/build-assets.mjs --src "$A" 2>&1); rc=$?
+  [ $rc = 1 ] && echo "$r" | grep -q 'build-assets: scripts/assets.config.json' && ! echo "$r" | grep -q 'TypeError' && ok "assets.config.json 型別錯($bad)→ 友善訊息" || bad "assets.config.json 型別錯 $bad" "$r"
+done
 echo '{"minifiedGroups":["play"],"avif":{}}' > scripts/assets.config.json
 node scripts/build-assets.mjs --src "$A" >/dev/null
 # check-assets:frames 沒有 gutter 欄位(舊版 build-assets)→ 失敗並指出改法;minifiedGroups 的 manifest 過期 → 失敗

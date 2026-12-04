@@ -61,6 +61,16 @@ describe('tier upgrade (PX-RES-07)', () => {
     expect(commitTier('title', () => { throw new Error('must not rebind'); })).toBe(false);
     releaseGroup('title');
   });
+  it('does not commit while the group has more than one holder (the other holder cannot rebind)', async () => {
+    await acquireGroup('title', '0.5x');
+    await acquireGroup('title', '0.5x');
+    expect(await prepareTier('title', '1x')).toBe(true);
+    expect(commitTier('title', () => { throw new Error('must not rebind'); })).toBe(false);
+    expect(groupTier('title')).toBe('0.5x');
+    expect(commitTier('title', () => {})).toBe(false); // prepared copy dropped
+    releaseGroup('title');
+    releaseGroup('title');
+  });
   it('a release cancels a prepared tier', async () => {
     await acquireGroup('play', '0.5x');
     expect(await prepareTier('play', '1x')).toBe(true);

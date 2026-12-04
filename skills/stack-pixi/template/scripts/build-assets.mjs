@@ -33,17 +33,24 @@ function loadConfig() {
   let c;
   try { c = JSON.parse(readFileSync(CONFIG_FILE, 'utf8')); } catch (e) { console.error(`build-assets: scripts/assets.config.json 不是 JSON:${e.message}`); process.exit(1); }
   const bad = (m) => { console.error(`build-assets: scripts/assets.config.json ${m}`); process.exit(1); };
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!isObj(c)) bad('頂層要是物件,例 {"minifiedGroups": [], "avif": {}}');
   for (const k of Object.keys(c)) if (!['$comment', 'minifiedGroups', 'avif'].includes(k)) bad(`未知欄位 ${k}(只有 minifiedGroups、avif)`);
   const minifiedGroups = c.minifiedGroups ?? [];
   if (!Array.isArray(minifiedGroups) || minifiedGroups.some((g) => typeof g !== 'string')) bad('minifiedGroups 要是群組名稱陣列');
   const avif = c.avif ?? {};
-  for (const [g, tiers] of Object.entries(avif)) for (const [t, o] of Object.entries(tiers ?? {})) {
+  if (!isObj(avif)) bad('avif 要是物件:{"<group>": {"0.5x": {"quality": 70}}}');
+  for (const [g, tiers] of Object.entries(avif)) {
+    if (!isObj(tiers)) bad(`avif.${g} 要是物件:{"0.5x": {"quality": 70}}`);
+    for (const [t, o] of Object.entries(tiers)) {
     if (!['1x', '0.5x'].includes(t)) bad(`avif.${g} 的級別只能是 1x / 0.5x(實際 ${t})`);
+    if (!isObj(o)) bad(`avif.${g}.${t} 要是物件:{"quality": 70, "chromaSubsampling": "4:4:4"}`);
     for (const [k, v] of Object.entries(o ?? {})) {
       if (k === 'quality' && !(Number.isInteger(v) && v >= 1 && v <= 100)) bad(`avif.${g}.${t}.quality 要是 1–100 的整數`);
       else if (k === 'chromaSubsampling' && !['4:4:4', '4:2:0'].includes(v)) bad(`avif.${g}.${t}.chromaSubsampling 只能是 4:4:4 / 4:2:0`);
       else if (k === 'effort' && !(Number.isInteger(v) && v >= 0 && v <= 9)) bad(`avif.${g}.${t}.effort 要是 0–9 的整數`);
       else if (!['quality', 'chromaSubsampling', 'effort'].includes(k)) bad(`avif.${g}.${t} 未知欄位 ${k}`);
+    }
     }
   }
   return { minifiedGroups, avif };

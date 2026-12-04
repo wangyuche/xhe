@@ -220,16 +220,20 @@ export function density1x(dw, dh, frames = 0, want = 2) {
   if (!Number.isFinite(want) || want <= 0) die(`--density 要是正數(收到 ${want})`);
   if (Math.floor(dw * want + 1e-9) < 1) die(`--density ${want} 太小:顯示寬 ${dw} × density 不到 1 px`);
   // 寬取整(無條件捨去)後,印出的 density = 寬 ÷ 顯示寬(4 位小數),高用同一個 density 四捨五入(validate 同樣算法)
-  const size = (W) => { const dens = +(W / dw).toFixed(4); return { W, dens, H: Math.round(dh * dens) }; };
-  const base = size(Math.floor(dw * want + 1e-9)).dens; // 沒受 2048 限制時的值,低於它才算 lowered
+  // frames(stack-pixi build-assets 的 0.5x 要剛好一半):寬只取偶數,高取 dh × density 最近的偶數(和四捨五入差 ≤ 1;validate 同樣接受)
+  const size = (W) => { const dens = +(W / dw).toFixed(4); return { W, dens, H: frames >= 1 ? Math.max(2, 2 * Math.round((dh * dens) / 2)) : Math.round(dh * dens) }; };
+  // 沒受 2048 限制時的值,低於它才算 lowered;frames 比的是最大的偶數寬(只因偶數規則少 1 px 不算 lowered)
+  let bw = Math.floor(dw * want + 1e-9);
+  if (frames >= 1 && bw % 2 && bw > 2) bw--;
+  const base = size(bw).dens;
   // 從要求的寬(且單邊 ≤ 2048)往下逐 px 找第一個單張與整張 sheet 都 ≤ 2048 的寬:最大可行值,不會多降
   for (let W = Math.floor(Math.min(dw * want, dw * 2048 / Math.max(dw, dh)) + 1e-9); W >= 1; W--) {
     const { dens, H } = size(W);
     const { columns, rows } = sheetLayout(Math.max(1, frames), W);
     const packed = frames >= 1 ? packedFrames(frames, W, H) : undefined;
     // lowered:實際 density 低於要求(needs 指定或預設 2),agent 列在已知限制;< 1 時透明素材跳過、不透明素材允許(見 agent)
-    // frames:格寬高要是偶數(stack-pixi build-assets 的 0.5x 要剛好一半,奇數會被拒)
-    if (H >= 1 && W * columns <= 2048 && H <= 2048 && H * rows <= 2048 && (frames < 1 || (packed && W % 2 === 0 && H % 2 === 0))) return { density: dens, width: W, height: H, columns, rows, ...(packed ? { packed } : {}), ...(dens < base - 1e-4 ? { lowered: true } : {}) };
+    // frames:格寬是偶數(高在 size() 已就近調成偶數)
+    if (H >= 1 && W * columns <= 2048 && H <= 2048 && H * rows <= 2048 && (frames < 1 || (packed && W % 2 === 0))) return { density: dens, width: W, height: H, columns, rows, ...(packed ? { packed } : {}), ...(dens < base - 1e-4 ? { lowered: true } : {}) };
   }
   die('找不到合適的 density(顯示尺寸太大)');
 }

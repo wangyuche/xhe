@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { DESIGN } from '../config/design';
-import { computeFit } from './layout';
+import { computeFit, orientedFit } from './layout';
 
 const none = { top: 0, right: 0, bottom: 0, left: 0 };
+
+describe('orientedFit', () => {
+  it('turns a portrait screen for a landscape game and rotates the insets with it', () => {
+    const p = orientedFit(390, 844, { top: 47, right: 0, bottom: 34, left: 0 }, true);
+    const l = computeFit(844, 390, { top: 0, right: 47, bottom: 0, left: 34 }); // same turn as the original SceneManager code
+    expect(p).toEqual(l);
+  });
+  it('leaves a screen already in the game orientation alone', () => {
+    expect(orientedFit(1920, 1080, none, true)).toEqual(computeFit(1920, 1080, none));
+  });
+});
 
 describe('computeFit', () => {
   it('scales the design to fit and centres it', () => {

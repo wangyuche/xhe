@@ -2,7 +2,7 @@ import { Container, Graphics, NineSliceSprite, Sprite, type Application } from '
 import { acquireGroup, describeTexture, entry, frameTextures, groupTier, releaseGroup, texture } from '../../src/assets';
 import { tierFor } from '../../src/assets/tier';
 import { FxTextures } from '../../src/components/fx/fx-textures';
-import { computeFit } from '../../src/core/layout';
+import { computeFit, orientedFit } from '../../src/core/layout';
 import { readSafeArea } from '../../src/core/safe-area';
 
 /**
@@ -48,8 +48,9 @@ function backdrop(app: Application): Container {
 /** Draw `group/id` (frame `frame` of a frames sheet) alone; the group is acquired at the tier the game would pick. */
 export async function show(app: Application, group: string, id: string, frame = 0, scale = 1): Promise<Shown> {
   hide(app);
-  const fit = computeFit(app.screen.width, app.screen.height, readSafeArea());
-  await acquireGroup(group, tierFor(group, fit.scale, app.renderer.resolution));
+  const fit = computeFit(app.screen.width, app.screen.height, readSafeArea()); // display size: the layout the scene uses now
+  // tier: the same oriented fit SceneManager.tierOf uses (rotation + safe-area swap)
+  await acquireGroup(group, tierFor(group, orientedFit(app.screen.width, app.screen.height, readSafeArea()).scale, app.renderer.resolution));
   held = group;
   const e = entry(group, id);
   const tex = e?.frames ? frameTextures(group, id)?.[frame] : texture(group, id);

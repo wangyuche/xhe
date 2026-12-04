@@ -218,6 +218,9 @@ export function cancelTier(group: string): void {
 export function commitTier(group: string, rebind: () => void): boolean {
   const cur = loaded.get(group), st = staged.get(group);
   if (!cur || !st?.images) return false;
+  // held by more than one owner (e.g. a HUD and the scene): only the caller can rebind, the others would keep pointing at the
+  // old tier after it is released → do not upgrade; drop the prepared copy so two tiers are not kept
+  if (cur.count > 1) { cancelTier(group); return false; }
   staged.delete(group);
   const old = cur.aliases;
   cur.aliases = st.images.aliases;

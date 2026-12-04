@@ -13,6 +13,10 @@ vi.mock('../assets', () => assets);
 vi.mock('./app', () => ({ showError: vi.fn() }));
 vi.mock('./safe-area', () => ({ readSafeArea: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 vi.mock('./modal-guard', () => ({ watchModalDialogs: () => () => {} }));
+// scene modules: a fake scene that opts in to tier upgrades
+const fakeScene = () => ({ root: {}, layout: vi.fn(), setInputEnabled: vi.fn(), destroy: vi.fn(), rebindTextures: vi.fn() });
+vi.mock('../scenes/title/TitleScene', () => ({ default: fakeScene }));
+vi.mock('../scenes/play/PlayScene', () => ({ default: fakeScene }));
 
 const { SceneManager } = await import('./scene-manager');
 const { DESIGN } = await import('../config/design');
@@ -27,7 +31,7 @@ function setup() {
   };
   const sm = new SceneManager(app as never);
   const scene = (name: string) => ({ name, scene: { root: {}, layout: vi.fn(), setInputEnabled: vi.fn(), destroy: vi.fn(), rebindTextures: vi.fn() } });
-  return { sm: sm as unknown as { current: unknown; layout(): void }, ticks, scene };
+  return { sm: sm as unknown as { current: unknown; layout(): void; go(n: string): Promise<void> }, ticks, scene };
 }
 const deferred = () => { let resolve!: (v: boolean) => void; const p = new Promise<boolean>((r) => { resolve = r; }); return { p, resolve }; };
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -58,6 +62,38 @@ describe('PX-RES-07 tier upgrade in SceneManager', () => {
     sm.current = cur;
     sm.layout();
     expect(assets.prepareTier).not.toHaveBeenCalled();
+  });
+
+  it('checks the tier again once a scene switch finishes (the window grew while the scene was loading)', async () => {
+    const { sm } = setup();
+    assets.prepareTier.mockReturnValue(new Promise(() => {}));
+    await sm.go('title');
+    expect(assets.prepareTier).toHaveBeenCalledWith('title', '1x');
+  });
+
+  it('a failed 1x load is not retried on every resize, only after a scene switch', async () => {
+    const { sm, scene } = setup();
+    sm.current = scene('title');
+    assets.prepareTier.mockReturnValue(Promise.resolve(false));
+    sm.layout();
+    await flush();
+    sm.layout();
+    sm.layout();
+    await flush();
+    expect(assets.prepareTier).toHaveBeenCalledTimes(1);
+  });
+
+  it('a commit refused because the group has other holders is not retried on this scene', async () => {
+    const { sm, ticks, scene } = setup();
+    sm.current = scene('title');
+    assets.prepareTier.mockReturnValue(Promise.resolve(true));
+    assets.commitTier.mockReturnValueOnce(false);
+    sm.layout();
+    await flush();
+    ticks[0]!();
+    sm.layout();
+    await flush();
+    expect(assets.prepareTier).toHaveBeenCalledTimes(1);
   });
 
   it('cancels the prepared tier when the scene changed before the load finished (no 1x / 0.5x pair left behind)', async () => {

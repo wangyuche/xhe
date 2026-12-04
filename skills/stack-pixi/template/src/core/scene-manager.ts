@@ -3,8 +3,7 @@ import { acquireGroup, cancelTier, commitTier, groupTier, prepareTier, releaseGr
 import { tierFor, type Tier } from '../assets/tier';
 import { t } from '../i18n';
 import { showError } from './app';
-import { LANDSCAPE } from '../config/design';
-import { computeFit, type Fit } from './layout';
+import { computeFit, orientedFit, type Fit } from './layout';
 import { watchModalDialogs } from './modal-guard';
 import { readSafeArea } from './safe-area';
 
@@ -69,24 +68,22 @@ export class SceneManager {
     if (this.pending === name || (!this.pending && this.current?.name === name)) return this.queue.catch(() => {});
     this.pending = name;
     // 前一次切換失敗不能卡住之後的切換:佇列先吞掉錯誤再接下一個
-    const run = this.queue.catch(() => {}).then(() => this.swap(name)).finally(() => { if (this.pending === name) this.pending = undefined; });
+    // 切換期間 checkTier 會跳過(pending),切換結束後補查一次:載入中視窗放大的升級不會漏掉
+    const run = this.queue.catch(() => {}).then(() => this.swap(name)).finally(() => { if (this.pending === name) { this.pending = undefined; this.checkTier(); } });
     this.queue = run;
     return run;
   }
 
   /** 群組在目前畫面需要的級別(PX-RES-09);用「轉到正確方向後」的畫面算(直式開機的橫式遊戲,旋轉後也拿 1x)。 */
   private tierOf(group: string): Tier {
-    const { width, height } = this.app.screen;
-    const [w, h] = LANDSCAPE ? [Math.max(width, height), Math.min(width, height)] : [Math.min(width, height), Math.max(width, height)];
-    const ins = readSafeArea();
-    // 寬高對調時安全區也要跟著轉 90°
-    const swapped = w !== width;
-    const fit = computeFit(w, h, swapped ? { top: ins.left, right: ins.top, bottom: ins.right, left: ins.bottom } : ins);
+    const fit = orientedFit(this.app.screen.width, this.app.screen.height, readSafeArea());
     return tierFor(group, fit.scale, this.app.renderer.resolution);
   }
 
   private upgrading?: string;
   private commitTick?: () => void;
+  /** `<group>:<tier>` that failed to load or could not be committed on this scene: not retried on every resize (cleared on scene switch). */
+  private readonly failedTiers = new Set<string>();
 
   /**
    * PX-RES-07:目前場景的群組是 0.5x、畫面變大後需要 1x → 背景載入 1x(prepareTier),場景 idle 時換上(commitTier)並釋放 0.5x。
@@ -96,17 +93,18 @@ export class SceneManager {
     const cur = this.current;
     if (!cur?.scene.rebindTextures || this.upgrading || this.pending) return;
     const group = SCENES[cur.name].group;
-    if (groupTier(group) !== '0.5x' || this.tierOf(group) !== '1x') return;
+    if (groupTier(group) !== '0.5x' || this.tierOf(group) !== '1x' || this.failedTiers.has(`${group}:1x`)) return;
     this.upgrading = group;
     void prepareTier(group, '1x').then((ok) => {
-      if (!ok) { this.upgrading = undefined; return; }
+      if (!ok) { if (this.current === cur) this.failedTiers.add(`${group}:1x`); this.upgrading = undefined; return; }
       if (this.current !== cur) { this.dropUpgrade(group); return; }
       const tick = (): void => {
         if (this.current !== cur) { this.stopCommitTick(); this.dropUpgrade(group); return; }
         if (cur.scene.texturesIdle && !cur.scene.texturesIdle()) return;
         this.stopCommitTick();
         this.upgrading = undefined;
-        commitTier(group, () => cur.scene.rebindTextures!(group));
+        // false = the group has other holders (count > 1) that cannot be rebound: stay on 0.5x for this scene
+        if (!commitTier(group, () => cur.scene.rebindTextures!(group))) this.failedTiers.add(`${group}:1x`);
       };
       this.commitTick = tick;
       this.app.ticker.add(tick);
@@ -130,6 +128,7 @@ export class SceneManager {
 
   private async swap(name: SceneName): Promise<void> {
     const def = SCENES[name];
+    this.failedTiers.clear();
     const acquired = acquireGroup(def.group, this.tierOf(def.group));
     let scene: Scene;
     try {
@@ -145,7 +144,7 @@ export class SceneManager {
     this.current = { name, scene };
     scene.setInputEnabled(!this.modalOpen);
     // DEV only: lets the quality E2E tell "this scene did not opt in to tier upgrades" from "the upgrade failed"
-    if (import.meta.env.DEV) document.documentElement.dataset.tierUpgrade = scene.rebindTextures ? 'on' : 'off';
+    if (import.meta.env.DEV && typeof document !== 'undefined') document.documentElement.dataset.tierUpgrade = scene.rebindTextures ? 'on' : 'off';
     this.layout();
     if (prev) {
       prev.scene.destroy();

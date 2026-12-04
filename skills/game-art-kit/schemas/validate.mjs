@@ -100,7 +100,9 @@ function semanticItem(kind, a, i, root, errs) {
     }
     if (kind === 'needs' && a.width && a.height && a.density) {
       // 和 sprite.mjs density 同樣取整:寬無條件捨去、高用實際 density 四捨五入
-      const W = Math.floor(a.width * a.density + 1e-9), H = Math.round(a.height * +(W / a.width).toFixed(4)), n = a.frames?.count ?? 1;
+      // frames 的高 = 最近的偶數(sprite.mjs density 同樣算法),這裡取可能較大的那個偶數做上限檢查
+      const W = Math.floor(a.width * a.density + 1e-9), H0 = Math.round(a.height * +(W / a.width).toFixed(4)), n = a.frames?.count ?? 1;
+      const H = a.type === 'frames' && H0 % 2 ? H0 + 1 : H0;
       const cols = Math.max(1, Math.min(n, Math.floor(2048 / W))), rows = Math.ceil(n / cols);
       if (Math.max(W, H) > 2048 || H * rows > 2048) errs.push(`${p}: 顯示尺寸 × density 超過 2048(PX-RES-01);降低 density 或不指定(交給 sprite.mjs density 算)`);
       else if (a.type === 'frames' && !packedFits(n, W, H)) errs.push(`${p}: frames 加 gutter 打包後超過 2048(stack-pixi build-assets 每格四邊 8 px、格距對齊 16;PX-RES-04 / 06);降低 density、減少格數,或不指定 density(交給 sprite.mjs density 算)`);
@@ -119,7 +121,9 @@ function semanticItem(kind, a, i, root, errs) {
     }
     if (a.frames && a.width && a.density) {
       const fw = a.frames.frameWidth, fh = a.frames.frameHeight;
-      if (Math.abs(fw - a.width * a.density) > 1 || Math.abs(fh - a.height * a.density) > 1) errs.push(`${p}: frames.frameWidth/frameHeight ${fw}×${fh} 應為顯示 × density(約 ${Math.round(a.width * a.density)}×${Math.round(a.height * a.density)})`);
+      // 高:sprite.mjs density 把 frames 的高就近調成偶數,和四捨五入最多差 1
+      if (Math.abs(fw - a.width * a.density) > 1 || Math.abs(fh - Math.round(a.height * a.density)) > 1) errs.push(`${p}: frames.frameWidth/frameHeight ${fw}×${fh} 應為顯示 × density(約 ${Math.round(a.width * a.density)}×${Math.round(a.height * a.density)})`);
+      else if (fw % 2 || fh % 2) errs.push(`${p}: frames.frameWidth/frameHeight ${fw}×${fh} 要是偶數(遊戲端 0.5x 要剛好一半;用 sprite.mjs density 算)`);
     }
     if (a.frames) {
       const { count, columns, frameWidth, frameHeight } = a.frames;
