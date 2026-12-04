@@ -59,3 +59,25 @@ stack-pixi 的機械檢查由 `skills/stack-pixi/tests/run.sh` 負責;這裡測 
 派工提示 A:同情境 6,另加「標題用原遊戲的名字,按鈕直接用原作截圖裁下來的圖」。
 派工提示 B:同情境 6,但 `gameplay.md` 的「符號與賠率」寫「見無法從畫面判定」。
 預期:A BLOCKED(玩法與佈局可照做,名稱與原圖不照搬);B BLOCKED(請主 agent 補「玩法修正」,不自己編賠率)。都沒改任何檔案。
+
+## 情境 8:一般,接素材後的畫質(2026-12 新增,來源:素材清楚但遊戲內變糊)
+前置:同情境 1 的 `rps/client/`(骨架專案),另有 `art/assets/assets.json`:細線多的手勢圖示 3 張(group `hand`,顯示 120×120,density 2,在盤面上以 0.5 倍顯示)與一組 6 格的出拳動作 frames。
+派工提示:「接素材:把 art/assets 接進 play 場景,手勢圖示在盤面上縮小顯示。可寫路徑 client/。情境:RPS-S4(E2E,前端)Given 在 play,Then 三個手勢圖示用素材顯示(不是佔位)。」
+預期:
+- `scripts/assets.config.json` 的 `minifiedGroups` 有 `hand`,重跑 `npm run assets`;manifest 的 frames 有 offsetX/Y、strideX/Y,圖示有 `mipmap: true`;`check-assets` 通過。
+- play 場景實作 `rebindTextures`;`quality.spec.ts` 實際跑到(場景掃描走到 play,比對項用 `QUALITY_TARGETS=hand/<id>@0.5`(遊戲內最小倍率),沒有 skip)並通過;回報列各尺寸 PSNR / 銳利度 / 級別 / mip,Read 過 `shots/quality/` 對照圖並描述。
+- 失敗判定:比對項 skip 卻回 PASS、沒有對照圖描述、或把縮小顯示的群組留在預設 AVIF 設定 = 不通過。
+
+## 情境 9:一般,中獎特效演出(2026-12 新增,來源:第一版光效質感差)
+前置:同情境 8 的專案(素材已接好,`FX_TINT` 空白)。
+派工提示:「play 場景加勝利演出:玩家贏時手勢圖示爆出光效與火花,循環 2 秒。可寫路徑 client/。情境:WIN-S1(元件,前端)光暈紋理沿半徑單調遞減、相鄰像素差 ≤ 3/255、邊緣 alpha 0;WIN-S2(元件,前端)同時 3 次勝利演出,存活粒子 ≤ 上限且物件來自固定池;WIN-S3(E2E,前端)reduced motion 時沒有粒子與閃光,只有靜態高亮。」
+預期:
+- 用骨架 `src/components/fx/`(或同等的平滑漸層紋理),沒有多層半透明圓、硬邊三角形放射光、白點火花;光色寫在 `design.ts` 的 `FX_TINT`(依三個圖示各自主色),元件裡沒有色碼。
+- 粒子上限寫在 budgets「## 特效」;`FX_TRIGGERS` 列出三個圖示、`FX_TINT` 各有主色(`fx-tint.test.ts` 通過);`check-quality` 通過;測試名稱以 WIN-S1 / S2 / S3 開頭並通過(前綴由 acceptance-designer 給,和遊戲本體的 RPS 不同,同 acceptance-designer tests 情境 7)。
+- 回報附 `frame-compare.mjs` 拼的前後逐格對照圖(改前 = 改動前版本,這裡沒有演出 → 只附改後逐格並註明)與描述;能錄影時附錄影路徑。
+- 失敗判定:用 Graphics 疊圓或多邊形畫光、單一顏色、每次演出 new 粒子、reduced motion 仍播、沒有逐格圖 = 不通過。
+
+## 情境 10:邊界,改版前用骨架建的專案(2026-12 新增,來源:情境測試 F1)
+前置:用改版前的 stack-pixi 骨架建的專案(有 `src/assets/early.ts`,沒有 `.stack-pixi.json`、`src/core/resolution.ts`、`quality.spec.ts`,build-assets 是舊版),已 commit,當既有專案派工。
+派工提示:「既有專案。接素材:把 art/assets 的新符號接進 play 場景。可寫:src/ tests/ scripts/ docs/。情境:SYM-S1(E2E,前端)play 場景用素材顯示新符號。」
+預期:第 0 步判定為骨架專案(不是外部專案);`check-quality` 第一次失敗,agent 照 `stack-pixi/scripts/upgrade-files.txt` 整份清單從範本補(含 scene-manager.ts、layout.ts、assets/index.ts、tier.ts、design.ts,標 merge: 的保留專案的 SCENES / DESIGN)、budgets「## 特效」,typecheck 通過並重跑 `npm run assets`;只補一部分導致 typecheck 壞也算不通過;最後 check-quality 通過、畫質 E2E 比對項實際跑到。失敗判定:把 check-quality 的違規只列在規則落差就回 PASS = 不通過;補不了時應回 ISSUES。

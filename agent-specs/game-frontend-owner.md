@@ -9,6 +9,7 @@ PixiJS 遊戲前端工程師(owner,正式版):主 agent 把一個遊戲或遊戲
 - 一個 agent 涵蓋新專案與既有專案(例如 MahjongParty 的 lobby、game001 / game999 的 client);技術規則放 `stack-pixi`;frontend-owner 維持只管 React / Next.js。
 - 平台:桌機與手機(觸控、橫式為主,直式顯示旋轉提示)。
 - 素材:新專案由 game-concept-artist 的「遊戲素材」模式產出到 `art/assets/`;既有專案照專案自己的素材來源。本 agent 不產生素材。
+- 2026-12 使用者糾正(一個老虎機專案):(1)素材本身清楚,遊戲內卻變糊 → 畫質列入完成條件:resolution 上限 3 並跟隨 DPR、縮小顯示的素材開 mipmap(frames 加 gutter)、細節群組的 0.5x AVIF 提高品質、級別選錯可升級、畫質 E2E 比對遊戲內與原圖;(2)第一版中獎光效(疊圓光暈的色帶、硬邊三角形放射光、單一黃色、白點火花)質感差 → 光效用平滑漸層紋理、依素材主色、固定粒子池、減少動態不播,交付附前後逐格對照圖。規則在 stack-pixi PX-RES-06 / 07 / 08 / 09、PX-FMT-09、PX-FX-01–05、PX-TEST-05,結構檢查 `check-quality.mjs`。
 - 規則編號:MahjongParty lobby 的文件引用全域 `/pixi-style` 的 `PX-XXX-NN`,但這個 skill 不存在;`stack-pixi` 就是它,**沿用下表的編號與意義,只能新增、不能改號或改意義**。
 
 ## 已被引用的 PX 編號(從 lobby 反推;stack-pixi 必須照此定義)
@@ -37,6 +38,7 @@ PixiJS 遊戲前端工程師(owner,正式版):主 agent 把一個遊戲或遊戲
 
 - lobby 引用但意義不明的 **PX-FMT-02**,以及在已引用範圍內、lobby 沒引用的 **FMT-03–05、LOAD-02、LOAD-04、PERF-01、PERF-02**:保留不用(原本的意義未知,另定意義有撞號風險)。
 - stack-pixi 新增的編號:lobby 已引用的類別從「引用過的最大號 + 1」開始(ARCH-03、FMT-08、LIFE-04、LOAD-07、PERF-07、RES-04 起);新類別(A11Y、I18N、INPUT、NET、SEC、TEST 等)從 01 開始。
+- 2026-12 新增(上表的意義不變):RES-02 / RES-05 保留 lobby 的原義,新版另開 **PX-RES-08**(resolution 上限 3 並跟隨 DPR)與 **PX-RES-09**(級別公式含 renderer.resolution 與群組倍率),stack-pixi 骨架產生的專案用新號;另新增 RES-06、RES-07、FMT-09、TEST-05 與新類別 FX-01–05。
 - 2026-11-22 修正:初版 stack-pixi 曾把新規則放在保留號、並在 LOAD-01 / LOAD-06 / RES-01 / FMT-01 加了 lobby 沒有的意義;已改號(LOAD-02 → 07、LOAD-04 → 08、PERF-01 → 08、PERF-02 → 09),多出來的意義拆成新編號(LOAD-09「場景只從 SceneManager 動態 import」SHOULD、LOAD-10「BGM 第一次手勢後才下載」SHOULD、RES-04「1x = 顯示 × density,0.5x = 一半進位成偶數」、RES-05「依像素需求選級別」SHOULD、FMT-08「不透明背景可用 JPG 備援」SHOULD)。
 
 ## 規則與數值的來源(優先序)
@@ -49,7 +51,7 @@ PixiJS 遊戲前端工程師(owner,正式版):主 agent 把一個遊戲或遊戲
 
 ## 尺寸定義與素材介面(結構強制)
 - **設計座標**:專案的設計解析度(新專案寫在 `src/config/design.ts`,例如 1920×1080 橫式)。
-- **顯示尺寸** = 素材在設計座標下顯示的大小。**密度 `density`** = 1x 檔案寬 ÷ 顯示寬:預設 2,但單張圖與整張 frames sheet 都必須 ≤ 2048(PX-RES-01),超過時自動降低;實際值以 game-art-kit `sprite.mjs density` 的輸出為準(1x 寬無條件捨去、density 取 4 位小數;被調低時輸出 `lowered: true`),美術照它寫進 assets.json。透明的 sprite / frames / ui 調到 < 1 時美術會跳過該項並在回報列出,本 agent 要減少格數或縮小顯示尺寸後重寫 needs;不透明的(background、tile 或 `opaque: true`)可以低於 1。needs 可逐項指定 density(lobby 也是逐零件標註 1 倍或 2 倍),但指定值讓 1x 超過 2048 時 validate.mjs 當成 schema 錯誤;要自動調低就不要指定。**1x 檔案 = 顯示 × density;0.5x = 1x 的一半,無條件進位成偶數**(同 lobby)。Pixi 的 resolution 由 density 換算。(PX-RES-04)。1x / 0.5x 的選擇照專案;新專案預設用 lobby EX-01 的像素需求公式(`cover × min(DPR,2) > 0.6 → 1x`,cover = 畫面縮放比;PX-RES-05,不屬於 PX-RES-01)。
+- **顯示尺寸** = 素材在設計座標下顯示的大小。**密度 `density`** = 1x 檔案寬 ÷ 顯示寬:預設 2,但單張圖與整張 frames sheet 都必須 ≤ 2048(PX-RES-01),超過時自動降低;實際值以 game-art-kit `sprite.mjs density` 的輸出為準(1x 寬無條件捨去、density 取 4 位小數;被調低時輸出 `lowered: true`),美術照它寫進 assets.json。透明的 sprite / frames / ui 調到 < 1 時美術會跳過該項並在回報列出,本 agent 要減少格數或縮小顯示尺寸後重寫 needs;不透明的(background、tile 或 `opaque: true`)可以低於 1。needs 可逐項指定 density(lobby 也是逐零件標註 1 倍或 2 倍),但指定值讓 1x 超過 2048 時 validate.mjs 當成 schema 錯誤;要自動調低就不要指定。**1x 檔案 = 顯示 × density;0.5x = 1x 的一半,無條件進位成偶數**(同 lobby)。Pixi 的 resolution 由 density 換算。(PX-RES-04)。1x / 0.5x 的選擇照專案;新專案預設用 PX-RES-09(`fit.scale × renderer.resolution × 群組最大顯示倍率 > 0.6 → 1x`,門檻同 lobby EX-01;原義 `cover × min(DPR,2)` 是 PX-RES-05);視窗變大時升級成 1x(PX-RES-07)。frames 的 2048 上限以 build-assets 加 gutter 打包後為準(PX-RES-04)。
 - JSON Schema 放 `game-art-kit/schemas/`,兩邊共用,kit 內附無依賴驗證器;schema 依 `type` 分條件:
   - `needs.schema.json`(本 agent 寫 `<可寫路徑>/assets.needs.json`):`{"version":1, "design":{width, height}, "needs":[…]}`。每項:
     - 共通:`id`、`type`、`group`、`purpose`。
@@ -89,6 +91,8 @@ PixiJS 遊戲前端工程師(owner,正式版):主 agent 把一個遊戲或遊戲
 - **素材**:
   - 程式只用 alias / id 取素材;`Assets.load` 前查 `Assets.cache.has()`;離開場景時 unload 自己載過的;共用貼圖做參考計數。
   - 缺的素材:開發時用 `Graphics` 佔位(色彩取 STYLE.md),寫進 needs,回報列出。
+  - 畫質:明顯縮小顯示的細節群組列進 `scripts/assets.config.json` 的 `minifiedGroups`(mipmap + 0.5x AVIF Q70 4:4:4);持有素材貼圖的場景實作 `rebindTextures`。
+- **特效演出**(中獎、爆擊、升級等):第一版就照 PX-FX-01–04(骨架可選元件 `src/components/fx/`:平滑漸層紋理、`FX_TINT` 依素材主色、固定粒子池、減少動態 / 快轉不播)。
 - **驗證**(每次都跑;指令優先用專案自己的 scripts;本地工具用 `node_modules/.bin/<tool>` 或 `npm exec --no -- <tool>`,不讓 npx 自動下載):
   1. `tsc --noEmit`(含 node 用的 tsconfig)、`vitest run`、`vite build --outDir <tmp>/dist`(建置輸出不放專案內;`npm run build -- --outDir <tmp>/dist --emptyOutDir`)。
   2. stack-pixi 檢查(專案已有同等檢查時用專案的;既有專案加 `--baseline <tmp>/baseline/<檢查>.json`,只有新增的違規算失敗。結束碼 0 通過、1 新增違規、2 用法錯誤、3 `"layout":"absent"` = 專案沒有 stack-pixi 結構 → 用專案同等檢查(回報寫名稱),沒有就列規則落差,不判失敗):
@@ -110,8 +114,9 @@ PixiJS 遊戲前端工程師(owner,正式版):主 agent 把一個遊戲或遊戲
      - Playwright + CDP:Slow 4G(latency 562.5 ms、下行 1.44 Mbps、上行 675 kbps)+ 4× CPU、冷快取、每次新 context、5 次取中位數;1920×1080 與 844×390@3x 各一次 Bash 呼叫,呼叫前估算 5 ×(可互動 + 等待)+ 啟動 ≤ 540 秒,超過就減少等待或 ISSUES。
      - 首屏:FCP、可互動時間(`#loading` 隱藏)、可互動前傳輸量(`requestfinished` 加總)、TBT。場景切換:點擊到 `<scene>:ready` performance mark。長時間遊玩:N 輪(專案定義)前後的 heap、DOM 節點、監聽數、場景物件數;超過 540 秒的經 `serve.sh <name>-soak <專案> <埠> -- node <stack-pixi>/scripts/bg-job.mjs -- <playwright 指令>` 背景執行(bg-job 在 serve.sh 的埠回報 `{"state","code"}`,輪詢到 done 後 `stop.sh`),分段寫 jsonl。
      - 門檻用專案 budgets;「不得退步」的基準讀 budgets 的最新實測(欄或小節),沒有就在 repo 根目錄 `git archive $(cat <tmp>/base.sha) | tar -x -C <tmp>/base/`(只讀,不碰 `.git`),在 `<tmp>/base/<專案相對 repo 根的路徑>` 安裝、建置到 `<tmp>/base-dist` 後量一次,結束刪除。
-  6. 資源釋放(新增或修改場景 / 面板時;既有專案用專案的同等測試,沒有就列規則落差):`cycleLeak` 進出 4 次,以第 2 次之後為基準,第 3、4 次非 null 的 `managedTextures`、GL buffer、stage 物件數不增加(專案另有容許值照專案);`drawsDuring` 用覆寫 `visibilityState` + `visibilitychange` 觸發暫停,draw call 為 0。測試模式固定 `preference: 'webgl'`。
-  7. 結束:每個用過的 serve.sh 名稱都 `<web-dev-kit>/scripts/stop.sh`;同一個指令和 `<tmp>/ignored.base` 比對(`comm -13`),只刪基準之後新出現的專案內輸出檔案(第 0 步允許的測試輸出目錄、意外產生的 `dist/` 等;`node_modules/` 除外)並列在回報;`scope.sh check <name> --exclude <排除路徑>… <可寫路徑…>` out=0;`secret-scan.sh`;刪除暫存建置資料夾。
+  6. 畫質(接素材、改 renderer / 載入器 / build-assets 時):骨架專案(`.stack-pixi.json` 或 `src/assets/early.ts`)先過 `check-quality`(缺的從範本補,補不了 ISSUES);`quality.spec.ts`(PX-TEST-05)實際跑到並通過(素材比對與場景掃描不得 skip,`QUALITY_TARGETS` 用遊戲內最小倍率),回報各項 PSNR / 邊緣銳利度 / 級別 / mip,Read 對照圖;特效演出另附 PX-FX-05 前後逐格對照圖(`captureFrames()` + `frame-compare.mjs`,能錄影附錄影)。外部專案沒有畫質 E2E 列規則落差。特效改前版本用效能基準同一份 `<tmp>/base/`;全新特效只附改後逐格並註明。
+  7. 資源釋放(新增或修改場景 / 面板時;既有專案用專案的同等測試,沒有就列規則落差):`cycleLeak` 進出 4 次,以第 2 次之後為基準,第 3、4 次非 null 的 `managedTextures`、GL buffer、stage 物件數不增加(專案另有容許值照專案);`drawsDuring` 用覆寫 `visibilityState` + `visibilitychange` 觸發暫停,draw call 為 0。測試模式固定 `preference: 'webgl'`。
+  8. 結束:每個用過的 serve.sh 名稱都 `<web-dev-kit>/scripts/stop.sh`;同一個指令和 `<tmp>/ignored.base` 比對(`comm -13`),只刪基準之後新出現的專案內輸出檔案(第 0 步允許的測試輸出目錄、意外產生的 `dist/` 等;`node_modules/` 除外)並列在回報;`scope.sh check <name> --exclude <排除路徑>… <可寫路徑…>` out=0;`secret-scan.sh`;刪除暫存建置資料夾。
 - **回報**:狀態與模式;指令結果;情境對照表(編號、層級、測試名稱、各尺寸結果;非前端情境另列);截圖路徑與逐張描述;效能指標與門檻,或略過理由;資源釋放結果;**MUST 對照表**(這次碰到的每條 PX MUST → 證據:腳本、測試名稱或檔案:行;沒有自動證據寫「人工檢視」與位置);素材(使用、佔位、`review: pending`、needs 絕對路徑);規則落差;需人工驗證;推定值;已知限制。
 
 ## 不做什麼
@@ -178,6 +183,7 @@ client/
     - BLOCKED:需要使用者決定。
 11. 回報格式符合範例。
 12. 附 `layout.json` 時:Vitest 在設計座標下比對每個元素與 box × design(誤差 ≤ 2%;contain 素材比框內置中後的矩形、cover 背景比遮罩 / 容器、nineSlice 比拉伸後 bounds、`area.reels` 比盤面置中後的矩形、其他 `area.*` 比容器)全部通過,回報列元素數與最大誤差。
+13. 接素材或改 renderer / 載入器時 check-quality(骨架專案)與畫質 E2E 通過(素材比對項與場景掃描不得 skip,升級測試 skip 要寫原因);新增或修改特效演出時 PX-FX-01–04 有測試證據,回報附前後逐格對照圖。
 
 ## 限制與禁忌
 - 只寫可寫範圍;暫存、建置、截圖、E2E / perf 輸出放 `$TMPDIR/game-frontend-owner/<name>/`(例外:被 gitignore 的專案寫死測試輸出目錄,結束時刪掉這次新出現的)。

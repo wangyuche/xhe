@@ -34,7 +34,7 @@ node <kit>/scripts/comfy.mjs run <kit>/workflows/<骨架>.json --out <目錄> --
 node <kit>/scripts/comfy.mjs pngsize <圖>              # {"width":…,"height":…}
 node <kit>/scripts/comfy.mjs scrub-check <目錄> [--paths] [--allow-missing]   # 產出含 ComfyUI 位址 / 私有 IP / :8188 → 結束碼 1;--paths 另查 $HOME、/Users/、/home/、generated_images(角色動作 / 語音用);目錄不存在 → 結束碼 2(加 --allow-missing 才印 missing: true、hits=0、結束碼 0)
 node <kit>/scripts/sheet.mjs <spec.json> <輸出.png>    # 拼分鏡表 / 標註表(格式見檔頭)
-node <kit>/scripts/sprite.mjs density --width <顯示寬> --height <顯示高> [--frames N] [--density d]   # 整數 1x 尺寸 + 實際 density(單格與 sheet 都 ≤ 2048)
+node <kit>/scripts/sprite.mjs density --width <顯示寬> --height <顯示高> [--frames N] [--density d]   # 整數 1x 尺寸 + 實際 density(單格與 sheet 都 ≤ 2048;frames 另外保證 stack-pixi 加 gutter 打包後 ≤ 2048(輸出 packed)且格寬高為偶數;needs 指定的 density 由 validate.mjs 用同一套打包檢查)
 node <kit>/scripts/sprite.mjs fit <去背後.png>... --out <id>.png --width <1x 寬> --height <1x 高> [--align bottom|center] [--margin 0] [--foot px]
 #   裁透明邊 → 同一動作各格用同一縮放比例 → 角色底部對齊(腳底離下緣 3 px;簡報要求和既有素材對齊時用 --foot,例如 --foot 8,範圍 2 ~ (H − margin) / 2;同一動作的所有格要在同一次 fit 用同一個 --foot)/ 其他置中補到 1x 尺寸;--margin 0(單張 UI / 九宮格)等比放滿,比例差 > 3% 失敗 → 多格拼 sheet(橫向,寬超過 2048 換行);印 columns / rows
 node <kit>/scripts/sprite.mjs cover <背景.png> --out <id>.png --width <1x 寬> --height <1x 高> [--exact]   # 不透明素材:等比蓋滿再置中裁切;地圖塊加 --exact(同比例、不裁切)

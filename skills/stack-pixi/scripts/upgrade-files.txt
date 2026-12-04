@@ -1,0 +1,17 @@
+# 改版前(2026-12 以前)用 stack-pixi 骨架建的專案,要補畫質 / 特效時從 template/ 複製或合併的檔案(SKILL.md「既有專案」)。
+# 一行一個路徑(相對 template/ 與專案根目錄);「merge:」= 專案通常改過,只把範本的新東西合併進去,不要整檔覆蓋。
+# stack-pixi tests/run.sh 用改版前的範本照這份清單補完後跑 typecheck,清單漏檔會失敗。
+.stack-pixi.json
+src/core/resolution.ts
+src/core/layout.ts            merge: 加 orientedFit()
+src/core/app.ts               merge: targetResolution()、watchResolution()
+src/core/scene-manager.ts     merge: 保留專案的 SCENES 表;補 tierOf / checkTier / dropUpgrade / failedTiers、Scene 的 rebindTextures / texturesIdle、go() 結束後 checkTier
+src/assets/index.ts           merge: frameRects、mipmap、acquireGroup(group, tier)、prepareTier / commitTier / cancelTier、groupTier、describeTexture(移除 setTier)
+src/assets/tier.ts
+src/config/design.ts          merge: 保留 DESIGN;補 GROUP_MAX_SCALE、FX_TRIGGERS、FX_TINT、fxTint
+src/config/fx-tint.test.ts
+scripts/build-assets.mjs
+scripts/assets.config.json
+tests/e2e/quality-probe.ts
+tests/e2e/specs/quality.spec.ts
+tests/e2e/fixtures/base.ts    merge: captureFrames()

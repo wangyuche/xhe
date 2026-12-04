@@ -182,3 +182,31 @@ export async function drawsDuring(page: Page, ms = 500): Promise<number> {
     return n;
   }, ms);
 }
+
+/**
+ * 特效逐格(PX-FX-05):先觸發演出(例如注入中獎並按下開始),再呼叫這個函式。它停住 ticker,從當下起每步 1000/60 ms 推進,
+ * 在每個 timesMs(相對呼叫當下)截圖 `<dir>/<name>-<t>ms.png`,最後恢復 ticker。改動前的版本跑同一支測試得到 before,
+ * 再用 `node <stack-pixi>/scripts/frame-compare.mjs --before <dir> --after <dir> --out <png>` 拼前後對照圖。
+ */
+export async function captureFrames(page: Page, name: string, timesMs: readonly number[], dir = join(SHOTS_DIR, 'frames')): Promise<string[]> {
+  mkdirSync(dir, { recursive: true });
+  const wasStarted = await page.evaluate(() => { const tk = (window as any).__app.ticker; const s = tk.started as boolean; tk.stop(); return s; });
+  const out: string[] = [];
+  let now = 0;
+  try {
+  for (const t of [...timesMs].sort((a, b) => a - b)) {
+    const steps = Math.max(0, Math.round(((t - now) * 60) / 1000));
+    await page.evaluate((n) => {
+      const tk = (window as any).__app.ticker;
+      for (let i = 0; i < n; i++) tk.update(tk.lastTime + 1000 / 60);
+    }, steps);
+    now += (steps * 1000) / 60;
+    const path = join(dir, `${name}-${t}ms.png`);
+    await page.screenshot({ path, animations: 'disabled' });
+    out.push(path);
+  }
+  } finally {
+    if (wasStarted) await page.evaluate(() => (window as any).__app.ticker.start()); // only restart what was running (also when a step throws)
+  }
+  return out;
+}

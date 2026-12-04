@@ -80,6 +80,14 @@ function semantic(kind, obj, root, errs) {
   list.forEach((a, i) => { try { semanticItem(kind, a, i, root, errs); } catch (e) { errs.push(`${kind}[${i}]: 格式錯誤,無法檢查(${e.message})`); } });
 }
 
+// stack-pixi build-assets 的 frames 打包(stack-pixi SKILL.md「frames 打包」;和 sprite.mjs packedFrames 同一套,這裡內嵌是因為
+// validate.mjs 會被複製到遊戲專案的 scripts/schemas/,不能 import kit 的 scripts/):FRAME_PAD 8、FRAME_ALIGN 16,有任一 columns 放得進就算可以
+function packedFits(count, fw, fh) {
+  const up = (n) => Math.ceil(n / 16) * 16, sx = up(fw + 16), sy = up(fh + 16);
+  for (let c = 1; c <= count; c++) if (c * sx <= 2048 && Math.ceil(count / c) * sy <= 2048) return true;
+  return false;
+}
+
 function semanticItem(kind, a, i, root, errs) {
   {
     const p = `${kind}[${i}](${a?.id})`;
@@ -92,9 +100,13 @@ function semanticItem(kind, a, i, root, errs) {
     }
     if (kind === 'needs' && a.width && a.height && a.density) {
       // 和 sprite.mjs density 同樣取整:寬無條件捨去、高用實際 density 四捨五入
-      const W = Math.floor(a.width * a.density + 1e-9), H = Math.round(a.height * +(W / a.width).toFixed(4)), n = a.frames?.count ?? 1;
+      // frames 和 sprite.mjs density 一致:寬向下取偶數,高 = 用那個寬的 density 換算後最近的偶數
+      const fr = a.type === 'frames', W0 = Math.floor(a.width * a.density + 1e-9), W = fr && W0 % 2 && W0 > 2 ? W0 - 1 : W0, n = a.frames?.count ?? 1;
+      const dens = +(W / a.width).toFixed(4), H = fr ? Math.max(2, 2 * Math.round((a.height * dens) / 2)) : Math.round(a.height * dens);
       const cols = Math.max(1, Math.min(n, Math.floor(2048 / W))), rows = Math.ceil(n / cols);
-      if (Math.max(W, H) > 2048 || H * rows > 2048) errs.push(`${p}: 顯示尺寸 × density 超過 2048(PX-RES-01);降低 density 或不指定(交給 sprite.mjs density 算)`);
+      if (fr && W < 2) errs.push(`${p}: frames 的 1x 格寬至少 2 px(要是偶數);提高 density 或顯示寬(sprite.mjs density 同樣拒絕)`);
+      else if (Math.max(W, H) > 2048 || H * rows > 2048) errs.push(`${p}: 顯示尺寸 × density 超過 2048(PX-RES-01);降低 density 或不指定(交給 sprite.mjs density 算)`);
+      else if (a.type === 'frames' && !packedFits(n, W, H)) errs.push(`${p}: frames 加 gutter 打包後超過 2048(stack-pixi build-assets 每格四邊 8 px、格距對齊 16;PX-RES-04 / 06);降低 density、減少格數,或不指定 density(交給 sprite.mjs density 算)`);
     }
     if (kind !== 'assets') return;
     const files = a.files ?? [];
@@ -110,7 +122,9 @@ function semanticItem(kind, a, i, root, errs) {
     }
     if (a.frames && a.width && a.density) {
       const fw = a.frames.frameWidth, fh = a.frames.frameHeight;
-      if (Math.abs(fw - a.width * a.density) > 1 || Math.abs(fh - a.height * a.density) > 1) errs.push(`${p}: frames.frameWidth/frameHeight ${fw}×${fh} 應為顯示 × density(約 ${Math.round(a.width * a.density)}×${Math.round(a.height * a.density)})`);
+      // 高:sprite.mjs density 把 frames 的高就近調成偶數,和四捨五入最多差 1
+      if (Math.abs(fw - a.width * a.density) > 1 || Math.abs(fh - Math.round(a.height * a.density)) > 1) errs.push(`${p}: frames.frameWidth/frameHeight ${fw}×${fh} 應為顯示 × density(約 ${Math.round(a.width * a.density)}×${Math.round(a.height * a.density)})`);
+      else if (fw % 2 || fh % 2) errs.push(`${p}: frames.frameWidth/frameHeight ${fw}×${fh} 要是偶數(遊戲端 0.5x 要剛好一半;用 sprite.mjs density 算)`);
     }
     if (a.frames) {
       const { count, columns, frameWidth, frameHeight } = a.frames;

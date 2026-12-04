@@ -51,10 +51,18 @@
 | 旁白模式的橫式錄影鏡頭置頂、不裁左右;用 `region` 逐鏡頭放大，放大後會壓到字幕區就結束碼 6 | 結構(compose.mjs 置頂 + `region`)+ 測試(kit tests 7b:第二版設定 → 結束碼 6;UI 下緣 ≤ 1280、字幕區是底色) | 2026-11-18 craft-anything 第二版整支 `fit: crop`,右側欄與函式名稱被切。原規則「逐張確認…沒有被裁切」只是文字，錯誤仍發生，依 improve.md 視為重複，升級 |
 | 每個鏡頭的中點與結尾都要擷圖並看過;講到的元素被切或被字幕蓋住要重做，不能寫進已知限制就判 PASS | 檢查(verify.sh `--scenes` 必填、鏡頭表要涵蓋整支)+ 測試(kit tests 7)+ 文字(附失敗範例) | 同上;第二版 25/50/75% 擷圖漏看鏡頭，agent 看到裁切仍回 PASS |
 
+## game-frontend-owner / stack-pixi
+
+| 規則 | 強制方式 | 來源(哪次錯誤) |
+|---|---|---|
+| 遊戲內畫質不低於素材縮到顯示大小:resolution = min(DPR, 3) 並跟隨 DPR(PX-RES-08;RES-02 保留原義)、frames 加 gutter 並開 mipmap、縮小顯示群組列 `minifiedGroups`(PX-RES-06)、0.5x 細節素材 AVIF Q70 4:4:4(PX-FMT-09)、級別可升級(PX-RES-07)、畫質 E2E(PX-TEST-05) | 結構(骨架 `core/resolution.ts`、`build-assets.mjs` frames 打包與 `assets.config.json`、`assets/index.ts` prepareTier / commitTier、`quality.spec.ts`)+ 檢查(`check-assets`:frames 缺 stride / gutter < 8 / manifest 缺 mipmap;`check-quality`:骨架專案缺 resolution / quality.spec / 新版 build-assets;畫質 E2E 場景掃描:< 0.75 倍顯示沒有 mipmap)+ 測試(stack-pixi `tests/run.sh`:gutter 像素、AVIF 解碼誤差、`?dprcap=2` 應失敗;tests 情境 8)+ 成功標準 13 | 2026-12 一個老虎機專案:使用者說素材清楚、遊戲內變糊(resolution 上限 2、縮小顯示沒有 mipmap、0.5x AVIF 抹掉細線、0.5x 選錯不換回) |
+| 中獎 / 特效光效用平滑漸層紋理、依素材主色(`FX_TINT` 一處定義)、固定粒子池、減少動態不播;交付附前後逐格對照圖(PX-FX-01–05) | 結構(骨架 `components/fx/`、fixture `captureFrames`、`frame-compare.mjs`)+ 檢查(`check-quality`:迴圈裡 Graphics 疊圓 / 多邊形光效、FX_TRIGGERS 空白、budgets 缺粒子上限)+ 測試(`fx-tex.test.ts`、`particles.test.ts`、`fx-tint.test.ts`、畫質 E2E 光暈;tests 情境 9、10)+ 成功標準 13 | 2026-12 同一專案:第一版光效 24 層疊圓(色帶)、12 個硬邊三角形放射光、單一黃色、白點火花,使用者不滿意;重做後滿意 |
+
 ## acceptance-designer
 
 | 規則 | 強制方式 | 來源(哪次錯誤) |
 |---|---|---|
+| 遊戲模式 G7 中獎 / 特效演出(無色帶無硬邊、依素材著色、粒子上限與回收、減少動態)與 G8 畫質(遊戲內不低於素材縮到顯示大小) | 結構(面向表必填)+ 成功標準 1 + 測試(tests 情境 7,待實跑) | 2026-12 同上兩次糾正:驗收情境沒有涵蓋,問題到使用者看畫面才發現 |
 | 第 11 個固定面向「並發與資源成長」:每個寫入端點都有結論;有次數限制時「擋」與「放」兩條 `並發` 情境;會累積的表要有清理情境;整數極大值 → 400 | 結構(面向表必填、類型 `並發`)+ 成功標準 1 + 測試(tests 情境 5,2026-11-21 實跑通過)+ 文字(附失敗範例) | 2026-11-21 fortest 登入 + RBAC:第一版 30 條情境沒有並發,4 輪 code review 才補出 8 項 |
 
 ## backend-owner
@@ -178,3 +186,4 @@ code review 找到、但還沒有真的出事的潛在問題。**實際發生第
 | 任務結束回報 git 狀態(未 commit、未合併分支) | 僅文字(`global/CLAUDE.md`)。若再被問「都 commit 了嗎」,改成 Stop hook 檢查 | 「都 commit 了嗎」「還有東西還沒 commit 嗎」「有分支還沒合併的嗎」至少 15 次 |
 | 新 agent / skill 要建立全域連結 | 結構(`scripts/link-all.sh`)+ 檢查(`link-all.sh --check` 結束碼;create-agent 第 5 步) | 「link 了嗎」「有 link 了嗎」6 次;2026-12-01 檢查時 `audio-transcribe` 仍未連結 |
 | owner agent 回報前結束自己開的背景工作 | 文字(各 agent「限制」第一條、agent 範本「限制」)。若再出現「waiting on N shells」,改成 kit 的 stop 檢查 | MahjongParty 4 次看到 game-frontend-owner 做完仍「waiting on N shells」 |
+| 背景工作跑久了主 agent 主動回報進度(共用 10 分鐘計時) | 僅文字(`global/CLAUDE.md`「背景工作」)。若使用者再問「好了嗎」「你在做什麼」,改成 hook 或 kit 的計時檢查 | copy 專案(2026-12-02)背景 agent 執行中,使用者問「好了嗎」4 次、「你現在在做啥我怎都沒看到」 |

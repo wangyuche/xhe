@@ -335,6 +335,16 @@ o="$(S info "$W/sp/noisy.png")" && echo "$o" | grep -q '"bbox":{"x":100,"y":100,
 o="$(S fit "$W/sp/f1.png" --out "$W/sp/big.png" --width 2400 --height 1600 --margin 0 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q 'PX-RES-01' && ok "sprite.mjs fit:1x 超過 2048 → 結束碼 2(提示 density 上限)" || bad "sprite 2048 上限" "$o"
 o="$(S density --width 300 --height 400 --frames 8)" && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.width*d.columns<=2048&&d.height*d.rows<=2048&&d.density<2&&d.lowered===true&&Number.isInteger(d.width)?0:1)' \
   && o4="$(S density --width 300 --height 1100)" && echo "$o4" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(Math.abs(d.height-Math.round(1100*d.density))<=1&&d.height<=2048?0:1)' && o2="$(S density --width 120 --height 160)" && echo "$o2" | grep -q '"density":2,"width":240,"height":320' && ! echo "$o2" | grep -q lowered && o5="$(S density --width 101 --height 100 --density 1.5)" && ! echo "$o5" | grep -q lowered && o6="$(S density --width 1280 --height 720)" && echo "$o6" | grep -q '"width":2048,.*"lowered":true' && o7="$(S density --width 20 --height 20 --density 1.15)" && echo "$o7" | grep -q '"width":23' && ok "sprite.mjs density:8 格大動作自動降 density 讓 sheet ≤ 2048、小素材為 2、1x 為整數" || bad "sprite density" "$o $o2 ${o4:-} ${o5:-} ${o6:-} ${o7:-}"
+# frames 加 gutter 打包後也要 ≤ 2048(stack-pixi SKILL.md「frames 打包」:FRAME_PAD 8、FRAME_ALIGN 16、columns 搜尋取面積最小)
+# 這裡獨立重算打包(不信 density 輸出的 packed 欄位);舊算法 1020 px 單格 → 2040 → 格距 2064 > 2048,build-assets 會失敗
+PACK='const up=(n)=>Math.ceil(n/16)*16;const fits=(n,w,h)=>{const sx=up(w+16),sy=up(h+16);for(let c=1;c<=n;c++){if(c*sx<=2048&&Math.ceil(n/c)*sy<=2048)return true}return false};'
+o="$(S density --width 1020 --height 300 --frames 1)" && echo "$o" | node -e "$PACK"'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(fits(1,d.width,d.height)&&d.width<2040&&d.lowered===true?0:1)' \
+  && o2="$(node --input-type=module -e "import('$K/scripts/sprite.mjs').then((m)=>console.log(JSON.stringify(m.density1x(336,336,12))))")" && echo "$o2" | node -e "$PACK"'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(fits(12,d.width,d.height)&&d.width*d.columns<=2048&&d.height*d.rows<=2048?0:1)' \
+  && o3="$(S density --width 120 --height 160)" && ! echo "$o3" | grep -q packed \
+  && ok "sprite.mjs density:frames 加 gutter 打包後 ≤ 2048(1020 px 單格、12 格 336 px);單張圖不算 gutter" || bad "sprite density gutter" "${o:-} ${o2:-} ${o3:-}"
+o="$(S density --width 101 --height 99 --frames 2 --density 1.5)" && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.width===150&&d.height%2===0&&Math.abs(d.height-99*d.density)<=1.5&&!d.lowered?0:1)' \
+  && o2="$(S density --width 101 --height 99 --density 1.5)" && echo "$o2" | grep -q '"width":151' \
+  && ok "sprite.mjs density:frames 的格寬高一定是偶數(build-assets 0.5x 要剛好一半),寬取最大偶數(101×99 / 1.5 → 150)、高就近調偶數,不標 lowered;單張圖不受影響" || bad "sprite density 偶數" "${o:-} ${o2:-}"
 mkdir -p "$W/lnk"; ln -s "$K" "$W/lnk/kit"
 o="$(node "$W/lnk/kit/scripts/sprite.mjs" check "$W/sp/dirty.png" --width 300 --height 400)"; rc=$?
 o2="$(node "$W/lnk/kit/schemas/validate.mjs" needs "$W/sp/dirty.png")"; rc2=$?
@@ -392,6 +402,21 @@ if A tools >/dev/null 2>&1; then
 else skip "audio.mjs(沒有 ffmpeg / libopus / aac)"; fi
 
 V() { node "$K/schemas/validate.mjs" "$@"; }
+# needs 指定 density 的 frames 也用 stack-pixi 的 gutter 打包檢查:1020 px 單格 × density 2 = 2040 → 格距 2064 > 2048 要失敗
+mkdir -p "$W/v"
+echo '{"version":1,"design":{"width":1920,"height":1080},"needs":[{"id":"fx.big","type":"frames","group":"g","purpose":"p","width":1020,"height":300,"frames":{"count":2,"fps":10},"density":2}]}' > "$W/v/gutter.json"
+o="$(V needs "$W/v/gutter.json")"; [ $? -eq 1 ] && echo "$o" | grep -q 'gutter' && ok "schema needs:frames 1020 px 寬 2 格 density 2 加 gutter 後超過 2048 → 失敗" || bad "schema needs gutter" "$o"
+echo '{"version":1,"design":{"width":1920,"height":1080},"needs":[{"id":"fx.ok","type":"frames","group":"g","purpose":"p","width":1012,"height":300,"frames":{"count":2,"fps":10},"density":2},{"id":"ui.wide","type":"ui","group":"g","purpose":"p","width":1020,"height":300,"density":2}]}' > "$W/v/gutter-ok.json"
+# assets:frames 的高就近調成偶數(±1)要接受,奇數格寬高要拒
+node -e 'const j={version:1,assets:[{id:"fx.even",type:"frames",group:"table",files:["table/fx.even.png"],width:101,height:99,density:1.4851,anchor:[0.5,0.5],frames:{count:2,fps:10,frameWidth:150,frameHeight:148,columns:2},source:"out/x/manifest.json#e",review:"pending"}]};require("fs").writeFileSync(process.argv[1],JSON.stringify(j));j.assets[0].frames.frameWidth=151;j.assets[0].density=1.495;require("fs").writeFileSync(process.argv[2],JSON.stringify(j))' "$W/v/even.json" "$W/v/odd.json"
+o="$(V assets "$W/v/even.json" 2>&1)"; o2="$(V assets "$W/v/odd.json" 2>&1)"
+echo "$o" | grep -q '"ok":true' && echo "$o2" | grep -q '要是偶數' && ok "schema assets:frames 高就近偶數(148,±1)接受、奇數格寬(151)拒絕" || bad "schema assets 偶數" "$o | $o2"
+echo '{"version":1,"design":{"width":1920,"height":1080},"needs":[{"id":"fx.odd","type":"frames","group":"g","purpose":"p","width":1009,"height":1009,"frames":{"count":2,"fps":10},"density":1}]}' > "$W/v/odd-w.json"
+o="$(V needs "$W/v/odd-w.json")" && ok "schema needs:frames 1009×1009 density 1 兩格(寬高先取偶數 1008,和 sprite.mjs 一致)→ 通過" || bad "schema needs 1009" "$o"
+echo '{"version":1,"design":{"width":1920,"height":1080},"needs":[{"id":"fx.tiny","type":"frames","group":"g","purpose":"p","width":1,"height":4,"frames":{"count":2,"fps":10},"density":1}]}' > "$W/v/tiny.json"
+o="$(V needs "$W/v/tiny.json")"; rc1=$?; o2="$(S density --width 1 --height 4 --frames 2 --density 1 2>&1)"; rc2=$?
+[ $rc1 = 1 ] && echo "$o" | grep -q '至少 2 px' && [ $rc2 != 0 ] && echo "$o2" | grep -q '至少 2 px' && ok "frames 1x 格寬只有 1 px:validate needs 與 sprite.mjs density 都拒絕(一致)" || bad "frames 1 px" "$o | $o2"
+o="$(V needs "$W/v/gutter-ok.json")" && ok "schema needs:1012 px 寬 2 格(格距 2048)與非 frames 的 1020 px 單張都通過" || bad "schema needs gutter ok" "$o"
 mkdir -p "$W/v/table"
 echo '{"version":1,"design":{"width":1920,"height":1080},"needs":[{"id":"hero.run","type":"frames","group":"table","purpose":"跑","width":120,"height":160,"frames":{"count":4,"fps":10},"character":"farmer"},{"id":"sfx.jump","type":"sfx","group":"table","purpose":"跳","durationSec":1}]}' > "$W/v/needs.json"
 o="$(V needs "$W/v/needs.json")" && ok "schema:合法 needs 通過" || bad "schema needs 合法" "$o"

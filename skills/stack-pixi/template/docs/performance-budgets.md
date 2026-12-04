@@ -31,6 +31,14 @@
 | soak_listeners | __LISTENERS__ | 事件監聽增加數 |
 | soak_objects | __OBJECTS__ | stage 物件增加數 |
 
+## 特效
+中獎 / 特效演出(PX-FX-03);沒有特效演出填 —。
+
+| key | 門檻 | 說明 |
+|---|---|---|
+| fx_particles_max | __FX_PARTICLES__ | 粒子池上限(整個特效層同時存活的粒子數,ParticlePool 的 cap) |
+| fx_concurrent_max | __FX_CONCURRENT__ | 同時進行的演出數上限(例如同時中獎的組數;驗收情境的並發上限用這個) |
+
 ## 素材預算
 每個群組的 AVIF 合計(KB);`scripts/build-assets.mjs` 與 stack-pixi `check-assets` 超過就失敗。
 

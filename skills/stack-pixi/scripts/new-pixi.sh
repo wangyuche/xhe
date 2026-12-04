@@ -16,21 +16,30 @@ REQUIRED=(package.json package-lock.json vite.config.ts tsconfig.json tsconfig.n
   src/components/a11y.ts src/i18n/en.ts src/i18n/index.ts src/assets/index.ts src/assets/early.ts src/assets/tier.ts
   scripts/build-assets.mjs scripts/serve-dist.mjs scripts/schemas/validate.mjs scripts/schemas/assets.schema.json scripts/schemas/needs.schema.json
   tests/e2e/fixtures/base.ts tests/perf/lib.ts tests/perf/first-screen.perf.spec.ts tests/perf/scene-switch.perf.spec.ts tests/perf/soak.perf.spec.ts
-  docs/performance-budgets.md)
-HEADINGS=(首屏 場景切換 傳輸量 長時間遊玩 素材預算 例外 最新實測)
+  docs/performance-budgets.md .stack-pixi.json)
+HEADINGS=(首屏 場景切換 傳輸量 長時間遊玩 特效 素材預算 例外 最新實測)
 
 check() {
   local d=$1 bad=0
   [ -d "$d" ] || die "--check:$d 不存在"
   d=$(cd "$d" && pwd)
-  for f in "${REQUIRED[@]}"; do [ -f "$d/$f" ] || { echo "缺少 $f"; bad=1; }; done
+  for f in "${REQUIRED[@]}"; do
+    [ -f "$d/$f" ] && continue
+    bad=1
+    if [ "$f" = .stack-pixi.json ]; then echo "缺少 .stack-pixi.json(骨架專案標記;改版前建的骨架專案從 stack-pixi template/.stack-pixi.json 複製一份,check-quality 也會要求補畫質相關檔案)"
+    else echo "缺少 $f"; fi
+  done
   for d2 in src/scenes src/game src/services; do [ -d "$d/$d2" ] || { echo "缺少 $d2/"; bad=1; }; done
   if [ -f "$d/docs/performance-budgets.md" ]; then
     for h in "${HEADINGS[@]}"; do
       n=$(grep -cx "## $h" "$d/docs/performance-budgets.md" || true)
-      [ "$n" = 1 ] || { echo "performance-budgets.md「## $h」出現 $n 次(應為 1)"; bad=1; }
+      if [ "$n" != 1 ]; then
+        bad=1
+        if [ "$h" = 特效 ] && [ "$n" = 0 ]; then echo "performance-budgets.md 缺「## 特效」(改版前的骨架:從 stack-pixi template/docs/performance-budgets.md 複製「## 特效」小節(fx_particles_max、fx_concurrent_max),沒有特效演出填 —)"
+        else echo "performance-budgets.md「## $h」出現 $n 次(應為 1)"; fi
+      fi
     done
-    grep -q '__[A-Z]*__' "$d/docs/performance-budgets.md" && { echo "performance-budgets.md 還有未填的 __佔位__(填數值、—,或標(推定))"; bad=1; }
+    grep -q '__[A-Z][A-Z_]*__' "$d/docs/performance-budgets.md" && { echo "performance-budgets.md 還有未填的 __佔位__(填數值、—,或標(推定))"; bad=1; }
   fi
   if [ -f "$d/src/config/design.ts" ] && grep -q '__DESIGN' "$d/src/config/design.ts"; then echo "design.ts 未填設計解析度"; bad=1; fi
   if [ -f "$d/package.json" ]; then

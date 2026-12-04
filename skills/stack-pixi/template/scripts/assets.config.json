@@ -1,0 +1,5 @@
+{
+  "$comment": "stack-pixi 畫質設定(PX-RES-06 / PX-FMT-09)。minifiedGroups:畫面上明顯小於貼圖尺寸顯示的細節素材群組(建 mipmap、0.5x AVIF Q70 4:4:4);avif:個別群組 / 級別的 AVIF 覆寫,例 {\"<group>\": {\"0.5x\": {\"quality\": 70, \"chromaSubsampling\": \"4:4:4\"}}}。frames 一律建 mipmap,不用列。",
+  "minifiedGroups": [],
+  "avif": {}
+}
