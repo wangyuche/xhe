@@ -178,3 +178,4 @@ code review 找到、但還沒有真的出事的潛在問題。**實際發生第
 | 任務結束回報 git 狀態(未 commit、未合併分支) | 僅文字(`global/CLAUDE.md`)。若再被問「都 commit 了嗎」,改成 Stop hook 檢查 | 「都 commit 了嗎」「還有東西還沒 commit 嗎」「有分支還沒合併的嗎」至少 15 次 |
 | 新 agent / skill 要建立全域連結 | 結構(`scripts/link-all.sh`)+ 檢查(`link-all.sh --check` 結束碼;create-agent 第 5 步) | 「link 了嗎」「有 link 了嗎」6 次;2026-12-01 檢查時 `audio-transcribe` 仍未連結 |
 | owner agent 回報前結束自己開的背景工作 | 文字(各 agent「限制」第一條、agent 範本「限制」)。若再出現「waiting on N shells」,改成 kit 的 stop 檢查 | MahjongParty 4 次看到 game-frontend-owner 做完仍「waiting on N shells」 |
+| 背景工作跑久了主 agent 主動回報進度(共用 10 分鐘計時) | 僅文字(`global/CLAUDE.md`「背景工作」)。若使用者再問「好了嗎」「你在做什麼」,改成 hook 或 kit 的計時檢查 | copy 專案(2026-12-02)背景 agent 執行中,使用者問「好了嗎」4 次、「你現在在做啥我怎都沒看到」 |
