@@ -27,6 +27,10 @@ class TitleScene implements Scene {
     this.world.position.set(fit.x, fit.y);
   }
 
+  /** PX-RES-07: the window grew and this scene's group switched to 1x. The demo draws no textures; real scenes re-point
+   *  every sprite that holds a texture of `group` to texture() / frameTextures() here. */
+  rebindTextures(): void {}
+
   setInputEnabled(enabled: boolean): void {
     this.root.interactiveChildren = enabled;
   }

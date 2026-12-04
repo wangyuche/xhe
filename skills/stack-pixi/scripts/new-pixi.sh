@@ -16,8 +16,8 @@ REQUIRED=(package.json package-lock.json vite.config.ts tsconfig.json tsconfig.n
   src/components/a11y.ts src/i18n/en.ts src/i18n/index.ts src/assets/index.ts src/assets/early.ts src/assets/tier.ts
   scripts/build-assets.mjs scripts/serve-dist.mjs scripts/schemas/validate.mjs scripts/schemas/assets.schema.json scripts/schemas/needs.schema.json
   tests/e2e/fixtures/base.ts tests/perf/lib.ts tests/perf/first-screen.perf.spec.ts tests/perf/scene-switch.perf.spec.ts tests/perf/soak.perf.spec.ts
-  docs/performance-budgets.md)
-HEADINGS=(首屏 場景切換 傳輸量 長時間遊玩 素材預算 例外 最新實測)
+  docs/performance-budgets.md .stack-pixi.json)
+HEADINGS=(首屏 場景切換 傳輸量 長時間遊玩 特效 素材預算 例外 最新實測)
 
 check() {
   local d=$1 bad=0

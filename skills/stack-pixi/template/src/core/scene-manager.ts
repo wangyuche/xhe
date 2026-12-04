@@ -1,5 +1,6 @@
 import type { Application, Container } from 'pixi.js';
-import { acquireGroup, releaseGroup, setTier } from '../assets';
+import { acquireGroup, commitTier, groupTier, prepareTier, releaseGroup } from '../assets';
+import { tierFor, type Tier } from '../assets/tier';
 import { t } from '../i18n';
 import { showError } from './app';
 import { LANDSCAPE } from '../config/design';
@@ -15,6 +16,13 @@ export interface Scene {
   setInputEnabled(enabled: boolean): void;
   /** PX-LIFE-01:destroy({children:true}),移除監聽、ticker 回呼、dialog 綁定。 */
   destroy(): void;
+  /**
+   * PX-RES-07(選填):群組換了級別(視窗變大,0.5x → 1x)之後呼叫;把持有該群組貼圖的物件改指
+   * `texture()` / `frameTextures()` 的新貼圖(舊級別在這之後立刻釋放)。沒有實作的場景到下次切換場景才換級別。
+   */
+  rebindTextures?(group: string): void;
+  /** 選填:回 false 時延後換級別(例如動畫進行中不想換貼圖);預設隨時可換。 */
+  texturesIdle?(): boolean;
 }
 
 export interface SceneContext {
@@ -66,16 +74,52 @@ export class SceneManager {
     return run;
   }
 
-  private async swap(name: SceneName): Promise<void> {
-    const def = SCENES[name];
-    // 素材級別用「轉到正確方向後」的畫面算(直式開機的橫式遊戲,旋轉後也拿 1x)
+  /** 群組在目前畫面需要的級別(PX-RES-09);用「轉到正確方向後」的畫面算(直式開機的橫式遊戲,旋轉後也拿 1x)。 */
+  private tierOf(group: string): Tier {
     const { width, height } = this.app.screen;
     const [w, h] = LANDSCAPE ? [Math.max(width, height), Math.min(width, height)] : [Math.min(width, height), Math.max(width, height)];
     const ins = readSafeArea();
     // 寬高對調時安全區也要跟著轉 90°
     const swapped = w !== width;
-    setTier(computeFit(w, h, swapped ? { top: ins.left, right: ins.top, bottom: ins.right, left: ins.bottom } : ins).scale, window.devicePixelRatio);
-    const acquired = acquireGroup(def.group);
+    const fit = computeFit(w, h, swapped ? { top: ins.left, right: ins.top, bottom: ins.right, left: ins.bottom } : ins);
+    return tierFor(group, fit.scale, this.app.renderer.resolution);
+  }
+
+  private upgrading?: string;
+  private commitTick?: () => void;
+
+  /**
+   * PX-RES-07:目前場景的群組是 0.5x、畫面變大後需要 1x → 背景載入 1x(prepareTier),場景 idle 時換上(commitTier)並釋放 0.5x。
+   * 只升級不降級(視窗來回拉不會反覆重載)。場景沒有實作 rebindTextures 就不換(舊貼圖還在用)。
+   */
+  private checkTier(): void {
+    const cur = this.current;
+    if (!cur?.scene.rebindTextures || this.upgrading || this.pending) return;
+    const group = SCENES[cur.name].group;
+    if (groupTier(group) !== '0.5x' || this.tierOf(group) !== '1x') return;
+    this.upgrading = group;
+    void prepareTier(group, '1x').then((ok) => {
+      if (!ok || this.current !== cur) { this.upgrading = undefined; return; } // 場景已離開:releaseGroup 會取消暫存的級別
+      const tick = (): void => {
+        if (this.current !== cur) { this.stopCommitTick(); this.upgrading = undefined; return; }
+        if (cur.scene.texturesIdle && !cur.scene.texturesIdle()) return;
+        this.stopCommitTick();
+        this.upgrading = undefined;
+        commitTier(group, () => cur.scene.rebindTextures!(group));
+      };
+      this.commitTick = tick;
+      this.app.ticker.add(tick);
+    });
+  }
+
+  private stopCommitTick(): void {
+    if (this.commitTick) this.app.ticker.remove(this.commitTick);
+    this.commitTick = undefined;
+  }
+
+  private async swap(name: SceneName): Promise<void> {
+    const def = SCENES[name];
+    const acquired = acquireGroup(def.group, this.tierOf(def.group));
     let scene: Scene;
     try {
       const [mod] = await Promise.all([def.load(), acquired]);
@@ -100,5 +144,6 @@ export class SceneManager {
   layout(): void {
     const { width, height } = this.app.screen;
     this.current?.scene.layout(computeFit(width, height, readSafeArea()));
+    this.checkTier();
   }
 }

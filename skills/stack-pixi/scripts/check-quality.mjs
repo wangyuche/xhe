@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// 畫質與特效的結構檢查(PX-RES-06 / 08、PX-TEST-05、PX-FX-01 / 02 / 03),只檢查 stack-pixi 骨架產生的專案。
+//   node check-quality.mjs <專案目錄> [--baseline <改動前的輸出.json>]
+// 骨架專案 = 有 .stack-pixi.json(2026-12 起的骨架)或 src/assets/early.ts(更早的骨架);都沒有 = 外部專案 → 結束碼 3 "layout":"absent"。
+// 檢查(骨架專案,舊骨架缺的檔案也算違規,訊息寫要從範本補什麼):
+//   1. src/core/resolution.ts 的 MAX_RESOLUTION ≥ 3,src/core/app.ts 用 targetResolution() 並監聽 (resolution: …dppx)(PX-RES-08)。
+//   2. tests/e2e/specs/quality.spec.ts 與 tests/e2e/quality-probe.ts 存在(PX-TEST-05)。
+//   3. scripts/build-assets.mjs 是加 gutter 的版本(frameLayout)且讀 scripts/assets.config.json(PX-RES-06 / PX-FMT-09)。
+//   4. src/scenes、src/components(不含 src/components/fx/)沒有在迴圈裡用 Graphics 畫圓 / 多邊形當光效(疊圓光暈、三角形放射光,PX-FX-01);
+//      確定不是光效時在那一行或上一行加 `// fx-ignore: <理由>`。
+//   5. 用到 src/components/fx/ 的特效元件時:design.ts 的 FX_TRIGGERS 不是空的(PX-FX-02)、budgets「## 特效」的 fx_particles_max 有數值(PX-FX-03)。
+// 印一行 JSON {ok, layout, violations:[{rule, file, message, key}], existing};結束碼 0 / 1 / 2 / 3(同其他檢查)。
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { stripComments } from './_strip.mjs';
+import { makeOpt, usageError, loadBaseline, splitByBaseline, normText, EXIT } from './_cli.mjs';
+
+const USAGE = '用法:node check-quality.mjs <專案目錄> [--baseline <json>]';
+const [dirArg, ...rest] = process.argv.slice(2);
+if (!dirArg || dirArg.startsWith('--')) usageError('缺少 <專案目錄>', USAGE);
+const dir = resolve(dirArg);
+const opt = makeOpt(rest, USAGE);
+const baselineFile = opt('--baseline');
+const keyOf = (v) => (typeof v === 'string' ? v : v.key);
+const baseline = baselineFile ? loadBaseline(baselineFile, keyOf, USAGE) : undefined;
+
+const has = (p) => existsSync(join(dir, p));
+const read = (p) => (has(p) ? readFileSync(join(dir, p), 'utf8') : '');
+const marker = has('.stack-pixi.json');
+if (!marker && !has('src/assets/early.ts')) {
+  console.log(JSON.stringify({ ok: false, layout: 'absent', reason: '沒有 .stack-pixi.json 也沒有 src/assets/early.ts(不是 stack-pixi 骨架產生的專案)', violations: [], existing: [] }));
+  process.exit(EXIT.layoutAbsent);
+}
+const out = [];
+const add = (rule, file, message, text = '') => out.push({ rule, file, message, key: `${rule}|${file}|${normText(text || message)}` });
+const FROM = '從 stack-pixi 範本(skills/stack-pixi/template/)補';
+
+// 1. resolution
+const res = stripComments(read('src/core/resolution.ts'));
+const cap = /MAX_RESOLUTION\s*=\s*(\d+(?:\.\d+)?)/.exec(res);
+if (!res) add('PX-RES-08', 'src/core/resolution.ts', `缺 src/core/resolution.ts(resolution 上限 3)。${FROM} src/core/resolution.ts 與 src/core/app.ts 的 watchResolution`);
+else if (!cap || Number(cap[1]) < 3) add('PX-RES-08', 'src/core/resolution.ts', `MAX_RESOLUTION 是 ${cap ? cap[1] : '(找不到)'},應 ≥ 3(DPR 3 手機畫在 2 會被瀏覽器放大變糊)`);
+const app = stripComments(read('src/core/app.ts'));
+if (!/targetResolution\s*\(/.test(app) || !/\(resolution:/.test(app)) add('PX-RES-08', 'src/core/app.ts', `src/core/app.ts 沒有用 targetResolution() 或沒有監聽 (resolution: …dppx) 的 DPR 變化。${FROM} app.ts 的 watchResolution`);
+// 2. quality E2E
+for (const f of ['tests/e2e/specs/quality.spec.ts', 'tests/e2e/quality-probe.ts']) if (!has(f)) add('PX-TEST-05', f, `缺 ${f}(畫質 E2E)。${FROM}這個檔(另需 src/assets/index.ts 的 groupTier、src/assets/tier.ts 的 tierFor、src/components/fx/)`);
+// 3. build-assets
+const ba = read('scripts/build-assets.mjs');
+if (!ba) add('PX-RES-06', 'scripts/build-assets.mjs', `缺 scripts/build-assets.mjs。${FROM}`);
+else if (!/frameLayout/.test(ba) || !/assets\.config\.json/.test(ba)) add('PX-RES-06', 'scripts/build-assets.mjs', `scripts/build-assets.mjs 是舊版(frames 沒有 gutter、沒有 assets.config.json 的 minifiedGroups / avif)。${FROM} scripts/build-assets.mjs、scripts/assets.config.json 與 src/assets/index.ts(frameRects、mipmap),再重跑 npm run assets`);
+
+// 4. Graphics glow
+const SHAPE = /\.(circle|ellipse|poly|star|regularPoly|roundPoly)\s*\(/;
+const LOOP = /\bfor\s*\(|\bwhile\s*\(|\.forEach\s*\(|Array\.from\s*\(|\.map\s*\(/;
+const FXWORD = /glow|halo|ray|beam|flare|shine|sparkle|spark|burst|aura|light/i;
+const files = [];
+const walk = (p) => {
+  if (!existsSync(p)) return;
+  for (const f of readdirSync(p)) {
+    const full = join(p, f);
+    if (statSync(full).isDirectory()) { if (f !== 'node_modules' && full !== join(dir, 'src/components/fx')) walk(full); continue; }
+    if (/\.(m?ts|tsx|m?js)$/.test(f) && !/\.test\./.test(f)) files.push(full);
+  }
+};
+walk(join(dir, 'src/scenes'));
+walk(join(dir, 'src/components'));
+for (const full of files) {
+  const text = readFileSync(full, 'utf8');
+  const raw = text.split('\n');
+  const code = stripComments(text).split('\n');
+  for (let i = 0; i < code.length; i++) {
+    if (!SHAPE.test(code[i])) continue;
+    const near = code.slice(Math.max(0, i - 6), i + 1).join('\n');
+    const ctx = code.slice(Math.max(0, i - 15), i + 5).join('\n');
+    if (!LOOP.test(near) || !FXWORD.test(ctx)) continue;
+    if (/fx-ignore:/.test(raw[i] ?? '') || /fx-ignore:/.test(raw[i - 1] ?? '')) continue;
+    const file = relative(dir, full);
+    add('PX-FX-01', file, `${file}:${i + 1} 在迴圈裡用 Graphics 畫圖形做光效(疊圓會出色帶、多邊形是硬邊):改用 src/components/fx/ 的平滑漸層紋理(FxTextures + additive Sprite);不是光效就加 // fx-ignore: <理由>`, raw[i]);
+  }
+}
+
+// 5. fx components in use
+const usesFx = files.some((f) => /from\s+['"][^'"]*components\/fx\/|from\s+['"][^'"]*\/fx\/(fx-textures|ParticleLayer|particles)['"]/.test(readFileSync(f, 'utf8')));
+if (usesFx) {
+  const design = stripComments(read('src/config/design.ts'));
+  const trig = /FX_TRIGGERS[^=]*=\s*\[([^\]]*)\]/.exec(design);
+  if (!trig || !/['"]/.test(trig[1])) add('PX-FX-02', 'src/config/design.ts', '用了 src/components/fx/ 的特效,但 design.ts 的 FX_TRIGGERS 是空的或不存在:列出會觸發演出的素材 key,並在 FX_TINT 給每個 key 主色(src/config/fx-tint.test.ts 會檢查)');
+  if (!has('src/config/fx-tint.test.ts')) add('PX-FX-02', 'src/config/fx-tint.test.ts', `缺 src/config/fx-tint.test.ts(FX_TRIGGERS 都在 FX_TINT 裡)。${FROM}`);
+  const budgets = read('docs/performance-budgets.md');
+  const sec = budgets.split(/^## /m).find((s) => s.startsWith('特效')) ?? '';
+  if (!/\|\s*fx_particles_max\s*\|\s*\d/.test(sec)) add('PX-FX-03', 'docs/performance-budgets.md', '用了特效元件,但 docs/performance-budgets.md「## 特效」的 fx_particles_max 沒有數值(粒子池上限)');
+}
+
+const split = splitByBaseline(out, keyOf, baseline);
+console.log(JSON.stringify({ ok: split.fresh.length === 0, layout: marker ? 'stack-pixi' : 'stack-pixi(舊骨架,沒有 .stack-pixi.json)', violations: split.fresh, existing: split.existing, baseline: baselineFile ?? null }));
+process.exit(split.fresh.length ? EXIT.violation : EXIT.ok);

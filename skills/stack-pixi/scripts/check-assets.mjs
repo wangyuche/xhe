@@ -4,6 +4,8 @@
 // - manifest 列的檔案都存在;目錄裡的素材檔都被 manifest 列到(沒有孤兒)。
 // - PNG / JPG 尺寸:@1x ≤ 2048²、@0.5x ≤ 1024²(AVIF 與同級 PNG / JPG 同尺寸,由 build-assets 產生)。
 // - 每個群組 AVIF 合計 ≤「## 素材預算」的 1x_kb / 0.5x_kb(未設定只列出)。
+// - PX-RES-06:frames 要有 offsetX / offsetY / strideX / strideY(build-assets 加 gutter 打包,gutter ≥ 8 px);
+//   scripts/assets.config.json 的 minifiedGroups 群組,build-assets 產生的 manifest 每張圖要有 mipmap: true(否則 manifest 過期)。
 // - --art:另外用 scripts/schemas/validate.mjs 驗 art/assets/assets.json(含檔案存在)。
 // - 沒有任何 src/assets/<group>/manifest.json、也沒有 src/assets/early.ts(不是 stack-pixi 的素材結構,例如既有專案)→
 //   結束碼 3、"layout":"absent",不是違規:改用專案自己的素材檢查,沒有就列為規則落差。有 early.ts(骨架專案)時照常逐群組報錯。
@@ -66,6 +68,14 @@ function budgets() {
 }
 
 const B = budgets();
+const FRAME_PAD_MIN = 8;
+const IMAGE_TYPES = new Set(['sprite', 'frames', 'tile', 'background', 'ui']);
+function minifiedGroups() {
+  const f = join(dir, 'scripts/assets.config.json');
+  if (!existsSync(f)) return new Set();
+  try { return new Set(JSON.parse(readFileSync(f, 'utf8')).minifiedGroups ?? []); } catch (e) { errors.push(`scripts/assets.config.json 不是 JSON:${e.message}`); return new Set(); }
+}
+const MINIFIED = minifiedGroups();
 const root = join(dir, 'src/assets');
 const MAX = { '1x': 2048, '0.5x': 1024 };
 const groups = (existsSync(root) ? readdirSync(root) : []).filter((g) => !g.startsWith('.') && statSync(join(root, g)).isDirectory()); // .build-* 是 build-assets 的暫存
@@ -94,6 +104,13 @@ for (const g of groups) {
   const listed = new Set();
   const kb = { '1x': 0, '0.5x': 0 };
   for (const [id, a] of Object.entries(m.assets ?? {})) {
+    if (a.frames) {
+      const f = a.frames;
+      const has = ['offsetX', 'offsetY', 'strideX', 'strideY'].every((k) => Number.isFinite(f[k]));
+      if (!has) errors.push(`${g}/${id}: frames 沒有 offsetX / offsetY / strideX / strideY(格與格之間沒有 gutter,縮小或 mipmap 時會混到隔壁格,PX-RES-06)。改法:把 stack-pixi 範本的 scripts/build-assets.mjs(frameLayout / packFrames)與 src/assets/index.ts(frameRects、mipmap)更新進專案,重跑 npm run assets`);
+      else if (f.offsetX < FRAME_PAD_MIN || f.offsetY < FRAME_PAD_MIN || f.strideX < f.frameWidth + 2 * f.offsetX || f.strideY < f.frameHeight + 2 * f.offsetY) errors.push(`${g}/${id}: frames gutter 不足(offset ${f.offsetX}×${f.offsetY}、stride ${f.strideX}×${f.strideY}、格 ${f.frameWidth}×${f.frameHeight};每邊至少 ${FRAME_PAD_MIN} px,PX-RES-06)。改法:用 stack-pixi 範本的 build-assets.mjs 重跑 npm run assets`);
+    }
+    if (m.generatedBy === 'build-assets' && MINIFIED.has(g) && IMAGE_TYPES.has(a.type) && a.mipmap !== true) errors.push(`${g}/${id}: ${g} 列在 scripts/assets.config.json 的 minifiedGroups,但 manifest 沒有 mipmap: true(manifest 過期或 build-assets 是舊版,PX-RES-06)。改法:更新 build-assets.mjs 後重跑 npm run assets`);
     for (const [key, name] of Object.entries(a.files ?? {})) {
       listed.add(name);
       const p = join(gdir, name);

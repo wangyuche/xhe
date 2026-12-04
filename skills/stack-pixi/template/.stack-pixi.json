@@ -1,0 +1,5 @@
+{
+  "$comment": "stack-pixi 骨架產生的專案標記(check-quality.mjs、game-frontend-owner 用來區分骨架專案與外部專案)。不要刪。",
+  "skeleton": "stack-pixi",
+  "since": "2026-12"
+}

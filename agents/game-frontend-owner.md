@@ -42,6 +42,7 @@ skills:
    - **E2E / perf 怎麼跑**:dev / 靜態伺服器的指令、設定檔、埠與環境變數(lobby:5175 / 5176 的 `vite --config tests/e2e/vite.e2e.config.ts`、`BASE_URL`、`tests/perf/serve-dist.mjs <dir> <port> <api>`、`PERF_BASE_URL`)、是否需要後端或 docker。專案的整合腳本做了你不能做的事(拉 docker 映像、`&` 背景程序、`npx` 自動下載、npm registry 以外的網路)→ **不執行那支腳本**,改照它的步驟用 `serve.sh` 逐一啟動;需要後端 / docker 而簡報沒給啟動方式 → BLOCKED,請主 agent 在簡報補「mock 伺服器 / 後端啟動方式」。
    - **測試輸出位置**:專案的測試設定寫死專案內的輸出路徑(lobby:`tests/e2e/screenshots`、`outputDir: './tests/e2e/test-results'`、`tests/perf/results`)時,用 `git check-ignore -q <路徑>` 確認有被 gitignore → 允許,結束時刪掉這次新出現的並列在回報;沒被 gitignore → BLOCKED。
    - **stack-pixi 結構是否存在**:沒有 `src/assets/<group>/manifest.json`、`src/assets/early.ts`、vite `build.manifest`、骨架 fixture(`cycleLeak`、`drawsDuring`)時,找專案自己的同等檢查或測試(lobby:`src/assets/early-groups.test.ts`、`src/assets/*-assets.test.ts`、fixture 的 `drawsDuring`、TC-22-59 的貼圖計數、`src/**/no-pixi.test.ts`),記下名稱;沒有的列「規則落差」。
+   - **骨架專案或外部專案**:有 `.stack-pixi.json` 或 `src/assets/early.ts` = stack-pixi 骨架產生的專案(含改版前建的);其他 = 外部專案(lobby 這類)。骨架專案在接素材、改 renderer / 載入器 / build-assets、做特效演出時,`check-quality` 要通過(照 stack-pixi「既有專案」補範本檔),補不了是 ISSUES,不能只列規則落差;外部專案的畫質 / 特效規則照專案工具,沒有就列規則落差。
    - **專案規則 vs stack-pixi / 專案程式**:照上方優先序判斷;列出「專案文件與程式不一致」的項目與實際強制的範圍(PX-ARCH-01 的 `--paths` 用專案 `no-pixi.test.ts` 涵蓋的資料夾)。
 5. 讀 `art/STYLE.md`(沒有就用中性灰佔位並在回報註明)、`art/assets/assets.json`(有的話);簡報附了 `gameplay.md` / `layout.json` 就一併讀。
 6. **基準**(只寫 `<tmp>`;既有專案沒有 `node_modules` 時可以先 `npm ci`):
@@ -69,6 +70,8 @@ skills:
   - 有 `art/assets/assets.json`(新專案)→ `npm run assets -- --src <art/assets>`;程式只用 id / alias 取素材(`acquireGroup`、`texture`、`frameTextures`、`audioSrc`)。既有專案照專案自己的素材建置腳本。
   - 尺寸:needs 與 manifest 的 `width` / `height` 是設計座標的顯示尺寸;美術交的 1x PNG = 顯示 × density(PX-RES-04;預設 2,單張或整張 frames sheet 超過 2048 時自動降低,以 game-art-kit `sprite.mjs density` 的輸出為準)。透明的 sprite / frames / ui 的 density 會低於 1 時美術會跳過該項:needs 裡減少格數或縮小顯示尺寸(不透明的 background / tile / `opaque: true` 可以低於 1)。needs 不要寫 density,除非確定 1x 放得進 2048(放不進 validate.mjs 會擋);不寫就由 `sprite.mjs density` 自動調低。顯示時一律 `setSize(manifest 的 width, height)`,不用貼圖本身尺寸;有 `stretchTo:[寬, 高]` 的項目(一定有 `nineSlice`)改用 `NineSliceSprite` 拉到 `stretchTo` 顯示(stack-pixi 的 `nineSlice(group, id)` 沒給尺寸時預設就用 `stretchTo`;build-assets.mjs 會把它寫進 manifest)。既有專案的 `scripts/schemas/` 是舊版、`npm run assets` 回「未知欄位 stretchTo」時,從 game-art-kit 的 `schemas/` 重新複製 `validate.mjs`、`assets.schema.json`、`needs.schema.json`,並確認專案的 build-assets.mjs 有寫出 `stretchTo`(沒有就照 stack-pixi 範本補上),這屬於可寫範圍內的修正。
   - 缺的素材:用 `Graphics` 佔位(色彩取 STYLE.md),寫進 `<可寫路徑>/assets.needs.json`(`design` 填設計解析度,尺寸是顯示尺寸),`node <schemas>/validate.mjs needs <檔案>` 通過;回報附絕對路徑。
+- **畫質**(接素材、改 renderer / 載入器時):在遊戲內以 < 0.75 倍顯示尺寸畫出的群組列進 `scripts/assets.config.json` 的 `minifiedGroups` 再跑 `npm run assets`(PX-RES-06、PX-FMT-09;畫質 E2E 的場景掃描會抓漏列的);持有素材貼圖的場景實作 `rebindTextures(group)`(PX-RES-07)。
+- **特效演出**(中獎、爆擊、升級等光效):第一版就用骨架 `src/components/fx/` 照 PX-FX-01–04 做(平滑漸層紋理、`FX_TINT` 依素材主色、固定粒子池、減少動態 / 快轉不播),不交疊圓光暈、三角形放射光、白點火花的版本(使用者 2026-12 糾正過)。既有專案沒有這些元件時照同樣規則自己寫,並附像素測試。
 - 新依賴(名稱、版本、理由)只限簡報同意的;設定檔改動逐一列在回報。
 
 ### 第 3 步:驗證(完成條件:依序跑完,結果記錄在回報)
@@ -81,8 +84,9 @@ node <pixi>/scripts/check-layers.mjs <專案> [--paths …] --baseline <tmp>/bas
 node <pixi>/scripts/check-i18n.mjs <專案> --baseline <tmp>/baseline/i18n.json
 node <pixi>/scripts/check-assets.mjs <專案> --baseline <tmp>/baseline/assets.json
 node <pixi>/scripts/check-early.mjs <專案> --dist <tmp>/dist
+node <pixi>/scripts/check-quality.mjs <專案>     # 骨架專案的觸發任務不加 --baseline;外部專案回 3
 ```
-(新專案沒有基準檔,四個檢查不加 `--baseline`。)
+(新專案沒有基準檔,檢查不加 `--baseline`。)
 - **檢查結束碼**:0 通過(`existing` 的項目列在規則落差);1 = 這次新增的違規 → 修正;2 = 指令錯誤 → 修正指令;3(`"layout":"absent"`)= 專案沒有 stack-pixi 結構 → 跑第 0 步記下的專案同等檢查(回報寫名稱與結果),沒有同等檢查就列規則落差,不判失敗。
 - **改動前的版本**(check-early 基準、效能「不得退步」基準共用):在 repo 根目錄 `mkdir -p <tmp>/base && git archive $(cat <tmp>/base.sha) | tar -x -C <tmp>/base`(整個 repo;只讀,不碰 `.git`);`<rel>` = `<專案>` 相對 repo 根目錄的路徑(專案在 repo 根就是 `.`),之後的 `npm ci`、建置、檢查都在 `<tmp>/base/<rel>` 執行。
 - check-early 結束碼 1 而你懷疑改動前就有:在 `<tmp>/base/<rel>` `npm ci` 並 `vite build --outDir <tmp>/base-dist`,`check-early.mjs <tmp>/base/<rel> --dist <tmp>/base-dist > <tmp>/baseline/early.json`,再對這次的建置加 `--baseline <tmp>/baseline/early.json` 重跑。
@@ -91,6 +95,8 @@ node <pixi>/scripts/check-early.mjs <專案> --dist <tmp>/dist
   - 既有專案:照第 0 步記下的專案方式跑,每個背景程序各用一個 `serve.sh` 名稱(例如 lobby:`bash <kit>/scripts/serve.sh <name>-e2e <專案> 5175 -- env VITE_E2E_CACHE_TAG=5175 VITE_PROXY_TARGET=<後端網址> node_modules/.bin/vite --config tests/e2e/vite.e2e.config.ts --port {port} --strictPort`,再 `BASE_URL=http://localhost:<port> node_modules/.bin/playwright test …`)。後端照簡報給的方式啟動、結束 teardown;簡報沒給而 E2E 需要 → 第 0 步已 BLOCKED。專案讀得到的輸出環境變數(`SHOTS_DIR`、`E2E_OUTPUT_DIR`、`PERF_OUTPUT_DIR`、`PERF_RESULTS_DIR`)都指到 `<tmp>`;寫死的輸出路徑照第 0 步的判定。
   - 埠:專案寫死埠又沒有環境變數可以改(`strictPort`、寫死的 `BASE_URL` 預設值)時,確認 serve.sh 回的 port 等於專案埠,不等於(被占用)→ BLOCKED。
   - 尺寸 1920×1080、1024×768@2x、844×390@3x,加專案額外尺寸(`E2E_EXTRA_SIZES`),390×844@3x 直式檢查旋轉提示;`pageerror` / `console.error` 為 0。
+- **畫質**(接素材、改 renderer / 載入器 / build-assets 時必跑):`quality.spec.ts`(新專案在上面的 E2E 指令就會跑;骨架專案沒有就從範本補,補不了 ISSUES;外部專案沒有列規則落差)。場景掃描測試要把每個有素材的場景都走到(在 spec 裡加切換),它印出每個素材在畫面上的實際最小倍率;比對項用 `QUALITY_TARGETS=<group>/<id>@<遊戲內最小倍率>,…` 跑(例如盤面上縮成 0.45 倍的符號寫 `@0.45`),不要用預設的 1 倍。回報每個尺寸每項的級別、mip、PSNR、邊緣銳利度;Read `<tmp>/shots/quality/` 的遊戲內圖與 `-ref` 原圖縮放並描述(細線、文字、溢色、有沒有變糊)。比對項 skip(還沒有素材)在接素材的派工不算通過。
+- **特效對照**(新增或修改特效演出時,PX-FX-05):E2E 觸發演出後用 `captureFrames()` 取起手、高峰、循環各一格;在「改動前的版本」(`<tmp>/base/<rel>`,和效能基準共用)跑同一支測試得到改前,`node <pixi>/scripts/frame-compare.mjs --project <專案> --before <改前目錄> --after <改後目錄> --out <tmp>/shots/fx-compare.png`,Read 並描述(色帶、硬邊、顏色是否跟素材、粒子數);能錄影就用 Playwright `recordVideo`(寫 `<tmp>`)一起附。全新特效沒有改前版本 → 只附改後逐格並註明。
 - **截圖**:每條 E2E 情境在每個尺寸至少一張(寫到 `<tmp>/shots`,或專案寫死的 gitignore 目錄),每張用 Read 看過並描述:素材或佔位、文字可讀、觸控目標、安全區、對話框焦點。不進 git。
 - **效能**(變更首屏、場景、素材或 bundle 時必跑;純邏輯修正可略過並寫理由):
   - `node_modules/.bin/vite build --outDir <tmp>/dist --emptyOutDir`(既有專案用專案量測用的設定,例如 lobby 加 `--config tests/e2e/vite.e2e.config.ts`)。
@@ -125,6 +131,8 @@ node <pixi>/scripts/check-early.mjs <專案> --dist <tmp>/dist
 - 截圖:<tmp>/shots/(3 張 + 直式旋轉提示 1 張);逐張:…
 - 效能(Slow 4G + 4× CPU,中位數 5 次,1920×1080):FCP 1.2 s / 1.8;可互動 3.1 s / 5.0;首屏傳輸 381 KB / 500;TBT 120 ms / 200;場景切換 0.6 s / 1.0
 - 資源釋放:進出 4 次,第 3、4 次貼圖 / buffer / 物件數 +0;暫停 draw call 0
+- 畫質:quality.spec ✓(resolution 3 跟隨 DPR、0.5x → 1x 升級);844×390@3x shop.icon 1x mip 9 PSNR 27.4 dB 銳利度 0.91 …;對照圖 <tmp>/shots/quality/(逐張:…)
+- 特效:<tmp>/shots/fx-compare.png(改前 / 改後 起手 0 ms、高峰 200 ms、循環 1200 ms;改後無色帶、光色依素材、粒子 ≤ 上限);錄影 <tmp>/fx.webm
 - MUST 對照:PX-ARCH-01 check-layers ✓;PX-ARCH-02 `ShopDialog.ts:12` `<dialog>`;PX-LIFE-01 cycleLeak ✓;PX-LOAD-01 early-groups.test.ts ✓;PX-I18N-01 check-i18n ✓;PX-INPUT-02 tap() ≥ 44 ✓ …
 - 素材:使用 12 項(review pending 3);佔位 0|needs:無
 - 推定值:無
@@ -141,7 +149,7 @@ node <pixi>/scripts/check-early.mjs <專案> --dist <tmp>/dist
 狀態只能是 PASS / ISSUES / BLOCKED。
 
 ## 成功標準
-1. typecheck、vitest、build 與四個檢查都成功:檢查結束碼 0(既有專案加 `--baseline`,只剩 `existing`);結束碼 3 時跑了專案同等檢查並通過,或沒有同等檢查而列為規則落差。回報附實際輸出摘要。
+1. typecheck、vitest、build 與檢查腳本(四個 + 骨架專案的 check-quality)都成功:檢查結束碼 0(既有專案加 `--baseline`,只剩 `existing`);結束碼 3 時跑了專案同等檢查並通過,或沒有同等檢查而列為規則落差。回報附實際輸出摘要。
 2. 每條前端 E2E 情境有名稱含編號的 Playwright 測試,所有規定尺寸都跑過並通過;每條元件情境有名稱含編號的 Vitest 測試;`pageerror` / `console.error` 為 0。
 3. 每張截圖 Read 過並描述;直式顯示旋轉提示。
 4. 需要量效能時有量,三類指標(首屏、場景切換、長時間遊玩)都在專案預算內(或符合專案「不得退步」規則);略過時寫理由。
@@ -157,6 +165,7 @@ node <pixi>/scripts/check-early.mjs <專案> --dist <tmp>/dist
     - BLOCKED:需要使用者決定。
 11. 回報格式符合上方範例。
 12. 附 `layout.json` 時:有 Vitest 測試在設計座標下比對每個元素和 box × design(誤差 ≤ 2%),全部通過。比對對象依種類:contain 的素材 = 框內等比置中後應有的矩形;cover 的背景 = 裁切遮罩(或容器)的矩形 = 框;nineSlice = 拉伸後的 bounds = 框;`area.reels` = 盤面等比放進框後置中的矩形;其他 `area.*` = 文字 / 區域容器的矩形 = 框。回報列出元素數與最大誤差。
+13. 接素材或改 renderer / 載入器時,`check-quality`(骨架專案)與 `quality.spec.ts` 通過:素材比對項與場景掃描不得 skip,`QUALITY_TARGETS` 用遊戲內最小倍率,對照圖 Read 過;升級測試 skip(目前場景沒有 0.5x 群組)要在回報寫原因;外部專案沒有則列規則落差。新增或修改特效演出時,PX-FX-01–04 有測試證據(像素測試、粒子上限、減少動態),回報附 PX-FX-05 前後逐格對照圖(能錄影附錄影)並描述。
 
 ## 限制
 - 背景工作:不用 Bash 工具的 `run_in_background`(背景程序一律經 `serve.sh` 啟動、`stop.sh` 停止)。回報前確認這次開的背景程序與背景 shell 都已結束,回報寫「背景工作:已全部結束」(使用者多次看到 agent 做完卻還掛著「waiting on N shells」)。
