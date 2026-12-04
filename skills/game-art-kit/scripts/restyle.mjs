@@ -484,6 +484,8 @@ export function pendingItems(planPath, { art: artArg, redo = [] }) {
   for (const i of plan.items.filter(x => x.win_anim?.has)) {
     const id = winAnimId(i), a = assetsList.find(x => x?.id === id);
     if (!a) { win_anims.todo.push({ id, reason: '還沒交付' }); continue; }
+    const bad = animDeliveryProblems(art, i, a);
+    if (bad.length) { win_anims.todo.push({ id, reason: `交付內容不對:${bad.join(';')}` }); continue; }
     const q = animQuality(art, i, a, assetsList);
     if (q.problem) win_anims.todo.push({ id, reason: q.problem }); else win_anims.delivered.push(id);
   }
@@ -540,6 +542,15 @@ export function animQuality(art, sym, a, assetsList = null) {
   if (hit.r.symbol_sha !== symSha) return { problem: `第一格的 ${sym.id} 已經換過(重做符號後):以新的 ${sym.id} 重做中獎動畫`, stale: true };
   return { ok: true, records: [...new Set(recs.map(x => `out/${x.d}/quality.json`))] };
 }
+// 交付的中獎動畫本身對不對(type frames、8 格 12 fps、顯示尺寸同符號、檔案存在);pending 與 anims 共用
+export function animDeliveryProblems(art, sym, a) {
+  const bad = [];
+  if (a.type !== 'frames' || a.frames?.count !== WIN_ANIM.count || a.frames?.fps !== WIN_ANIM.fps) bad.push(`要是 frames ${WIN_ANIM.count} 格 ${WIN_ANIM.fps} fps`);
+  if (a.width !== sym.width || a.height !== sym.height) bad.push(`顯示尺寸要是 ${sym.width}×${sym.height}(同 ${sym.id})`);
+  const missing = (a.files ?? []).filter(f => !existsSync(join(art, 'assets', f)));
+  if (!(a.files ?? []).length || missing.length) bad.push(`檔案不存在:${missing.join(', ') || '(沒有 files)'}`);
+  return bad;
+}
 export const winAnimNeed = (i) => ({ id: winAnimId(i), type: 'frames', group: WIN_ANIM.group, purpose: `win-anim of ${i.id}: 中獎循環(第一格 = 交付的 ${i.id};ComfyUI wan22-i2v-14b + sprite.mjs hybrid,首尾接得上)`, width: i.width, height: i.height, frames: { count: WIN_ANIM.count, fps: WIN_ANIM.fps } });
 
 // 中獎動畫檢查:plan 標 win_anim.has 的每個符號,assets.needs.json 要有對應的 anim.<名稱>-win(格數 / fps / 尺寸對),
@@ -559,7 +570,7 @@ export function animsCheck(planPath, { art: artArg, needs: needsPath, needsOnly 
       if (n.type !== 'frames' || n.frames?.count !== WIN_ANIM.count || n.frames?.fps !== WIN_ANIM.fps || n.width !== sym.width || n.height !== sym.height) errs.push(`assets.needs.json 的 ${need.id} 要是 frames ${WIN_ANIM.count} 格、${WIN_ANIM.fps} fps、${sym.width}×${sym.height}(同 ${sym.id}):${regen}`);
     }
     const ids = new Set(want.map(w => w.need.id));
-    for (const n of needs) if (typeof n?.id === 'string' && n.group === WIN_ANIM.group && /-win$/.test(n.id) && !ids.has(n.id)) errs.push(`assets.needs.json 有 ${n.id},但 plan 沒有符號標 win_anim.has:${regen}`);
+    for (const n of needs) if (typeof n?.id === 'string' && n.group === WIN_ANIM.group && /-win$/.test(n.id) && !ids.has(n.id) && !plan.items.some(i => i.id === n.id)) errs.push(`assets.needs.json 有 ${n.id},但 plan 沒有符號標 win_anim.has:${regen}`);
   }
   const delivered = [];
   if (!needsOnly) {
@@ -570,11 +581,7 @@ export function animsCheck(planPath, { art: artArg, needs: needsPath, needsOnly 
       const how = `以交付的 ${sym.id} 為第一格:sprite.mjs anim-ref → ComfyUI wan22-i2v-14b → sprite.mjs hybrid → check --ref ${'<'}${sym.id}.png> --density <d> 通過 → compare 對照圖 Read → deliver`;
       if (!assets.some(x => x?.id === sym.id)) { errs.push(`${need.id} 沒交付:先交付 ${sym.id}(中獎動畫的第一格),再 ${how}`); continue; }
       if (!a) { errs.push(`${need.id} 沒交付(${sym.id} 在參考遊戲有中獎動畫):${how}`); continue; }
-      const bad = [];
-      if (a.type !== 'frames' || a.frames?.count !== WIN_ANIM.count || a.frames?.fps !== WIN_ANIM.fps) bad.push(`要是 frames ${WIN_ANIM.count} 格 ${WIN_ANIM.fps} fps`);
-      if (a.width !== sym.width || a.height !== sym.height) bad.push(`顯示尺寸要是 ${sym.width}×${sym.height}(同 ${sym.id})`);
-      const missing = (a.files ?? []).filter(f => !existsSync(join(art, 'assets', f)));
-      if (!(a.files ?? []).length || missing.length) bad.push(`檔案不存在:${missing.join(', ') || '(沒有 files)'}`);
+      const bad = animDeliveryProblems(art, sym, a);
       if (bad.length) { errs.push(`${need.id} 交付內容不對:${bad.join(';')}`); continue; }
       const q = animQuality(art, sym, a);
       if (q.problem) errs.push(`${need.id} ${q.problem}`); else delivered.push(need.id);

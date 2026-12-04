@@ -94,7 +94,9 @@ export function animationsFrom(obj, url) {
     const list = Object.entries(obj.animations).map(([name, a]) => ({ name, seconds: +maxTime(a).toFixed(3), win_like: isWinLike(name) }));
     return list.length ? { kind: 'spine', url, animations: list } : null;
   }
-  const list = Object.entries(obj.animations).filter(([, v]) => Array.isArray(v) && v.length >= 2).map(([name, v]) => ({ name, frames: v.length, win_like: isWinLike(name) }));
+  // Pixi spritesheet:要有 frames 或 meta,animations 的值是 frame 名稱(字串)陣列
+  if (!obj.frames && !obj.meta) return null;
+  const list = Object.entries(obj.animations).filter(([, v]) => Array.isArray(v) && v.length >= 2 && v.every(x => typeof x === 'string')).map(([name, v]) => ({ name, frames: v.length, win_like: isWinLike(name) }));
   return list.length ? { kind: 'sequence', url, animations: list } : null;
 }
 // 動畫設定的計數(validate.mjs plan 與 inventory.mjs 摘要共用):逐個動畫以 kind|url|名稱去重(同一份 spritesheet 的 animations 與流水號序列、

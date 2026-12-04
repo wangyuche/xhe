@@ -53,7 +53,7 @@ node <kit>/scripts/sprite.mjs check <sheet.png> --width <W1> --height <H1> --fra
 node <kit>/scripts/sprite.mjs anim-ref <1x symbol.png> --out <ref.png> --width 480 --height 480 [--key auto|green|magenta|white]   # 影片第一格:置中到色鍵底(綠 #00b140;主體有 > 12% 像素會被 hybrid 去背吃掉(和去背同一個門檻,橄欖綠也算)就改洋紅)
 node <kit>/scripts/sprite.mjs hybrid <影片格 2–8 張,依播放順序> --symbol <同一張 1x symbol> --out <sheet.png> --width <W1> --height <H1> [--frames-dir <目錄>]
 #   混合後製:色鍵 unmix 去背、去溢色、alpha 收縮 1 px、半透明邊用內側實心色;依 anim-ref 擺位(第 1 格外框微調)縮回 symbol 畫布;
-#   和第 1 格比的變動區用影片像素(色彩線性對齊原圖),靜止區用原 symbol 像素,原圖實心內部 alpha 保底 → 第 1 格 = 原圖。影片沒動 → 結束碼 1
+#   和第 1 格比的變動區用影片像素(色彩線性對齊原圖),靜止區用原 symbol 像素,原圖實心內部 alpha 保底(顏色依影片 alpha 往原圖混,色鍵殘色不會留成不透明斑點)→ 第 1 格 = 原圖。影片沒動 → 結束碼 1
 node <kit>/scripts/sprite.mjs compare <原 symbol.png> <sheet.png> --frames N --width <W1> --height <H1> [--columns C] --density <d> --out <對照.png> [--record <quality.json> --id <anim id>]   # 原圖 | 每格,顯示大小、深色底
 node <kit>/scripts/sprite.mjs slices <png> --density <d> --out <預覽.png>
 #   九宮格量測:中間 20% 要素色(或全透明),從中段往四邊掃出實際邊框厚度 → 建議 nineSlice(顯示座標)= ceil(厚度 ÷ density) + 2、nineSlice1x;輸出疊洋紅切線的預覽;中段不是素色 / 放不下 → 結束碼 1

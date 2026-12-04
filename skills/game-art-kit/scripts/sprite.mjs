@@ -603,7 +603,8 @@ export function hybrid(sym, frames, W, H) {
   if (frames.some(f => f.width !== VW || f.height !== VH)) die('影片格尺寸不一致');
   const key = detectKey(frames[0]), keyed = frames.map(f => keyFrame(f, key));
   // 擺位:以 anim-ref 的擺位為準,再用第 1 格去背後的主體外框微調(影片模型常差幾 px);差太多 → 參考圖不是 anim-ref 做的
-  const p0 = refPlacement(sym, VW, VH), sb = p0.b, fb = bbox(keyed[0]) ?? die('影片第 1 格去背後是空的', 1);
+  // keyFrame 把 alpha 收縮了 1 px:外框四邊各補回 1 px 才和原圖的外框對得上
+  const p0 = refPlacement(sym, VW, VH), sb = p0.b, fb0 = bbox(keyed[0]) ?? die('影片第 1 格去背後是空的', 1), fb = { x: fb0.x - 1, y: fb0.y - 1, w: fb0.w + 2, h: fb0.h + 2 };
   const k = (fb.w / sb.w + fb.h / sb.h) / 2;
   if (Math.abs(k / p0.k - 1) > 0.15 || Math.abs(fb.x + fb.w / 2 - VW / 2) > VW * 0.08 || Math.abs(fb.y + fb.h / 2 - VH / 2) > VH * 0.08) die(`影片第 1 格的主體位置 / 大小和 anim-ref 的擺位差太多(縮放 ${k.toFixed(2)} vs ${p0.k.toFixed(2)}):參考圖要用 sprite.mjs anim-ref 產生,run 的 width / height 要和 anim-ref 相同`, 1);
   const p = { k, ox: fb.x + fb.w / 2 - (sb.x + sb.w / 2) * k, oy: fb.y + fb.h / 2 - (sb.y + sb.h / 2) * k };
@@ -622,7 +623,9 @@ export function hybrid(sym, frames, W, H) {
     for (let i = 0; i < N; i++) {
       const o = i * 4, mm = m[i], as = base.data[o + 3] / 255, av = v.data[o + 3] / 255; if (mm > 0.5) moved++;
       let a = mm * av + (1 - mm) * as; if (core[i]) a = 1;
-      const ws = (1 - mm) * as, wv = mm * av, den = ws + wv;
+      // 顏色權重:影片那邊依它的 alpha 算(mm × av),原圖補上其餘(1 − mm × av)。影片 alpha 很低(色鍵殘色)時顏色回到原圖,
+      // core 區 alpha 被拉到 255 也不會留下不透明的暗青 / 紫斑
+      const wv = mm * av, ws = (1 - wv) * as, den = ws + wv;
       for (let c = 0; c < 3; c++) { const cv = Math.max(0, Math.min(255, v.data[o + c] * fitC[c][0] + fitC[c][1])); img.data[o + c] = den > 0 ? Math.round((base.data[o + c] * ws + cv * wv) / den) : base.data[o + c]; }
       img.data[o + 3] = Math.round(a * 255);
     }
