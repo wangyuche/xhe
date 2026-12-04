@@ -659,6 +659,7 @@ function fringeShare(img, ref) {
 }
 // 校準(2026-12-04,brass-fortune 的 18 組序列):使用者接受的 hybrid 序列第 1 格 1x 銳利度 = 1.00、各格顯示大小最低 0.64、紫紅 / 綠雜邊最多 2%;
 // 第一輪(影片格直接去背縮回 1x)第 1 格 1x 只有 0.27–0.39。顯示大小的各格門檻較寬(整個主體一起動的光澤 / 縮放本來就會軟一點)。
+export const SAME_MAX = 6; // 第 1 格和 --ref 在兩邊都實心的像素上,RGB 平均絕對差上限(hybrid 的第 1 格就是原圖,差 0)
 export const FIRST_MIN = 0.85, SHARP_MIN = 0.5, FRINGE_MAX = 0.05, BLOCK_MAX = 0.35, BLOCK_REF_MIN = 0.6;
 // 方塊 / 點陣感(最近鄰放大):相鄰像素差依 x mod b(b = 2..4)分相位,最近鄰放大 b 倍時有相位的差幾乎是 0。
 // 分數 = 各 b 裡「最弱相位 ÷ 平均相位」的最小值(水平、垂直取較大的那個方向的分數再取小;只算兩邊都實心的像素);自然影像約 0.8–1,2× 最近鄰約 0
@@ -687,6 +688,12 @@ export function compareToRef(img, ref, { width: W, height: H, frames = 1, column
     const sharp = eD > 0 ? lapEnergy(resample(cell, 0, 0, W, H, dw, dh), regD) / eD : 1, fringe = fringeShare(cell, r1);
     const block = blockScore(cell), f = { frame: i + 1, sharpness: +sharp.toFixed(3), fringe: +fringe.toFixed(3), block: +block.toFixed(3) };
     if (refBlock >= BLOCK_REF_MIN && block < BLOCK_MAX) errs.push(`第 ${i + 1} 格有方塊 / 點陣感(最近鄰放大的階梯,分數 ${block.toFixed(2)},原圖 ${refBlock.toFixed(2)},應 ≥ ${BLOCK_MAX}):放大要用雙線性(sprite.mjs anim-ref / hybrid 已處理),不要用最近鄰或區域平均放大,重跑 hybrid`);
+    if (i === 0) {
+      // 第 1 格要就是 --ref 這張符號(重做符號後拿舊 sheet 配新符號重跑 check 會在這裡被擋)
+      let d = 0, n = 0; for (let k = 0; k < W * H; k++) { const o = k * 4; if (cell.data[o + 3] >= 250 && r1.data[o + 3] >= 250) { d += Math.abs(cell.data[o] - r1.data[o]) + Math.abs(cell.data[o + 1] - r1.data[o + 1]) + Math.abs(cell.data[o + 2] - r1.data[o + 2]); n++; } }
+      f.same = n ? +(d / n / 3).toFixed(2) : null;
+      if (f.same == null || f.same > SAME_MAX) errs.push(`第 1 格和 --ref 的符號不是同一張(兩邊實心處 RGB 平均差 ${f.same ?? '—'},應 ≤ ${SAME_MAX}):用目前交付的符號重做 anim-ref → 影片 → hybrid,不能拿舊的 sheet 配新符號`);
+    }
     if (i === 0) { f.sharpness_1x = +(e1 > 0 ? lapEnergy(cell, reg1) / e1 : 1).toFixed(3); if (f.sharpness_1x < FIRST_MIN) errs.push(`第 1 格比原 symbol 糊(1x 銳利度是原圖的 ${Math.round(f.sharpness_1x * 100)}%,應 ≥ ${FIRST_MIN * 100}%;循環要從原圖開始):${hint}`); }
     info.push(f);
     if (sharp < SHARP_MIN) errs.push(`第 ${i + 1} 格比原 symbol 糊(顯示大小的銳利度是原圖的 ${Math.round(sharp * 100)}%,應 ≥ ${SHARP_MIN * 100}%):${hint}`);
@@ -702,7 +709,7 @@ export const pixelSha16File = (f) => { const im = decodePng(readFileSync(f)); re
 export function recordQuality(file, id, sheet_sha, fields) {
   if (!/^[a-z0-9]+(\.[a-z0-9-]+)+$/.test(String(id ?? ''))) die('--record 要搭配 --id <anim id>(例如 anim.high1-win)');
   const abs = resolve(file), dir = dirname(abs);
-  if (basename(abs) !== 'quality.json' || !/-anim(-\d+)?$/.test(basename(dir)) || basename(dirname(dir)) !== 'out' || basename(dirname(dirname(dir))) !== 'art') die('--record 只接受 art/out/<名稱>-anim(-N)/quality.json(restyle.mjs anims 只讀這些目錄)');
+  if (basename(abs) !== 'quality.json' || !/-(anim|assets)(-\d+)?$/.test(basename(dir)) || basename(dirname(dir)) !== 'out' || basename(dirname(dirname(dir))) !== 'art') die('--record 只接受 art/out/<名稱>-anim(-N)/quality.json 或 art/out/<名稱>-assets(-N)/quality.json(restyle.mjs anims 只讀這些目錄)');
   let q = { version: 1, items: {} }; if (existsSync(file)) { try { q = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { die(`${file} 壞了:${e.message}`); } }
   if (!q || typeof q.items !== 'object' || Array.isArray(q.items)) die(`${file} 格式不對(要有 items 物件)`);
   const key = `${id}@${sheet_sha}`;
@@ -777,7 +784,7 @@ if (isMain) {
       if (flags.record != null) {
         if (flags.ref == null) die('--record 只和 --ref 一起用');
         const fr = info.filter(x => x.sharpness != null);
-        recordQuality(flags.record, flags.id, sha16File(pos[0]), { check_ref: errs.length ? 'fail' : 'pass', symbol_sha: pixelSha16File(flags.ref), frames, density: Number(flags.density), first_1x: fr[0]?.sharpness_1x ?? null, sharp_min: fr.length ? Math.min(...fr.map(x => x.sharpness)) : null, fringe_max: fr.length ? Math.max(...fr.map(x => x.fringe)) : null, block_min: fr.length ? Math.min(...fr.map(x => x.block)) : null });
+        recordQuality(flags.record, flags.id, pixelSha16File(pos[0]), { check_ref: errs.length ? 'fail' : 'pass', symbol_sha: pixelSha16File(flags.ref), frames, density: Number(flags.density), first_1x: fr[0]?.sharpness_1x ?? null, sharp_min: fr.length ? Math.min(...fr.map(x => x.sharpness)) : null, fringe_max: fr.length ? Math.max(...fr.map(x => x.fringe)) : null, block_min: fr.length ? Math.min(...fr.map(x => x.block)) : null });
       }
       console.log(JSON.stringify({ ok: errs.length === 0, errors: errs, frames: info }));
       process.exit(errs.length ? 1 : 0);
@@ -842,7 +849,7 @@ if (isMain) {
       if (sheetImg.width !== W * cols || sheetImg.height !== H * Math.ceil(frames / cols)) die(`sheet 尺寸 ${sheetImg.width}×${sheetImg.height} 和 --frames ${frames} --columns ${cols} --width ${W} --height ${H} 不符(應為 ${W * cols}×${H * Math.ceil(frames / cols)});不寫記錄`);
       const r = compareStrip(load(pos[0]), sheetImg, { width: W, height: H, frames, columns: cols, density: dens });
       mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, encodePng(r));
-      if (flags.record != null) recordQuality(flags.record, flags.id, sha16File(pos[1]), { compare: relative(dirname(flags.record), out).split('\\').join('/'), compare_sheet_sha: sha16File(pos[1]) });
+      if (flags.record != null) { const sh = pixelSha16File(pos[1]); recordQuality(flags.record, flags.id, sh, { compare: relative(dirname(flags.record), out).split('\\').join('/'), compare_sheet_sha: sh }); }
       console.log(JSON.stringify({ file: out, width: r.width, height: r.height }));
     } else die('用法:sprite.mjs info | density | fit | cover | check | clean | headshot | slices | anim-ref | hybrid | compare(見檔頭)');
   } catch (e) {

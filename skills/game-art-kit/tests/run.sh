@@ -754,6 +754,7 @@ pmod 'p.items.forEach(i=>{if(i.win_anim)i.win_anim={has:false}})' "$RW/pw2.json"
 pmod 'p.items.forEach(i=>{if(i.win_anim)i.win_anim={has:false}});p.win_anim_confirmed_none=true' "$RW/pw2b.json"; o="$(V plan "$RW/pw2b.json" --inventory "$INV")" \
   && pmod 'p.win_anim_confirmed_none=true' "$RW/pw2c.json" && { o2="$(V plan "$RW/pw2c.json")"; [ $? -eq 1 ]; } && echo "$o2" | grep -q '互相矛盾' \
   && ok "validate plan:全部 has: false 要明確寫 win_anim_confirmed_none: true 才放行;和 has: true 同時出現 → 不通過" || bad "win_anim_confirmed_none" "$o ${o2:-}"
+pmod 'p.items.forEach(i=>delete i.win_anim);p.win_anim_confirmed_none=true' "$RW/pw2d.json"; o="$(V plan "$RW/pw2d.json" --inventory "$INV")" && ok "validate plan:看到像中獎的動畫時,win_anim_confirmed_none: true 一樣放行(和沒有像中獎名稱的分支一致)" || bad "confirmed_none winLike 分支" "$o"
 node -e 'const fs=require("fs"),i=JSON.parse(fs.readFileSync(process.argv[1]));i.animations=[{kind:"spine",url:i.url,animations:[{name:"bigwin_intro",seconds:3,win_like:false},{name:"mega_win",seconds:4,win_like:false},{name:"twinkle",seconds:1,win_like:false}]}];fs.writeFileSync(process.argv[2],JSON.stringify(i))' "$INV" "$RW/inv-big.json"
 R plan-sources --inventory "$RW/inv-big.json" --plan "$RW/pw1.json" > "$RW/src-big.json"; node -e 'const fs=require("fs"),p=JSON.parse(fs.readFileSync(process.argv[1])),s=JSON.parse(fs.readFileSync(process.argv[2]));Object.assign(p,s);fs.writeFileSync(process.argv[3],JSON.stringify(p))' "$RW/pw1.json" "$RW/src-big.json" "$RW/pw1b.json"
 node -e 'const fs=require("fs"),p=JSON.parse(fs.readFileSync(process.argv[1]));p.items.forEach(i=>{if(i.role.startsWith("symbol-"))i.win_anim={has:false}});fs.writeFileSync(process.argv[2],JSON.stringify(p))' "$RW/pw1b.json" "$RW/pw1c.json"
@@ -1125,6 +1126,11 @@ cp "$E/stage/anim/anim.high1-win.png" "$EA/assets/anim/"
 node -e 'const fs=require("fs"),f=process.argv[1],d=JSON.parse(fs.readFileSync(f));d.assets.push({id:"anim.high1-win",type:"frames",group:"anim",files:["anim/anim.high1-win.png"],width:60,height:60,density:2,frames:{count:8,fps:12,frameWidth:120,frameHeight:120,columns:Number(process.argv[2])},anchor:[0.5,0.5],source:"out/20261204-anim/manifest.json#anim.high1-win.png",review:"pending"});fs.writeFileSync(f,JSON.stringify(d))' "$EA/assets/assets.json" "$C8"
 o="$(R anims --plan "$EA/restyle/plan.json")" && [ "$(echo "$o" | jq_ 'j.delivered.join()')" = "anim.high1-win" ] && o2="$(R pending --plan "$EA/restyle/plan.json")" && [ "$(echo "$o2" | jq_ 'j.win_anims.todo.length+":"+j.win_anims.delivered.join()')" = "0:anim.high1-win" ] \
   && ok "restyle anims:交付的動畫有 check --ref pass 與對照圖記錄、第一格是目前的符號 → 通過;pending 不再列 todo" || bad "anims 端到端通過" "$o ${o2:-}"
+mkdir -p "$EA/out/20261204-assets"; mv "$EQ" "$E/q-anim-bak.json"
+S check "$EA/assets/anim/anim.high1-win.png" --width 120 --height 120 --frames 8 --columns "$C8" --ref "$EA/assets/symbols/symbol.high1.png" --density 2 --record "$EA/out/20261204-assets/quality.json" --id anim.high1-win >/dev/null \
+  && S compare "$EA/assets/symbols/symbol.high1.png" "$EA/assets/anim/anim.high1-win.png" --frames 8 --width 120 --height 120 --columns "$C8" --density 2 --out "$EA/out/20261204-assets/anim.high1-win-compare.png" --record "$EA/out/20261204-assets/quality.json" --id anim.high1-win >/dev/null \
+  && o="$(R anims --plan "$EA/restyle/plan.json")" && ok "遊戲素材模式的過程目錄(art/out/<日期>-assets/quality.json)也收:check --record / compare --record 寫得進去,restyle anims 掃得到" || bad "assets 目錄品質記錄" "${o:-}"
+rm -rf "$EA/out/20261204-assets"; mv "$E/q-anim-bak.json" "$EQ"
 node --input-type=module -e "const S = await import('$K/scripts/sprite.mjs'); const fs = await import('node:fs'); const im = S.decodePng(fs.readFileSync('$E/stage/anim/anim.high1-win.png')); for (let i = 0; i < im.data.length; i += 4) if (im.data[i + 3]) im.data[i] = 255 - im.data[i]; fs.writeFileSync('$E/cand2.png', S.encodePng(im));"
 S check "$E/cand2.png" --width 120 --height 120 --frames 8 --columns "$C8" --ref "$EA/assets/symbols/symbol.high1.png" --density 2 --record "$EQ" --id anim.high1-win >/dev/null
 mkdir -p "$EA/out/20261204-anim-2" "$EA/out/20261204-anim-10"; echo '{broken' > "$EA/out/20261204-anim-10/quality.json"
@@ -1134,6 +1140,8 @@ o="$(R anims --plan "$EA/restyle/plan.json")" && [ "$(jq_ 'Object.keys(j.items).
 rm -rf "$EA/out/20261204-anim-2" "$EA/out/20261204-anim-10"
 node -e 'const fs=require("fs"),f=process.argv[1],b=fs.readFileSync(f),t=Buffer.from("tEXtComment\0resaved");const c=Buffer.alloc(12+t.length-4);c.writeUInt32BE(t.length-4,0);t.copy(c,4);fs.writeFileSync(f,Buffer.concat([b.subarray(0,b.length-12),c,b.subarray(b.length-12)]))' "$EA/assets/symbols/symbol.high1.png"
 o="$(R anims --plan "$EA/restyle/plan.json")" && ok "第一格符號比像素雜湊:同一張圖重新存檔(檔案位元組不同、像素相同)不算換過" || bad "符號像素雜湊" "$o"
+cp "$EA/assets/anim/anim.high1-win.png" "$E/sheet-bak.png"; node -e 'const fs=require("fs"),f=process.argv[1],b=fs.readFileSync(f),t=Buffer.from("tEXtComment\0resaved");const c=Buffer.alloc(12+t.length-4);c.writeUInt32BE(t.length-4,0);t.copy(c,4);fs.writeFileSync(f,Buffer.concat([b.subarray(0,b.length-12),c,b.subarray(b.length-12)]))' "$EA/assets/anim/anim.high1-win.png"
+o="$(R anims --plan "$EA/restyle/plan.json")" && ok "交付的 sheet 也比像素雜湊:重新存檔(位元組不同、像素相同)仍對得上品質記錄" || bad "sheet 像素雜湊" "$o"; cp "$E/sheet-bak.png" "$EA/assets/anim/anim.high1-win.png"
 node -e 'const fs=require("fs"),f=process.argv[1],d=JSON.parse(fs.readFileSync(f));d.assets.find(a=>a.id==="anim.high1-win").density=1.5;fs.writeFileSync(process.argv[2],JSON.stringify(d))' "$EA/assets/assets.json" "$E/a-dens.json"; cp "$EA/assets/assets.json" "$E/a-ok.json"; cp "$E/a-dens.json" "$EA/assets/assets.json"
 o="$(R anims --plan "$EA/restyle/plan.json" 2>&1)"; rc=$?; cp "$E/a-ok.json" "$EA/assets/assets.json"
 [ $rc -eq 1 ] && echo "$o" | grep -q '品質記錄檢查的是 8 格、density 2,交付的是 8 格、density 1.5' && ok "restyle anims:品質記錄的格數 / density 和交付的不同 → 不通過" || bad "anims 記錄 frames/density" "rc=$rc $o"
@@ -1150,6 +1158,9 @@ node --input-type=module -e "const S = await import('$K/scripts/sprite.mjs'); co
 o="$(R anims --plan "$EA/restyle/plan.json" 2>&1)"; rc=$?; o2="$(R pending --plan "$EA/restyle/plan.json")"
 [ $rc -eq 1 ] && echo "$o" | grep -q '第一格的 symbol.high1 已經換過' && echo "$o2" | jq_ 'j.win_anims.todo.map(t=>t.id).join()' | grep -q '^anim.high1-win$' \
   && ok "重做符號後舊的中獎動畫不算完成:anims 不通過、pending 列回 todo(比對品質記錄裡第一格符號的雜湊)" || bad "符號重做後 anim" "rc=$rc $o ${o2:-}"
+o="$(S check "$EA/assets/anim/anim.high1-win.png" --width 120 --height 120 --frames 8 --columns "$C8" --ref "$EA/assets/symbols/symbol.high1.png" --density 2 --record "$EQ" --id anim.high1-win)"; rc=$?; o2="$(R anims --plan "$EA/restyle/plan.json" 2>&1)"; rc2=$?
+[ $rc -eq 1 ] && echo "$o" | grep -q '第 1 格和 --ref 的符號不是同一張' && [ $rc2 -eq 1 ] && echo "$o2" | grep -q 'check --ref 記錄是 fail' \
+  && ok "check --ref:重做符號後拿舊 sheet 配新符號重跑 → 第 1 格和新符號不同,不通過(刷新不了 symbol_sha),anims 仍不通過" || bad "舊 sheet 新符號" "rc=$rc $o / rc2=$rc2 $o2"
 rm "$EA/assets/symbols/symbol.high1.png"; o="$(R pending --plan "$EA/restyle/plan.json")" && echo "$o" | jq_ 'j.win_anims.todo.map(t=>t.reason).join()' | grep -q '找不到交付的 symbol.high1 檔案' && ok "restyle pending:第一格的符號檔不見 → 列回 todo 並說明(不略過比對)" || bad "符號檔不見" "$o"
 node --input-type=module -e "$(cat <<'JS'
 const [K, D] = process.argv.slice(1);

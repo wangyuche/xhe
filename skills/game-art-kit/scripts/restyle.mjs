@@ -477,7 +477,7 @@ export function pendingItems(planPath, { art: artArg, redo = [] }) {
     else if (st.blocked) blocked.push({ id: item.id, generated: st.generated });
     else todo.push({ id: item.id, reason: st.reason });
   }
-  // 中獎動畫(ComfyUI,不送 Codex、不算張數):還沒交付的列在 win_anims.todo,第 0 步要算進 ComfyUI 生成次數
+  // 中獎動畫(ComfyUI,不送 Codex、不算 Codex 張數,也不算進 ComfyUI 的 40 次、次數只記在回報):還沒交付的列在 win_anims.todo
   // 已交付但品質記錄不齊或第一格符號換過 → 也列 todo(附原因);assets.json 只讀一次
   const af = join(art, 'assets', 'assets.json'); let assetsList = []; if (existsSync(af)) { try { assetsList = JSON.parse(readFileSync(af, 'utf8')).assets ?? []; } catch { /* 交給 anims 檢查 */ } }
   const win_anims = { todo: [], delivered: [] };
@@ -520,11 +520,11 @@ export function animQuality(art, sym, a, assetsList = null) {
   const animFile = a.files?.[0] ? join(art, 'assets', a.files[0]) : null;
   if (!animFile || !existsSync(animFile)) return { problem: '檔案不存在' };
   // 第一格符號比像素雜湊(重新存檔不算換過;check --record 記的是 --ref 的像素雜湊)
-  const sheet = fileSha16(animFile), symSha = symFile && existsSync(symFile) ? (() => { try { return pixelHash(decodePng(readFileSync(symFile))).slice(0, 16); } catch { return null; } })() : null;
+  const sheet = (() => { try { return pixelHash(decodePng(readFileSync(animFile))).slice(0, 16); } catch { return null; } })(), symSha = symFile && existsSync(symFile) ? (() => { try { return pixelHash(decodePng(readFileSync(symFile))).slice(0, 16); } catch { return null; } })() : null;
   if (!symSha) return { problem: `找不到交付的 ${sym.id} 檔案(assets.json 沒有它、檔案不見或不是 PNG):第一格的符號要先交付,中獎動畫才能確認` };
   // 所有 art/out/*-anim/quality.json 裡 id 與 sheet 雜湊都符合的記錄,依記錄的 at 排序取最新(目錄名的字典序不可靠:-anim-10 < -anim-2);壞掉的檔先記下,找不到記錄時才列出
   const out = join(art, 'out'), recs = [], broken = [];
-  if (existsSync(out)) for (const d of readdirSync(out).filter(d => /-anim(-\d+)?$/.test(d))) {
+  if (existsSync(out)) for (const d of readdirSync(out).filter(d => /-(anim|assets)(-\d+)?$/.test(d))) {
     const f = join(out, d, 'quality.json'); if (!existsSync(f)) continue;
     let q; try { q = JSON.parse(readFileSync(f, 'utf8')); } catch { broken.push(`out/${d}/quality.json`); continue; }
     for (const r of Object.values(q?.items ?? {})) if (r && r.id === a.id && r.sheet_sha === sheet) recs.push({ d, r });

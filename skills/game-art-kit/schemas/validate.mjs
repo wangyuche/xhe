@@ -215,8 +215,9 @@ function planSemantic(obj, inventory, errs) {
     if (winLike) {
       const syms = items.filter(a => typeof a?.role === 'string' && a.role.startsWith('symbol-'));
       const undecided = syms.filter(a => !a.win_anim).map(a => a.id);
-      if (undecided.length) errs.push(`win_anim:盤點看到 ${winLike} 個像中獎演出的動畫,這些符號沒標 win_anim:${undecided.join(', ')}(對照 <tmp>/inv/inventory.json 的 animations 與截圖:有中獎動畫寫 {"has": true, "seconds": <長度>, "source": "spine|sequence|screen"},沒有寫 {"has": false};只寫有無與長度,不寫原動畫名稱)`);
-      else if (syms.length && !syms.some(a => a.win_anim.has) && obj.win_anim_confirmed_none !== true) errs.push(`win_anim:盤點看到 ${winLike} 個像中獎演出的動畫,但沒有任何符號標 has: true;對照 inventory.json 的 animations 確認哪些符號有中獎動畫,確定都沒有才在 plan 寫 "win_anim_confirmed_none": true(回報要列出請使用者確認)`);
+      if (obj.win_anim_confirmed_none === true) { /* 明確放行:判斷所有符號都沒有中獎動畫(兩個分支一致;回報要列出請使用者確認) */ }
+      else if (undecided.length) errs.push(`win_anim:盤點看到 ${winLike} 個像中獎演出的動畫,這些符號沒標 win_anim:${undecided.join(', ')}(對照 <tmp>/inv/inventory.json 的 animations 與截圖:有中獎動畫寫 {"has": true, "seconds": <長度>, "source": "spine|sequence|screen"},沒有寫 {"has": false},確定全部都沒有也可以改寫 plan 的 "win_anim_confirmed_none": true;只寫有無與長度,不寫原動畫名稱)`);
+      else if (syms.length && !syms.some(a => a.win_anim.has)) errs.push(`win_anim:盤點看到 ${winLike} 個像中獎演出的動畫,但沒有任何符號標 has: true;對照 inventory.json 的 animations 確認哪些符號有中獎動畫,確定都沒有才在 plan 寫 "win_anim_confirmed_none": true(回報要列出請使用者確認)`);
     }
   }
   if (obj.win_anim_confirmed_none === true && items.some(a => a?.win_anim?.has)) errs.push('win_anim_confirmed_none 是 true,但有符號標 win_anim.has: true(互相矛盾,拿掉其中一個)');
