@@ -3,7 +3,7 @@
 //   /slot/        canvas 屬性固定 1280×720(CSS 撐滿視窗)。JS 依序載入並畫到 canvas 上(截圖看得到素材):
 //                 背景 bg_dragon_palace.png(帶 ?v=3 query,滿版)、TexturePacker JSON(frames 為 hash)symbols.json + 圖集 symbols.png
 //                 (dragon_gold.png 紅、sym_PearlHigh.png 藍,各畫兩次當滾輪上的符號)、Spine hero.atlas + hero.png(region tiger_claw;
-//                 phoenixFeather 是 rotate: true)、lantern.jpg(只有 JPEG 檔頭,fetch 讀完 body,不畫)、spark.gif(1×1)、
+//                 phoenixFeather 是 rotate: true)、Spine skeleton hero.json(動畫 tiger_claw_win 1.2 秒、idle 2 秒;symbols.json 另有 Pixi animations pearl_win 3 格)、lantern.jpg(只有 JPEG 檔頭,fetch 讀完 body,不畫)、spark.gif(1×1)、
 //                 兩個按鈕 ui_spin_btn.png(圓形,右下)與 ui_turbo.png(方形,左下)、/slot/assets/sym?id=a 與 ?id=b(同路徑、query 不同的兩張 8×8)、橫長面板 ui_panel.png(300×100,邊框 8 px、中段素色,原尺寸畫在下方中央;九宮格項目);背景與符號是放大顯示(scale < 0.75 的情況);點擊 (100,100) 後才載入並畫 after_click.png(--click 測試);右上 (1230,40) 的「i」打開說明頁(賠率表 1/2、規則 2/2,再點一次換頁;只畫文字,給玩法規格的情境測試)
 //   /adaptive/    canvas 屬性 = 視窗 × DPR(自適應),TexturePacker JSON(frames 為 array)ui.json + reel.png
 //   /poll/        同 /slot/,另外每 150 ms 輪詢一次 JSON
@@ -24,9 +24,12 @@ const atlas = (() => { const w = 64, h = 32, d = Buffer.alloc(w * h * 4); for (l
 const files = {
   '/slot/assets/bg_dragon_palace.png': ['image/png', png(160, 90, [30, 60, 90])],
   '/slot/assets/symbols.png': ['image/png', atlas],
-  '/slot/assets/symbols.json': ['application/json', JSON.stringify({ frames: { 'dragon_gold.png': { frame: { x: 0, y: 0, w: 32, h: 32 }, rotated: false, sourceSize: { w: 32, h: 32 } }, 'sym_PearlHigh.png': { frame: { x: 32, y: 0, w: 32, h: 32 }, rotated: false, sourceSize: { w: 40, h: 40 } } }, meta: { image: 'symbols.png', size: { w: 64, h: 32 } } })],
+  '/slot/assets/symbols.json': ['application/json', JSON.stringify({ frames: { 'dragon_gold.png': { frame: { x: 0, y: 0, w: 32, h: 32 }, rotated: false, sourceSize: { w: 32, h: 32 } }, 'sym_PearlHigh.png': { frame: { x: 32, y: 0, w: 32, h: 32 }, rotated: false, sourceSize: { w: 40, h: 40 } } }, meta: { image: 'symbols.png', size: { w: 64, h: 32 } }, animations: { pearl_win: ['sym_PearlHigh.png', 'dragon_gold.png', 'sym_PearlHigh.png'] } })],
   '/slot/assets/hero.png': ['image/png', png(48, 24, [0, 200, 0])],
   '/slot/assets/hero.atlas': ['text/plain', '\nhero.png\nsize: 48,24\nformat: RGBA8888\nfilter: Linear,Linear\nrepeat: none\ntiger_claw\n  rotate: false\n  xy: 0, 0\n  size: 24, 24\n  orig: 24, 24\n  offset: 0, 0\n  index: -1\nphoenixFeather\n  rotate: true\n  xy: 24, 0\n  size: 24, 24\n  orig: 24, 24\n  offset: 0, 0\n  index: -1\n'],
+  // Spine skeleton JSON(只有動畫設定,沒有圖):tiger_claw_win 1.2 秒(中獎演出)、idle 2 秒;盤點只記名稱與長度
+  '/slot/assets/hero.json': ['application/json', JSON.stringify({ skeleton: { spine: '4.1.00', width: 24, height: 24 }, bones: [{ name: 'root' }], slots: [{ name: 'claw', bone: 'root', attachment: 'tiger_claw' }],
+    animations: { tiger_claw_win: { bones: { root: { scale: [{ time: 0 }, { time: 0.6, x: 1.2, y: 1.2 }, { time: 1.2 }] } } }, idle: { slots: { claw: { rgba: [{ time: 0, color: 'ffffffff' }, { time: 2, color: 'ffffffff' }] } } } } })],
   '/slot/assets/lantern.jpg': ['image/jpeg', Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 50, 0, 70, 1, 1, 0x11, 0, 0xff, 0xd9])],
   '/slot/assets/spark.gif': ['image/gif', Buffer.from('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64')],
   // 最小的 AVIF 檔頭(ftyp avif + ispe 寬高 24×16);瀏覽器解不出圖沒關係,盤點只看網路回應
@@ -47,7 +50,7 @@ const load = (u) => new Promise(r => { const i = new Image(); i.onload = () => r
   const bg = await load('assets/bg_dragon_palace.png?v=3'); if (bg) g.drawImage(bg, 0, 0, 1280, 720);
   const j = await (await fetch('assets/symbols.json')).json(); const sheet = await load('assets/' + j.meta.image);
   if (sheet) { let k = 0; for (const f of Object.values(j.frames)) for (let r = 0; r < 2; r++) { const x = 340 + (k % 4) * 150, y = 200 + Math.floor(k / 4) * 150; g.drawImage(sheet, f.frame.x, f.frame.y, f.frame.w, f.frame.h, x, y, 128, 128); k++; } }
-  await (await fetch('assets/hero.atlas')).text(); const hero = await load('assets/hero.png'); if (hero) g.drawImage(hero, 0, 0, 24, 24, 60, 220, 192, 192);
+  await (await fetch('assets/hero.atlas')).text(); await (await fetch('assets/hero.json')).json(); const hero = await load('assets/hero.png'); if (hero) g.drawImage(hero, 0, 0, 24, 24, 60, 220, 192, 192);
   await (await fetch('assets/lantern.jpg')).arrayBuffer(); await load('assets/spark.gif');
   const spin = await load('assets/ui_spin_btn.png'); if (spin) g.drawImage(spin, 1120, 560, 128, 128);
   const turbo = await load('assets/ui_turbo.png'); if (turbo) g.drawImage(turbo, 40, 600, 96, 96);

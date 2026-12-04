@@ -10,6 +10,8 @@
 //   - 記每個圖片回應:網址(去掉 query 與 #)、MIME、位元組數、像素寬高(從檔頭讀 PNG / JPEG / WebP / GIF)、sha256、PNG 另有 pixel_sha256(像素雜湊);
 //     圖集:TexturePacker / Pixi spritesheet JSON(frames 為 hash 或 array,另支援 textures[])、Spine .atlas(region 的 size / bounds、orig / offsets);
 //     frame 的 sha256 = 從圖集 PNG 裁出該區的像素雜湊(rotated 的不算)。回應內容只在記憶體,不寫檔。
+//   - 動畫設定(只記名稱與長度,不存原圖):Spine skeleton JSON 的 animations(名稱、秒數)、Pixi spritesheet 的 animations(名稱、格數)、
+//     圖集裡同名 + 連號、尺寸一樣、≥ 4 張的 frame(序列;symbol_01、L1、win_line_01 這類靜態編號圖不算);名稱像中獎演出(win / hit / celebrate / payout / highlight)標 win_like → animations[]。
 //   - 輸出 <out>/inventory.json;stdout 一行 JSON 摘要。
 // 結束碼:0 成功;2 用法 / 找不到 Chrome;3 打不開(主文件不是 200、轉到別的網站(去掉 www. 後不是起始主機或它的子網域;IP 只比完全相同)、載入逾時、導覽失敗);
 //        4 沒抓到任何點陣圖(素材在加密包 / WebGL 壓縮貼圖等)。
@@ -18,7 +20,7 @@ import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { decodePng } from './sprite.mjs';
-import { pixelHash } from './stems.mjs';
+import { pixelHash, animationsFrom, atlasSequences, animSummary } from './stems.mjs';
 
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const USAGE = '用法:node inventory.mjs <網址> --out <目錄> [--wait 15] [--click x,y[@秒]]... [--mobile] [--load-timeout 30]';
@@ -60,7 +62,7 @@ const sameSite = (host, start) => host === start || (!/^[\d.]+$|:/.test(host + s
 const startHost = mainHost(startUrl.hostname);
 const stripQuery = (u) => { try { const x = new URL(u); x.search = ''; x.hash = ''; return x.href; } catch { return u; } };
 
-const result = { version: 1, url, final_url: null, http: null, mobile, wait, clicks, captured_at: new Date().toISOString(), viewports: [], adaptive_canvas: null, shots: [], images: [], atlases: [], errors: [] };
+const result = { version: 1, url, final_url: null, http: null, mobile, wait, clicks, captured_at: new Date().toISOString(), viewports: [], adaptive_canvas: null, shots: [], images: [], atlases: [], animations: [], errors: [] };
 
 // ---------- Chrome 生命週期 ----------
 let chrome = null, ws = null, finished = false;
@@ -100,7 +102,7 @@ async function doFinish(code) {
   result.exit = code;
   writeFileSync(join(out, 'inventory.json'), JSON.stringify(result, null, 1) + '\n');
   const frames = result.atlases.reduce((s, a) => s + a.frames.length, 0);
-  console.log(JSON.stringify({ ok: code === 0, exit: code, inventory: join(out, 'inventory.json'), final_url: result.final_url, http: result.http, shots: result.shots.map(s => s.file), images: result.images.length, atlases: result.atlases.length, frames, canvas: result.viewports.map(v => v.canvas), adaptive_canvas: result.adaptive_canvas, errors: result.errors }));
+  console.log(JSON.stringify({ ok: code === 0, exit: code, inventory: join(out, 'inventory.json'), final_url: result.final_url, http: result.http, shots: result.shots.map(s => s.file), images: result.images.length, atlases: result.atlases.length, frames, ...(({ animations, win_like, binary }) => ({ animations, win_like, spine_binary: binary }))(animSummary(result.animations)), canvas: result.viewports.map(v => v.canvas), adaptive_canvas: result.adaptive_canvas, errors: result.errors }));
   process.exit(code);
 }
 class Exit extends Error { constructor(code, m) { super(m); this.exitCode = code; } }
@@ -180,7 +182,8 @@ function spineAtlas(text, atlasUrl) {
       const rot = r.rotate?.[0]; const rotated = !!rot && rot !== 'false' && rot !== '0';
       const ow = r.orig ? n(r.orig, 0) : r.offsets ? n(r.offsets, 2) : w, oh = r.orig ? n(r.orig, 1) : r.offsets ? n(r.offsets, 3) : h;
       // Spine 3 的 rotate: true 時 size 是旋轉前的尺寸,在圖集上佔 h×w;Spine 4 的 bounds 也是旋轉前的尺寸
-      frames.push({ name: r.name, width: ow > 0 ? ow : w, height: oh > 0 ? oh : h, frame_width: w, frame_height: h, x, y, rotated });
+      const idx = n(r.index, 0); // 同名 region 的序列編號(-1 = 不是序列)
+      frames.push({ name: r.name, width: ow > 0 ? ow : w, height: oh > 0 ? oh : h, frame_width: w, frame_height: h, x, y, rotated, ...(Number.isInteger(idx) && idx >= 0 ? { index: idx } : {}) });
     }
     if (frames.length) { let image, image_key; try { const x = new URL(p.name, atlasUrl); x.hash = ''; image_key = x.href; image = stripQuery(x.href); } catch { image = null; image_key = null; } res.push({ url: stripQuery(atlasUrl), kind: 'spine', image, image_key, frames }); }
   }
@@ -223,6 +226,8 @@ function onEvent(m) {
     const path = new URL(r.url).pathname.toLowerCase();
     const isImg = r.type === 'Image' || r.mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif)$/.test(path);
     const isJson = r.mime.includes('json') || path.endsWith('.json');
+    // Spine 二進位骨架:讀不到動畫名稱,只記有這個檔(agent 依畫面判斷哪些符號有中獎動畫)
+    if (/\.skel(\.bytes)?$/.test(path) && !result.animations.some(a => a.url === stripQuery(r.url))) { result.animations.push({ kind: 'spine-binary', url: stripQuery(r.url), animations: [] }); return; }
     const isText = /\.atlas(\.txt)?$/.test(path) || (r.mime.startsWith('text/') && !/html|css|javascript/.test(r.mime) && !r.type?.match(/Document|Stylesheet|Script/));
     if (!isImg && !isJson && !isText) return;
     if (p.encodedDataLength > 64 * 1024 * 1024 || bodiesClosed) return;
@@ -301,11 +306,12 @@ function collect() {
     if (info.format === 'png') { try { im.pixel_sha256 = pixelHash(decodePng(b.buf)); } catch { /* interlace 等不支援 */ } }
     result.images.push(im);
   }
+  const atlasStart = result.atlases.length;
   for (const [u, b] of bodies) {
     if (b.kind !== 'text') continue;
     const text = b.buf.toString('utf8');
     let found = [];
-    if (/^\s*[{[]/.test(text)) { try { found = texturePacker(JSON.parse(text), u); } catch { /* 不是圖集 JSON */ } }
+    if (/^\s*[{[]/.test(text)) { try { const obj = JSON.parse(text); found = texturePacker(obj, u); const an = animationsFrom(obj, stripQuery(u)); if (an) result.animations.push(an); } catch { /* 不是圖集 JSON */ } }
     else if (looksSpine(stripQuery(u), text)) found = spineAtlas(text, u);
     for (const a of found) {
       // 先用含 query 的完整網址找(symbols.png?v=1 與 ?v=2 是不同的頁);找不到才退回去掉 query 的比對
@@ -324,6 +330,8 @@ function collect() {
       result.atlases.push(a);
     }
   }
+  // 同一圖集網址的各頁合併後再找序列(multipack 的序列分在不同頁)
+  for (const seq of atlasSequences(result.atlases.slice(atlasStart))) result.animations.push(seq);
 }
 
 // ---------- 主流程 ----------

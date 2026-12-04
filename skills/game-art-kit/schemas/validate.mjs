@@ -2,7 +2,7 @@
 // 無依賴的最小 JSON Schema 驗證器(只支援本目錄兩份 schema 用到的關鍵字),外加素材介面的語意檢查。
 // 用法:node validate.mjs needs|assets <檔案.json> [--root <art/assets 目錄>]
 //       node validate.mjs plan <art/restyle/plan.json> [--inventory <inventory.json>]...(可多個,合併比對)
-//   plan(素材改風格):格式 + 語意(source_url 是本機 / 區網位址 → 要改寫成 "<local>"、nineSlice 在尺寸內、stretch_to 的項目交付比例 = 生成比例(差 ≤ 3%)、logo 要有 title)
+//   plan(素材改風格):格式 + 語意(win_anim 只在 symbol-*、--inventory 看到像中獎演出的動畫時每個 symbol 都要標 win_anim 且至少一個 has: true、source_url 是本機 / 區網位址 → 要改寫成 "<local>"、nineSlice 在尺寸內、stretch_to 的項目交付比例 = 生成比例(差 ≤ 3%)、logo 要有 title)
 //   + 原檔名詞幹:subject / skipped.what / trials.interpretation 的每個詞(去通用詞、去 allowed_stems)雜湊後和 source_stems 比對,命中列出詞;
 //   --inventory:另用盤點結果重算詞幹一起比對,並檢查 plan 的 source_fingerprints / source_stems 沒有漏(漏了 → 用 restyle.mjs plan-sources 重產)。
 //   結束碼 0 通過;1 不通過(stdout 印 {"ok":false,"errors":[…]});2 用法錯誤。
@@ -173,6 +173,9 @@ export function isLocalUrl(u) {
   return a === 0 || a === 127 || a === 10 || (a === 198 && (b === 18 || b === 19)) || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
 }
 const RATIO = { square: 1, portrait: 2 / 3, landscape: 3 / 2 };
+// 中獎動畫的需求 id:symbol.high1 → anim.high1-win(restyle.mjs needs / anims 共用)
+export const WIN_ANIM = { group: 'anim', count: 8, fps: 12 };
+export const winAnimId = (item) => `anim.${String(item.id).split('.').slice(1).join('.')}-win`;
 // 素材改風格 plan 的語意檢查與原檔名詞幹比對
 function planSemantic(obj, inventory, errs) {
   if (!stemsMod) { errs.push('plan 驗證需要 game-art-kit 的 scripts/stems.mjs(請從 game-art-kit/schemas 執行 validate.mjs)'); return; }
@@ -195,7 +198,29 @@ function planSemantic(obj, inventory, errs) {
     if (typeof a.id === 'string' && /^area\./.test(a.id)) errs.push(`${p}: id 不能以 area. 開頭(layout.json 的 area.* 是程式畫的區域)`);
     if (typeof a.id === 'string' && (/-(\d+|slices)$/.test(a.id) || /\.clean$/.test(a.id))) errs.push(`${p}: id 不能以 -數字、-slices 或 .clean 結尾(和後處理的檔名衝突),改用 . 分段,例如 ui.btn.2`);
     if (a.role === 'logo' && !obj.title) errs.push(`${p}: logo 要有 plan.title(簡報的「新標題」);沒給新標題的 logo 列進 skipped`);
+    if (a.win_anim && !String(a.role).startsWith('symbol-')) errs.push(`${p}: win_anim 只用在 symbol-* 項目`);
+    if (a.win_anim && !a.win_anim.has && (a.win_anim.seconds != null || a.win_anim.source != null)) errs.push(`${p}: win_anim.has 是 false 時不寫 seconds / source`);
+    if (a.win_anim?.has && typeof a.id === 'string') { const aid = winAnimId(a); if (items.some(b => b?.id === aid)) errs.push(`${p}: 中獎動畫的 id ${aid} 和既有 item 撞名`); const twin = items.slice(0, i).find(b => b?.win_anim?.has && typeof b.id === 'string' && winAnimId(b) === aid); if (twin) errs.push(`${p}: 中獎動畫的 id ${aid} 和 ${twin.id} 產生的一樣(不同 group 同名):改其中一個 item 的名稱`); }
   });
+  // 中獎動畫:盤點看到像中獎演出的動畫 → 每個 symbol 都要明確標 win_anim(有 / 沒有),而且至少一個有(漏標 = 第二次不會做 anim.*-win)
+  if (inventory) {
+    // 逐個動畫以 kind|url|名稱去重(stems.mjs animSummary,inventory.mjs 摘要同一套)
+    const sum = stemsMod.animSummary(inventory.animations), winLike = sum.win_like, anims = { length: sum.animations + sum.binary };
+    // 有動畫設定、但沒有像中獎的名稱(Spine 二進位 .skel 讀不到名稱、名稱藏在 JS bundle、只有大獎演出):一樣要每個符號明確標 win_anim(至少 has: false),或寫 win_anim_confirmed_none
+    if (!winLike && anims.length) {
+      const syms = items.filter(a => typeof a?.role === 'string' && a.role.startsWith('symbol-'));
+      const undecided = syms.filter(a => !a.win_anim).map(a => a.id), bin = sum.binary;
+      if (undecided.length && obj.win_anim_confirmed_none !== true) errs.push(`win_anim:盤點看到 ${anims.length} 組動畫設定${bin ? `(其中 ${bin} 個是 Spine 二進位,讀不到動畫名稱)` : ''},但認不出哪些是中獎演出;這些符號沒標 win_anim:${undecided.join(', ')}(依截圖判斷每個符號寫 {"has": true|false},或確定都沒有時在 plan 寫 "win_anim_confirmed_none": true;回報要列出請使用者確認)`);
+    }
+    if (winLike) {
+      const syms = items.filter(a => typeof a?.role === 'string' && a.role.startsWith('symbol-'));
+      const undecided = syms.filter(a => !a.win_anim).map(a => a.id);
+      if (obj.win_anim_confirmed_none === true) { /* 明確放行:判斷所有符號都沒有中獎動畫(兩個分支一致;回報要列出請使用者確認) */ }
+      else if (undecided.length) errs.push(`win_anim:盤點看到 ${winLike} 個像中獎演出的動畫,這些符號沒標 win_anim:${undecided.join(', ')}(對照 <tmp>/inv/inventory.json 的 animations 與截圖:有中獎動畫寫 {"has": true, "seconds": <長度>, "source": "spine|sequence|screen"},沒有寫 {"has": false},確定全部都沒有也可以改寫 plan 的 "win_anim_confirmed_none": true;只寫有無與長度,不寫原動畫名稱)`);
+      else if (syms.length && !syms.some(a => a.win_anim.has)) errs.push(`win_anim:盤點看到 ${winLike} 個像中獎演出的動畫,但沒有任何符號標 has: true;對照 inventory.json 的 animations 確認哪些符號有中獎動畫,確定都沒有才在 plan 寫 "win_anim_confirmed_none": true(回報要列出請使用者確認)`);
+    }
+  }
+  if (obj.win_anim_confirmed_none === true && items.some(a => a?.win_anim?.has)) errs.push('win_anim_confirmed_none 是 true,但有符號標 win_anim.has: true(互相矛盾,拿掉其中一個)');
   // 本機 / 區網網址不進 git(scrub-check 也會命中):改寫成 "<local>"
   // 只存 origin + 路徑:查詢字串、# 與帳密常帶 token / 玩家帳號(環境值不進 git)
   if (typeof obj.source_url === 'string' && obj.source_url !== '<local>') { try { const x = new URL(obj.source_url); if (x.search || x.hash || x.username || x.password) errs.push(`source_url: 只寫 origin + 路徑(去掉 ? 之後的查詢字串、# 與帳密,常含 token / 帳號):改成 ${x.origin}${x.pathname}`); } catch { /* schema 已檢查格式 */ } }

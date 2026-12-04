@@ -14,25 +14,38 @@
 //        因 2048 上限把 density 調到低於要求(--density 或預設 2)時另加 "lowered":true(只是寬取整的差異不算)
 //   node sprite.mjs cover <in.png> --out <out.png> --width W --height H
 //        不透明素材(背景):等比縮放到蓋滿 W×H 再置中裁切(不留透明邊)。--exact(地圖塊):比例須相同,整張縮放不裁切。
-//   node sprite.mjs check <png> --width W --height H [--frames N --columns C] [--opaque] [--tileable] [--character] [--allow-white-edge]
+//   node sprite.mjs check <png> --width W --height H [--frames N --columns C] [--opaque] [--tileable] [--character] [--allow-white-edge] [--ref <原 symbol.png> --density d [--record <quality.json> --id <anim id>]]
 //        有 alpha(--opaque 除外)、尺寸 = 1x(frames 時 = W×columns by H×rows)、每格主體覆蓋率 10–90%(主體 = alpha ≥ 8)、
 //        外框 2 px 內主體像素(alpha ≥ 8)< 1%、外緣白框:離透明區 1–3 px 內、alpha ≥ 128 的主體外圈,接近純白(RGB 皆 ≥ 238)像素 ≤ 30%(外緣 ≥ 20 px 才判斷;
 //        主體本來就是白色的素材(白票、雲)加 --allow-white-edge 略過)、各格腳底基線差 ≤ 2 px 與主體高度差 ≤ 10%(--character 且多格)、
 //        --tileable:左右、上下邊緣像素平均差 ≤ 8(0–255)。--full-bleed(UI / 九宮格,fit --margin 0 的產出):不檢查外框與覆蓋率上限。印 {"ok":…,"errors":[…],"frames":[…]},不通過結束碼 1。
+//        --ref <原 symbol.png> --density d(symbol 中獎循環,兩個一起給):每格和原 symbol 比拉普拉斯能量(疊深色底):第 1 格 1x < 原圖 85%、任一格縮到顯示大小 < 50%(糊),
+//        或主體外圈有 > 5% 的像素是原圖附近沒有的紫紅 / 洋紅 / 色鍵綠(色鍵雜邊)→ 不通過,訊息指出改用 hybrid 或重跑;frames 印 sharpness(顯示大小)/ sharpness_1x(第 1 格)/ fringe / block;
+//        另擋方塊 / 點陣感:相鄰像素差依 x mod 2..4 分相位,最近鄰放大的格某相位幾乎是 0(分數 < 0.35,而原圖 ≥ 0.6)→ 不通過。
+//        --record art/out/<日期>-anim/quality.json --id <anim id>:把結果(pass / fail、檢查的 sheet 與原 symbol 的 sha256 前 16 碼、各項數值)寫進品質記錄(restyle.mjs anims 會查)。
 //   node sprite.mjs clean <in.png> --out <out.png> [--key-white]
 //        角色動作圖清理(rmbg 去背之後):alpha 依 16..250 拉開(人物調實、背景霧清掉)→ 只留跟中間直帶連在一起的塊 → 離實心處 > 4 px 的淡線透明。
 //        --key-white:輸入是白底不透明圖(白底立繪)時先做白底去背。印 {ok,errors,coverage,border,touches}(touches = 主體碰到的邊:主體被切到,換候選或重出);不通過結束碼 1。
 //   node sprite.mjs headshot <in.png> --anchor x,y,h --out <out.png> [--size 256] [--zoom 1.15] [--dx 0] [--pad l,t,r,b]
 //        依頭中心 / 頭高(0–1,原圖比例)裁方形頭像;--pad 是圖各邊另外加的像素(有的話自動平移 anchor)。
+//   node sprite.mjs anim-ref <symbol.png> --out <ref.png> --width 480 --height 480 [--key auto|green|magenta|white]
+//        symbol 中獎循環的影片第一格:1x 透明 symbol 等比放大(主體佔短邊 72%)置中到色鍵底(auto:綠 #00b140,主體偏綠改洋紅 #ff00ff),印 key / background / placement
+//   node sprite.mjs hybrid <影片格>... --symbol <同一張 1x symbol> --out <sheet.png> --width W --height H [--frames-dir <目錄>]
+//        混合後製(2–8 格,依播放順序,例如 pingpong 1,7,13,19,25,19,13,7):底色自動判斷(白 / 綠 / 洋紅);色鍵 unmix 去背、去溢色、alpha 收縮 1 px、半透明邊改用內側實心色;
+//        用 anim-ref 的擺位把影片縮回 symbol 畫布(premultiplied 區域平均);和第 1 格比的變動區(羽化遮罩)用影片像素(色彩線性對齊原圖),靜止區用原 symbol 像素;
+//        alpha:變動區用影片 alpha,原圖實心內部(內縮 3 px)保底。拼成 sheet(sheetLayout)。每格都和第 1 格幾乎一樣(影片沒動)→ 結束碼 1。
+//   node sprite.mjs compare <原 symbol.png> <sheet.png> --frames N --width W --height H [--columns C] --density d --out <對照.png> [--record <quality.json> --id <anim id>]
+//        對照圖:原圖 | 每一格,縮到顯示大小、深色底(交付前 Read 看);--record <quality.json> --id <anim id> 記下對照圖路徑與 sheet 雜湊
 //   node sprite.mjs slices <png> --density <d> --out <預覽.png>
 //        九宮格量測(素材改風格,fit --margin 0 的產出):中間 20% 方塊要是素色(或全透明;離中位色 > 24 的像素 ≤ 3%),
 //        從中段往四邊掃(上下邊用中間 20% 的欄、左右邊用中間 20% 的列,再擴到邊框內所有中段素色的列 / 欄,含四角花飾),連續 3 px 不是中段色的地方就是邊框內緣(貼邊的 2 px 細邊也算) → 各邊厚度(1x px,取最大);
 //        建議 nineSlice(顯示座標 [上,右,下,左])= ceil(厚度 ÷ density) + 2(餘量),nineSlice1x = nineSlice × density 四捨五入;
 //        預覽 = 圖疊在深色棋盤格上、洋紅色切線。印 {ok,errors,border1x,nineSlice,nineSlice1x,…};中段不是素色或切線放不下 → 結束碼 1(仍輸出預覽)。
 // 結束碼:0 成功;1 檢查不通過;2 用法或檔案錯誤。
-import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, realpathSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { dirname } from 'node:path';
+import { dirname, basename, relative, resolve } from 'node:path';
 import { inflateSync, deflateSync } from 'node:zlib';
 
 // CRC32(zlib.crc32 要 Node 22.2 以上,自己算以支援 22.0)
@@ -489,6 +502,254 @@ export function measureSlices(img, density) {
   return { ok: errs.length === 0, errors: errs, width: W, height: H, density, display: { width: dw, height: dh }, center: c, border1x, nineSlice, nineSlice1x, preview: pv };
 }
 
+// ---------- symbol 中獎循環:影片參考圖(anim-ref)、混合後製(hybrid)、和原 symbol 比對(check --ref)、對照圖(compare) ----------
+// 流程:anim-ref 把 1x 透明 symbol 等比放大置中到色鍵底(綠 #00b140,主體偏綠改洋紅 #ff00ff)→ 上傳當 wan22-i2v-14b 的第一格
+// → hybrid 用同一套擺位把影片格縮回 symbol 的 1x 畫布:靜止區用原 symbol 像素,只有會動的地方用影片像素(畫質不會比原圖糊、不會留色鍵雜邊)。
+export const KEYS = { green: [0, 177, 64], magenta: [255, 0, 255], white: [255, 255, 255] };
+export const ANIM_REF_FILL = 0.72; // 主體佔影片短邊的比例(四周留邊給動作)
+// symbol 畫布 → 影片座標:影片 (u, v) = (ox + x·k, oy + y·k);anim-ref 與 hybrid 共用,兩邊擺位一定一致
+export function refPlacement(sym, VW, VH) {
+  const b = bbox(sym) ?? die('symbol 是全透明', 1);
+  const k = Math.min((VW * ANIM_REF_FILL) / b.w, (VH * ANIM_REF_FILL) / b.h);
+  return { k, b, ox: (VW - b.w * k) / 2 - b.x * k, oy: (VH - b.h * k) / 2 - b.y * k };
+}
+// 雙線性取樣(premultiplied),座標是像素中心 = 整數 + 0.5;超出邊界當透明
+function bilinear(src, x, y) {
+  const fx = x - 0.5, fy = y - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+  let r = 0, g = 0, b = 0, a = 0;
+  for (const [xx, yy, w] of [[x0, y0, (1 - tx) * (1 - ty)], [x0 + 1, y0, tx * (1 - ty)], [x0, y0 + 1, (1 - tx) * ty], [x0 + 1, y0 + 1, tx * ty]]) {
+    if (w <= 0 || xx < 0 || yy < 0 || xx >= src.width || yy >= src.height) continue;
+    const o = (yy * src.width + xx) * 4, al = (src.data[o + 3] / 255) * w;
+    r += src.data[o] * al; g += src.data[o + 1] * al; b += src.data[o + 2] * al; a += al;
+  }
+  return a > 0 ? [r / a, g / a, b / a, a * 255] : [0, 0, 0, 0];
+}
+// src 的 (sx,sy,sw,sh) → dw×dh:縮小用區域平均,放大用雙線性(區域平均放大會變成方塊、像點陣圖)
+export function warp(src, sx, sy, sw, sh, dw, dh) {
+  if (sw >= dw && sh >= dh) return resample(src, sx, sy, sw, sh, dw, dh);
+  const out = blank(dw, dh);
+  for (let y = 0; y < dh; y++) for (let x = 0; x < dw; x++) {
+    const p = bilinear(src, sx + ((x + 0.5) * sw) / dw, sy + ((y + 0.5) * sh) / dh), o = (y * dw + x) * 4;
+    out.data[o] = Math.round(p[0]); out.data[o + 1] = Math.round(p[1]); out.data[o + 2] = Math.round(p[2]); out.data[o + 3] = Math.round(p[3]);
+  }
+  return out;
+}
+// 主體(alpha ≥ 200)有多少像素偏某個色鍵:偏綠 > 12% → 用洋紅底
+// 和 keyFrame 同一個門檻:色差(spill)超過 s0 = 0.18 × 色鍵自己的 spill 就會開始變透明 → 主體這樣的像素算「接近色鍵」(橄欖綠 / 灰綠也算)
+const spillOf = (type, r, g, b) => type === 'green' ? g - Math.max(r, b) : Math.min(r, b) - g;
+export const keyThreshold = (type, K = KEYS[type]) => Math.max(30, spillOf(type, ...K)) * 0.18;
+const keyLike = (r, g, b, key) => key === 'white' ? Math.min(r, g, b) >= WHITE : spillOf(key, r, g, b) > keyThreshold(key);
+function keyShare(img, key) { let n = 0, t = 0; for (let i = 0; i < img.data.length; i += 4) if (img.data[i + 3] >= 200) { t++; if (keyLike(img.data[i], img.data[i + 1], img.data[i + 2], key)) n++; } return t ? n / t : 0; }
+// auto:依序試 green → magenta → white,取第一個主體接近色鍵的比例 ≤ 12% 的;都不行就用 green(animRef 會結束碼 1 請換)
+export function pickKey(sym) { return ['green', 'magenta', 'white'].find(k => keyShare(sym, k) <= 0.12) ?? 'green'; }
+export function animRef(sym, VW, VH, key = 'auto') {
+  if (key === 'auto') key = pickKey(sym);
+  if (!KEYS[key]) die('--key 只能 auto、green、magenta 或 white');
+  const share = keyShare(sym, key);
+  if (share > 0.12) die(`主體有 ${(share * 100).toFixed(0)}% 是接近 ${key} 色鍵的顏色(去背會吃掉主體):換另一個 --key`, 1);
+  const p = refPlacement(sym, VW, VH), body = warp(sym, -p.ox / p.k, -p.oy / p.k, VW / p.k, VH / p.k, VW, VH), K = KEYS[key];
+  const out = { width: VW, height: VH, hasAlpha: false, data: Buffer.alloc(VW * VH * 4) };
+  for (let i = 0; i < VW * VH; i++) { const a = body.data[i * 4 + 3] / 255; for (let c = 0; c < 3; c++) out.data[i * 4 + c] = Math.round(body.data[i * 4 + c] * a + K[c] * (1 - a)); out.data[i * 4 + 3] = 255; }
+  return { image: out, key, placement: { scale: +p.k.toFixed(4), x: +(p.ox + p.b.x * p.k).toFixed(1), y: +(p.oy + p.b.y * p.k).toFixed(1), w: +(p.b.w * p.k).toFixed(1), h: +(p.b.h * p.k).toFixed(1) } };
+}
+// 影片格的底色:外框 2 px 的中位色 → 白 / 綠 / 洋紅(都不像 → 不是 anim-ref 的底,結束碼 2)
+export function detectKey(img) {
+  const { width: w, height: h, data } = img, ch = [[], [], []];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (x < 2 || y < 2 || x >= w - 2 || y >= h - 2) for (let c = 0; c < 3; c++) ch[c].push(data[(y * w + x) * 4 + c]);
+  const K = ch.map(v => v.sort((a, b) => a - b)[v.length >> 1]), [r, g, b] = K;
+  const type = Math.min(r, g, b) >= 200 ? 'white' : g > r + 60 && g > b + 60 ? 'green' : Math.min(r, b) > g + 80 ? 'magenta' : null;
+  if (!type) die(`影片格外框的底色 rgb(${K.join(',')}) 不是白 / 綠 / 洋紅:參考圖要用 sprite.mjs anim-ref 產生,提示詞寫明 plain solid background`);
+  return { type, K };
+}
+// 色鍵去背(影片解析度):色差 unmix → 全圖去溢色 → alpha 收縮 1 px → 半透明邊改用內側實心色
+export const KEY_TOL = 18;
+export function keyFrame(img, key) {
+  if (key.type === 'white') { const out = keyWhite(img); shrinkAndFill(out); return out; }
+  const { width: w, height: h, data } = img, N = w * h, K = key.K, out = { width: w, height: h, hasAlpha: true, data: Buffer.from(data) }, d = out.data;
+  const spill = (r, g, b) => spillOf(key.type, r, g, b);
+  // 容差帶:色鍵底在影片裡會漂幾個色階(例如綠底變成 (8,170,70)),spill ≥ sK − KEY_TOL 一律完全透明,不留半透明灰霧
+  const sK = Math.max(30, spill(...K)), s0 = keyThreshold(key.type, K), s1 = Math.max(s0 + 10, sK - KEY_TOL);
+  for (let i = 0; i < N; i++) {
+    const o = i * 4, r = d[o], g = d[o + 1], b = d[o + 2];
+    const a = 1 - Math.min(1, Math.max(0, (spill(r, g, b) - s0) / (s1 - s0)));
+    d[o + 3] = Math.round(a * 255);
+    if (a > 0.02) for (let c = 0; c < 3; c++) d[o + c] = Math.max(0, Math.min(255, Math.round((d[o + c] - (1 - a) * K[c]) / a)));
+    // 去溢色:綠底 g ≤ max(r, b);洋紅底 min(r, b) ≤ g
+    if (key.type === 'green') d[o + 1] = Math.min(d[o + 1], Math.max(d[o], d[o + 2]));
+    else { const m = Math.min(d[o], d[o + 2]); if (m > d[o + 1]) { d[o] -= m - d[o + 1]; d[o + 2] -= m - d[o + 1]; } }
+  }
+  shrinkAndFill(out);
+  return out;
+}
+function shrinkAndFill(img) {
+  const { width: w, height: h, data: d } = img, N = w * h, a0 = new Uint8Array(N);
+  for (let i = 0; i < N; i++) a0[i] = d[i * 4 + 3];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let m = 255; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; m = Math.min(m, xx < 0 || yy < 0 || xx >= w || yy >= h ? 0 : a0[yy * w + xx]); } d[(y * w + x) * 4 + 3] = m; }
+  const src = Buffer.from(d);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 4; if (src[o + 3] === 0 || src[o + 3] >= 250) continue;
+    let best = -1, bd = 1e9;
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; const q = (yy * w + xx) * 4; if (src[q + 3] >= 250 && dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; best = q; } }
+    if (best >= 0) { d[o] = src[best]; d[o + 1] = src[best + 1]; d[o + 2] = src[best + 2]; }
+  }
+}
+function boxBlur(f, w, h, r) {
+  const tmp = new Float32Array(f.length), out = new Float32Array(f.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const xx = x + k; if (xx >= 0 && xx < w) { s += f[y * w + xx]; n++; } } tmp[y * w + x] = s / n; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0, n = 0; for (let k = -r; k <= r; k++) { const yy = y + k; if (yy >= 0 && yy < h) { s += tmp[yy * w + x]; n++; } } out[y * w + x] = s / n; }
+  return out;
+}
+// 混合:frames 是影片格(anim-ref 的底、同一擺位),sym 是 anim-ref 用的那張 1x 透明 symbol;輸出 W×H 的格(W×H 和 sym 不同時等比縮放,比例要一樣)
+export function hybrid(sym, frames, W, H) {
+  if (Math.abs((sym.width / sym.height) / (W / H) - 1) > 0.02) die(`--width/--height ${W}×${H} 和 symbol ${sym.width}×${sym.height} 比例不同`);
+  const VW = frames[0].width, VH = frames[0].height;
+  if (frames.some(f => f.width !== VW || f.height !== VH)) die('影片格尺寸不一致');
+  const key = detectKey(frames[0]), keyed = frames.map(f => keyFrame(f, key));
+  // 擺位:以 anim-ref 的擺位為準,再用第 1 格去背後的主體外框微調(影片模型常差幾 px);差太多 → 參考圖不是 anim-ref 做的
+  // keyFrame 把 alpha 收縮了 1 px:外框四邊各補回 1 px 才和原圖的外框對得上
+  const p0 = refPlacement(sym, VW, VH), sb = p0.b, fb0 = bbox(keyed[0]) ?? die('影片第 1 格去背後是空的', 1), fb = { x: fb0.x - 1, y: fb0.y - 1, w: fb0.w + 2, h: fb0.h + 2 };
+  const k = (fb.w / sb.w + fb.h / sb.h) / 2;
+  if (Math.abs(k / p0.k - 1) > 0.15 || Math.abs(fb.x + fb.w / 2 - VW / 2) > VW * 0.08 || Math.abs(fb.y + fb.h / 2 - VH / 2) > VH * 0.08) die(`影片第 1 格的主體位置 / 大小和 anim-ref 的擺位差太多(縮放 ${k.toFixed(2)} vs ${p0.k.toFixed(2)}):參考圖要用 sprite.mjs anim-ref 產生,run 的 width / height 要和 anim-ref 相同`, 1);
+  const p = { k, ox: fb.x + fb.w / 2 - (sb.x + sb.w / 2) * k, oy: fb.y + fb.h / 2 - (sb.y + sb.h / 2) * k };
+  const base = W === sym.width && H === sym.height ? sym : warp(sym, 0, 0, sym.width, sym.height, W, H), N = W * H;
+  const vids = keyed.map(kf => warp(kf, p.ox, p.oy, sym.width * p.k, sym.height * p.k, W, H));
+  // 影片色彩線性對齊原圖(每個色版最小平方,範圍是兩邊都實心的地方)
+  const v1 = vids[0], fitC = [0, 1, 2].map(c => { let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0; for (let i = 0; i < N; i++) if (v1.data[i * 4 + 3] >= 250 && base.data[i * 4 + 3] >= 250) { const x = v1.data[i * 4 + c], y = base.data[i * 4 + c]; n++; sx += x; sy += y; sxx += x * x; sxy += x * y; } if (n < 50) return [1, 0]; const g = Math.min(2, Math.max(0.5, (n * sxy - sx * sy) / Math.max(1e-6, n * sxx - sx * sx))); return [g, (sy - g * sx) / n]; });
+  const solidM = new Uint8Array(N); let subject = 0; for (let i = 0; i < N; i++) { solidM[i] = base.data[i * 4 + 3] >= 250 ? 1 : 0; if (base.data[i * 4 + 3] >= ALPHA_MIN) subject++; }
+  const core = erode(solidM, W, H, 3), out = [], motion = [];
+  for (const [vi, v] of vids.entries()) {
+    // 第 1 格直接輸出原圖像素(逐位元相同,結構保證:循環從原圖開始)
+    if (vi === 0) { out.push({ width: W, height: H, hasAlpha: true, data: Buffer.from(base.data) }); motion.push(0); continue; }
+    const ch = new Uint8Array(N);
+    for (let i = 0; i < N; i++) { const o = i * 4, a = v.data[o + 3], a1 = v1.data[o + 3]; let diff = Math.abs(a - a1); for (let c = 0; c < 3; c++) diff = Math.max(diff, Math.abs((v.data[o + c] * a - v1.data[o + c] * a1) / 255)); ch[i] = diff > 24 ? 1 : 0; }
+    // 不先侵蝕:移動後只差 1–2 px 寬的細條(翅膀邊緣)也要算變動區,否則留下原圖的殘影輪廓
+    const grown = dilate(ch, W, H, 2), mf = new Float32Array(N); for (let i = 0; i < N; i++) mf[i] = grown[i];
+    const m = boxBlur(mf, W, H, 1), img = blank(W, H); let moved = 0;
+    const vs = new Uint8Array(N); for (let i = 0; i < N; i++) vs[i] = v.data[i * 4 + 3] >= 250 ? 1 : 0; const vcore = erode(vs, W, H, 3);
+    // 影片裡被主體包住的透明洞(色鍵殘色去背後的低 alpha,沒有和畫面外的透明區相連)→ 在原圖實心內部照樣保底;和外面相連的透明(主體移走了)不保底
+    const outside = new Uint8Array(N), st = [];
+    for (let i = 0; i < N; i++) { const x = i % W, y = (i - x) / W; if ((x === 0 || y === 0 || x === W - 1 || y === H - 1) && v.data[i * 4 + 3] < 128) { outside[i] = 1; st.push(i); } }
+    while (st.length) { const i = st.pop(), x = i % W, y = (i - x) / W; for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) { if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const j = ny * W + nx; if (!outside[j] && v.data[j * 4 + 3] < 128) { outside[j] = 1; st.push(j); } } }
+    for (let i = 0; i < N; i++) {
+      const o = i * 4, mm = m[i], as = base.data[o + 3] / 255, av = v.data[o + 3] / 255; if (mm > 0.5) moved++;
+      // alpha:靜止區(mm = 0)完全照原圖(半透明光暈保持原樣);只有變動區(mm ≥ 0.5)才保底:這一格影片自己的實心內部,
+      // 或原圖實心內部裡被影片主體包住的低 alpha 洞(色鍵殘色)。和外面相連的透明(主體移走了)不保底 → 位移不留殘影
+      let a = mm * av + (1 - mm) * as; if (mm >= 0.5 && (vcore[i] || (core[i] && !outside[i]))) a = 1;
+      // 顏色權重:影片那邊依它的 alpha 算(mm × av),原圖補上其餘(1 − mm × av)。影片 alpha 很低(色鍵殘色)時顏色回到原圖,
+      // core 區 alpha 被拉到 255 也不會留下不透明的暗青 / 紫斑
+      const wv = mm * av, ws = (1 - wv) * as, den = ws + wv;
+      for (let c = 0; c < 3; c++) { const cv = Math.max(0, Math.min(255, v.data[o + c] * fitC[c][0] + fitC[c][1])); img.data[o + c] = den > 0 ? Math.round((base.data[o + c] * ws + cv * wv) / den) : base.data[o + c]; }
+      img.data[o + 3] = Math.round(a * 255);
+    }
+    out.push(img); motion.push(subject ? +(moved / subject).toFixed(4) : 0);
+  }
+  return { frames: out, key: key.type, motion, align: fitC.map(([g, o]) => [+g.toFixed(3), +o.toFixed(1)]) };
+}
+// 比對用:疊到深色底的亮度,以及主體範圍內的拉普拉斯能量(越糊越低)
+const DARK = [32, 32, 40];
+function lapEnergy(img, region) {
+  const { width: w, height: h, data } = img, L = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) { const a = data[i * 4 + 3] / 255; L[i] = [0.299, 0.587, 0.114].reduce((s, k, c) => s + k * (data[i * 4 + c] * a + DARK[c] * (1 - a)), 0); }
+  let s = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (!region[i]) continue; const l = 4 * L[i] - L[i - 1] - L[i + 1] - L[i - w] - L[i + w]; s += l * l; n++; }
+  return n ? s / n : 0;
+}
+// 異色雜邊:格子主體外圈(離透明 ≤ 2 px、alpha ≥ 48)的像素中,偏紫紅 / 洋紅 / 色鍵綠、而且和原 symbol 附近 4 px 內實心像素的最近色差 > 100 的比例
+// (只算這幾種色相:旋轉的螺旋槳殘影、光暈這類正常動作的半透明邊顏色雖然和原圖不同,但不是紫紅 / 綠;白框另由 whiteHalo 檢查)
+const fringeHue = (r, g, b) => Math.min(r, b) > g + 40 || (g > r + 40 && g > b + 40);
+function fringeShare(img, ref) {
+  const { width: w, height: h } = img, d = img.data, r = ref.data, N = w * h, tr = new Uint8Array(N);
+  for (let i = 0; i < N; i++) tr[i] = d[i * 4 + 3] < ALPHA_MIN ? 1 : 0;
+  const nearT = dilate(tr, w, h, 2); let n = 0, odd = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, o = i * 4; if (tr[i] || !nearT[i] || d[o + 3] < 48) continue;
+    // 比對對象:原圖 4 px 內的實心像素;離原圖輪廓 > 4 px 的地方(移出去的金幣、火花)改比這一格自己 4 px 內的內部實心像素
+    // (邊緣和自己內部顏色差很多、又是紫紅 / 綠色相 = 色鍵雜邊;整個物件本來就是紫色時內部也是紫,不算)
+    const near = (src, inner) => { let best = Infinity; for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; const j = yy * w + xx, q = j * 4; if (inner ? (src[q + 3] < 250 || nearT[j]) : src[q + 3] < 200) continue; const dd = (d[o] - src[q]) ** 2 + (d[o + 1] - src[q + 1]) ** 2 + (d[o + 2] - src[q + 2]) ** 2; if (dd < best) best = dd; } return best; };
+    let best = near(r, false); if (best === Infinity) best = near(d, true);
+    n++; if (best !== Infinity && best > 100 * 100 && fringeHue(d[o], d[o + 1], d[o + 2])) odd++;
+  }
+  return n ? odd / n : 0;
+}
+// 校準(2026-12-04,brass-fortune 的 18 組序列):使用者接受的 hybrid 序列第 1 格 1x 銳利度 = 1.00、各格顯示大小最低 0.64、紫紅 / 綠雜邊最多 2%;
+// 第一輪(影片格直接去背縮回 1x)第 1 格 1x 只有 0.27–0.39。顯示大小的各格門檻較寬(整個主體一起動的光澤 / 縮放本來就會軟一點)。
+export const ALPHA_SAME_MAX = 0.02;
+export const SAME_MAX = 6; // 第 1 格和 --ref 在兩邊都實心的像素上,RGB 平均絕對差上限(hybrid 的第 1 格就是原圖,差 0)
+export const FIRST_MIN = 0.85, SHARP_MIN = 0.5, FRINGE_MAX = 0.05, BLOCK_MAX = 0.35, BLOCK_REF_MIN = 0.6;
+// 方塊 / 點陣感(最近鄰放大):相鄰像素差依 x mod b(b = 2..4)分相位,最近鄰放大 b 倍時有相位的差幾乎是 0。
+// 分數 = 各 b 裡「最弱相位 ÷ 平均相位」的最小值(水平、垂直取較大的那個方向的分數再取小;只算兩邊都實心的像素);自然影像約 0.8–1,2× 最近鄰約 0
+function blockScore(img) {
+  const { width: w, height: h, data: d } = img, L = (i) => 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2], solid = (i) => d[i * 4 + 3] >= 250;
+  let best = 1;
+  for (let b = 2; b <= 4; b++) {
+    const dirs = [[1, 0], [0, 1]].map(([dx, dy]) => { const e = new Float64Array(b), n = new Float64Array(b); for (let y = 0; y < h - dy; y++) for (let x = 0; x < w - dx; x++) { const i = y * w + x, j = (y + dy) * w + x + dx; if (!solid(i) || !solid(j)) continue; const ph = (dx ? x : y) % b; e[ph] += Math.abs(L(i) - L(j)); n[ph]++; } const v = [...e].map((s, k) => n[k] ? s / n[k] : 0), mean = v.reduce((a, c) => a + c, 0) / b; return mean > 0.5 ? Math.min(...v) / mean : 1; });
+    best = Math.min(best, Math.max(...dirs));
+  }
+  return best;
+}
+// 每格和原 symbol 比:第 1 格(1x)要和原圖一樣清楚(循環從原圖開始);每格縮到顯示大小(÷ density)的銳利度 ≥ 原圖 50%;輪廓外紫紅 / 綠雜邊 ≤ 5%
+export function compareToRef(img, ref, { width: W, height: H, frames = 1, columns, density }) {
+  if (!(density > 0 && density <= 2)) die('--ref 要搭配 --density(素材的 density,以顯示大小比較)');
+  const cols = columns ?? (frames > 1 ? sheetLayout(frames, W).columns : 1), errs = [], info = [];
+  const r1 = ref.width === W && ref.height === H ? ref : warp(ref, 0, 0, ref.width, ref.height, W, H);
+  const regionOf = (im, w, h) => { const m = new Uint8Array(w * h); for (let i = 0; i < w * h; i++) m[i] = im.data[i * 4 + 3] >= ALPHA_MIN ? 1 : 0; return dilate(m, w, h, 2); };
+  const dw = Math.max(8, Math.round(W / density)), dh = Math.max(8, Math.round(H / density)), rd = resample(r1, 0, 0, W, H, dw, dh);
+  const reg1 = regionOf(r1, W, H), regD = regionOf(rd, dw, dh), e1 = lapEnergy(r1, reg1), eD = lapEnergy(rd, regD);
+  const hint = '影片格要用 sprite.mjs hybrid 後製(靜止區用原圖像素、第 1 格 = 原圖),仍不過就重跑影片';
+  const refBlock = blockScore(r1);
+  for (let i = 0; i < frames; i++) {
+    const x0 = (i % cols) * W, y0 = Math.floor(i / cols) * H, cell = blank(W, H);
+    for (let y = 0; y < H; y++) img.data.copy(cell.data, y * W * 4, ((y0 + y) * img.width + x0) * 4, ((y0 + y) * img.width + x0 + W) * 4);
+    const sharp = eD > 0 ? lapEnergy(resample(cell, 0, 0, W, H, dw, dh), regD) / eD : 1, fringe = fringeShare(cell, r1);
+    const block = blockScore(cell), f = { frame: i + 1, sharpness: +sharp.toFixed(3), fringe: +fringe.toFixed(3), block: +block.toFixed(3) };
+    if (refBlock >= BLOCK_REF_MIN && block < BLOCK_MAX) errs.push(`第 ${i + 1} 格有方塊 / 點陣感(最近鄰放大的階梯,分數 ${block.toFixed(2)},原圖 ${refBlock.toFixed(2)},應 ≥ ${BLOCK_MAX}):放大要用雙線性(sprite.mjs anim-ref / hybrid 已處理),不要用最近鄰或區域平均放大,重跑 hybrid`);
+    if (i === 0) {
+      // 第 1 格要就是 --ref 這張符號(重做符號後拿舊 sheet 配新符號重跑 check 會在這裡被擋)
+      let d = 0, n = 0; for (let k = 0; k < W * H; k++) { const o = k * 4; if (cell.data[o + 3] >= 250 && r1.data[o + 3] >= 250) { d += Math.abs(cell.data[o] - r1.data[o]) + Math.abs(cell.data[o + 1] - r1.data[o + 1]) + Math.abs(cell.data[o + 2] - r1.data[o + 2]); n++; } }
+      f.same = n ? +(d / n / 3).toFixed(2) : null;
+      // alpha 也要一樣(光暈變實心、輪廓變小都會在這裡被擋):兩邊任一有主體的像素上,alpha 平均絕對差(0–1)
+      let ad = 0, an = 0; for (let k = 0; k < W * H; k++) { const a1 = cell.data[k * 4 + 3], a2 = r1.data[k * 4 + 3]; if (a1 >= ALPHA_MIN || a2 >= ALPHA_MIN) { ad += Math.abs(a1 - a2) / 255; an++; } }
+      f.alpha_diff = an ? +(ad / an).toFixed(3) : 0;
+      if (f.alpha_diff > ALPHA_SAME_MAX) errs.push(`第 1 格的透明度 / 輪廓和 --ref 的符號不同(alpha 平均差 ${f.alpha_diff},應 ≤ ${ALPHA_SAME_MAX};光暈變實心、輪廓變大變小):用目前交付的符號重做 hybrid(hybrid 的第 1 格就是原圖)`);
+      if (f.same == null || f.same > SAME_MAX) errs.push(`第 1 格和 --ref 的符號不是同一張(兩邊實心處 RGB 平均差 ${f.same ?? '—'},應 ≤ ${SAME_MAX}):用目前交付的符號重做 anim-ref → 影片 → hybrid,不能拿舊的 sheet 配新符號`);
+    }
+    if (i === 0) { f.sharpness_1x = +(e1 > 0 ? lapEnergy(cell, reg1) / e1 : 1).toFixed(3); if (f.sharpness_1x < FIRST_MIN) errs.push(`第 1 格比原 symbol 糊(1x 銳利度是原圖的 ${Math.round(f.sharpness_1x * 100)}%,應 ≥ ${FIRST_MIN * 100}%;循環要從原圖開始):${hint}`); }
+    info.push(f);
+    if (sharp < SHARP_MIN) errs.push(`第 ${i + 1} 格比原 symbol 糊(顯示大小的銳利度是原圖的 ${Math.round(sharp * 100)}%,應 ≥ ${SHARP_MIN * 100}%):${hint}`);
+    if (fringe > FRINGE_MAX) errs.push(`第 ${i + 1} 格輪廓外有異色雜邊(外圈 ${Math.round(fringe * 100)}% 的像素是原圖附近沒有的紫紅 / 洋紅 / 綠色,應 ≤ ${FRINGE_MAX * 100}%;常見是色鍵殘留):用 sprite.mjs hybrid 後製,仍不過就重跑影片`);
+  }
+  return { errs, info };
+}
+// 品質記錄(art/out/<日期>-anim/quality.json):check --ref 與 compare 加 --record <檔> --id <anim id> 時寫入,restyle.mjs anims 依它確認交付的那張有跑過檢查與對照圖
+export const sha16File = (f) => createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16);
+// 像素雜湊(和 stems.mjs pixelHash 同一個算法):重新編碼過的同一張圖也相同,只看畫的內容
+export const pixelSha16File = (f) => { const im = decodePng(readFileSync(f)); return createHash('sha256').update(`${im.width}x${im.height}\n`).update(im.data).digest('hex').slice(0, 16); };
+// 以 id + 檢查的 sheet 雜湊為鍵:同一個 anim 檢查多個候選時,後面的不會蓋掉前面那張的記錄
+export function recordQuality(file, id, sheet_sha, fields) {
+  if (!/^[a-z0-9]+(\.[a-z0-9-]+)+$/.test(String(id ?? ''))) die('--record 要搭配 --id <anim id>(例如 anim.high1-win)');
+  const abs = resolve(file), dir = dirname(abs);
+  if (basename(abs) !== 'quality.json' || !/-(anim|assets)(-\d+)?$/.test(basename(dir)) || basename(dirname(dir)) !== 'out') die('--record 只接受 out/<名稱>-anim(-N)/quality.json 或 out/<名稱>-assets(-N)/quality.json(通常在 art/ 下;restyle.mjs anims 只讀這些目錄)');
+  let q = { version: 1, items: {} }; if (existsSync(file)) { try { q = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { die(`${file} 壞了:${e.message}`); } }
+  if (!q || typeof q.items !== 'object' || Array.isArray(q.items)) die(`${file} 格式不對(要有 items 物件)`);
+  const key = `${id}@${sheet_sha}`;
+  q.items[key] = { ...(q.items[key] ?? {}), id, sheet_sha, ...fields, at: new Date().toISOString() };
+  mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify(q, null, 1) + '\n');
+}
+// 對照圖:原 symbol | 每一格,顯示大小、深色底
+export function compareStrip(ref, img, { width: W, height: H, frames, columns, density = 1 }) {
+  const cols = columns ?? sheetLayout(frames, W).columns, dw = Math.max(8, Math.round(W / density)), dh = Math.max(8, Math.round(H / density)), gap = 8;
+  const cells = [ref.width === W && ref.height === H ? ref : warp(ref, 0, 0, ref.width, ref.height, W, H)];
+  for (let i = 0; i < frames; i++) { const c = blank(W, H), x0 = (i % cols) * W, y0 = Math.floor(i / cols) * H; for (let y = 0; y < H; y++) img.data.copy(c.data, y * W * 4, ((y0 + y) * img.width + x0) * 4, ((y0 + y) * img.width + x0 + W) * 4); cells.push(c); }
+  const out = { width: gap + cells.length * (dw + gap), height: dh + 2 * gap, data: Buffer.alloc(0) }; out.data = Buffer.alloc(out.width * out.height * 4);
+  for (let i = 0; i < out.width * out.height; i++) { out.data[i * 4] = DARK[0]; out.data[i * 4 + 1] = DARK[1]; out.data[i * 4 + 2] = DARK[2]; out.data[i * 4 + 3] = 255; }
+  cells.forEach((c, k) => {
+    const s = warp(c, 0, 0, W, H, dw, dh), ox = gap + k * (dw + gap);
+    for (let y = 0; y < dh; y++) for (let x = 0; x < dw; x++) { const so = (y * dw + x) * 4, o = ((gap + y) * out.width + ox + x) * 4, a = s.data[so + 3] / 255; for (let q = 0; q < 3; q++) out.data[o + q] = Math.round(s.data[so + q] * a + DARK[q] * (1 - a)); }
+    if (k === 1) for (let y = 0; y < out.height; y++) { const o = (y * out.width + ox - gap / 2) * 4; out.data[o] = 255; out.data[o + 1] = 0; out.data[o + 2] = 255; } // 原圖和第 1 格之間畫一條洋紅分隔線
+  });
+  return out;
+}
+
 // ---------- CLI ----------
 // skill 目錄常是連結:argv[1] 保留連結路徑、import.meta.url 是實際路徑,要比 realpath
 const isMain = (() => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
@@ -531,7 +792,19 @@ if (isMain) {
       const img = load(pos[0] ?? die('用法:check <png> --width W --height H'));
       const frames = flags.frames != null ? int('frames') : 1;
       if (frames > 8) die('frames 最多 8');
-      const { errs, info } = checkImage(img, { width: int('width'), height: int('height'), frames, columns: flags.columns != null ? int('columns') : undefined, opaque: !!flags.opaque, tileable: !!flags.tileable, character: !!flags.character, fullBleed: !!flags['full-bleed'], allowWhiteEdge: !!flags['allow-white-edge'] });
+      const opts = { width: int('width'), height: int('height'), frames, columns: flags.columns != null ? int('columns') : undefined };
+      const { errs, info } = checkImage(img, { ...opts, opaque: !!flags.opaque, tileable: !!flags.tileable, character: !!flags.character, fullBleed: !!flags['full-bleed'], allowWhiteEdge: !!flags['allow-white-edge'] });
+      // --ref <原 symbol>:每格和原圖比銳利度(--density 給了就以顯示大小比)與輪廓外異色雜邊
+      if ((flags.density != null) !== (flags.ref != null)) die('--ref 與 --density 要一起給(以顯示大小比較)');
+      if (flags.ref != null && errs.every(e => !e.startsWith('尺寸'))) {
+        const r = compareToRef(img, load(flags.ref), { ...opts, density: Number(flags.density) });
+        errs.push(...r.errs); r.info.forEach((x, k) => { if (info[k]) { const { frame, ...m } = x; Object.assign(info[k], m); } });
+      }
+      if (flags.record != null) {
+        if (flags.ref == null) die('--record 只和 --ref 一起用');
+        const fr = info.filter(x => x.sharpness != null);
+        recordQuality(flags.record, flags.id, pixelSha16File(pos[0]), { check_ref: errs.length ? 'fail' : 'pass', symbol_sha: pixelSha16File(flags.ref), frames, columns: opts.columns ?? (frames > 1 ? sheetLayout(frames, opts.width).columns : 1), density: Number(flags.density), first_1x: fr[0]?.sharpness_1x ?? null, sharp_min: fr.length ? Math.min(...fr.map(x => x.sharpness)) : null, fringe_max: fr.length ? Math.max(...fr.map(x => x.fringe)) : null, block_min: fr.length ? Math.min(...fr.map(x => x.block)) : null });
+      }
       console.log(JSON.stringify({ ok: errs.length === 0, errors: errs, frames: info }));
       process.exit(errs.length ? 1 : 0);
     } else if (cmd === 'clean') {
@@ -568,7 +841,36 @@ if (isMain) {
       const { preview, ...rest } = r;
       console.log(JSON.stringify({ ...rest, preview: out }));
       process.exit(r.ok ? 0 : 1);
-    } else die('用法:sprite.mjs info | density | fit | cover | check | clean | headshot | slices(見檔頭)');
+    } else if (cmd === 'anim-ref') {
+      const out = flags.out ?? die('缺 --out');
+      const r = animRef(load(pos[0] ?? die('用法:anim-ref <symbol.png> --out <ref.png> --width 480 --height 480 [--key auto|green|magenta|white]')), int('width'), int('height'), flags.key ?? 'auto');
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(out, encodePng(r.image));
+      console.log(JSON.stringify({ file: out, width: r.image.width, height: r.image.height, key: r.key, background: `#${KEYS[r.key].map(v => v.toString(16).padStart(2, '0')).join('')}`, placement: r.placement }));
+    } else if (cmd === 'hybrid') {
+      const out = flags.out ?? die('缺 --out <sheet.png>');
+      if (pos.length < 2 || pos.length > 8) die('用法:hybrid <影片格>... --symbol <1x symbol.png> --out <sheet.png> --width W --height H [--frames-dir <目錄>](2–8 格,依播放順序列出)');
+      const r = hybrid(load(flags.symbol ?? die('缺 --symbol <anim-ref 用的那張 1x 透明 symbol>')), pos.map(load), int('width'), int('height'));
+      const W = int('width'), H = int('height'), { columns, rows } = sheetLayout(r.frames.length, W);
+      if (rows * H > 2048 || columns * W > 2048) die(`sheet ${columns * W}×${rows * H} 超過 2048:用 sprite.mjs density --frames ${r.frames.length} 算出的 1x 尺寸`);
+      const sheet = blank(W * columns, H * rows); r.frames.forEach((f, i) => blit(sheet, f, (i % columns) * W, Math.floor(i / columns) * H));
+      mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, encodePng(sheet));
+      if (flags['frames-dir']) { mkdirSync(flags['frames-dir'], { recursive: true }); r.frames.forEach((f, i) => writeFileSync(`${flags['frames-dir']}/frame-${i + 1}.png`, encodePng(f))); }
+      const still = Math.max(...r.motion) < 0.005;
+      console.log(JSON.stringify({ ok: !still, file: out, width: sheet.width, height: sheet.height, frames: r.frames.length, columns, rows, key: r.key, motion: r.motion, align: r.align, ...(still ? { errors: ['每一格和第 1 格幾乎一樣(會動的範圍 < 0.5%):影片沒有動作,改提示詞或換 seed 重跑'] } : {}) }));
+      process.exit(still ? 1 : 0);
+    } else if (cmd === 'compare') {
+      const out = flags.out ?? die('缺 --out');
+      if (pos.length !== 2) die('用法:compare <原 symbol.png> <sheet.png> --frames N --width W --height H [--columns C] --density d --out <對照.png>');
+      const dens = Number(flags.density ?? die('缺 --density(對照圖要縮到顯示大小)')); if (!(dens > 0 && dens <= 2)) die('--density 要在 0–2');
+      const frames = int('frames'); if (frames > 8) die('frames 最多 8');
+      const W = int('width'), H = int('height'), cols = flags.columns != null ? int('columns') : sheetLayout(frames, W).columns, sheetImg = load(pos[1]);
+      if (sheetImg.width !== W * cols || sheetImg.height !== H * Math.ceil(frames / cols)) die(`sheet 尺寸 ${sheetImg.width}×${sheetImg.height} 和 --frames ${frames} --columns ${cols} --width ${W} --height ${H} 不符(應為 ${W * cols}×${H * Math.ceil(frames / cols)});不寫記錄`);
+      const r = compareStrip(load(pos[0]), sheetImg, { width: W, height: H, frames, columns: cols, density: dens });
+      mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, encodePng(r));
+      if (flags.record != null) { const sh = pixelSha16File(pos[1]); recordQuality(flags.record, flags.id, sh, { compare: relative(dirname(flags.record), out).split('\\').join('/'), compare_sheet_sha: sh, compare_frames: frames, compare_columns: cols, compare_density: dens }); }
+      console.log(JSON.stringify({ file: out, width: r.width, height: r.height }));
+    } else die('用法:sprite.mjs info | density | fit | cover | check | clean | headshot | slices | anim-ref | hybrid | compare(見檔頭)');
   } catch (e) {
     console.error(`錯誤:${e instanceof Fail ? e.message : e?.stack || e}`);
     process.exit(e instanceof Fail ? e.code : 2);

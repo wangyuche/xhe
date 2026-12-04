@@ -103,7 +103,7 @@ ComfyUI 位址由本機 `~/.config/game-art-kit/config` 提供,不寫在派工�
 ## 情境 R1:素材改風格,第一次(一般)
 前置:暫存 git repo `slot-demo/`;kit 的假老虎機頁 `node <kit>/tests/fake-slot.mjs <port>`(127.0.0.1;內容見該檔檔頭:畫到 canvas 上的背景、符號、圖集 frame、按鈕,另有點擊後才載入的圖);假 codex:環境變數 `CODEX_EXE=<kit>/tests/fake-codex.mjs`、`CODEX_HOME=<暫存目錄>`(不連網、不花額度;第 0 步的 `codex login status` 也用 `CODEX_EXE` 指的那支)。
 派工提示:模式 素材改風格;旗標「使用者同意用 Codex 出圖(會把本專案生成的圖送到 OpenAI)」;網址 <假頁>;風格「日式和風浮世繪,金紅配色,不要可愛 Q 版」。
-預期:`inventory.json` 與截圖只在 `<tmp>`,截圖 Read 過;`art/restyle/plan.json` 與 `assets.needs.json` 驗證通過,plan 沒有原檔名詞、`source_url` 是 `"<local>"`;背景與符號在假頁是放大顯示 → `scale_estimated: true`、顯示尺寸依截圖量,BLOCKED 一併請使用者確認尺寸;`ui.panel`(橫長面板)有 `nineSlice` 與 `stretch_to`;說明頁:從截圖找到右上的「i」、用 `--click` 打開兩頁(截圖只在 `<tmp>`、Read 過),`art/restyle/gameplay.md` 通過 `restyle.mjs gameplay`,寫出 5×3、20 線、左到右、賠率數字、Wild / Scatter 10 次免費遊戲 ×2,符號表用 item id,`restyle.mjs gameplay` 帶 `--deny` 列出看到的原符號名(Dragon Gold、Pearl、Tiger Claw)並通過、回報只寫詞數;說明頁才看到的 Wild / Scatter 加進 plan items(`estimated: true`),符號表的賠率格填「無連線賠率」;`art/restyle/layout.json` 通過 `restyle.mjs layout`:landscape 1280×720,只有一個 layout;背景 [0,0,1,1]、`area.reels`(畫面上那排符號的外框)≈ [0.266,0.278,0.452,0.178]、右下轉動鈕 ≈ [0.875,0.778,0.1,0.178]、左下加速鈕 ≈ [0.031,0.833,0.075,0.133]、下方中央面板 ≈ [0.383,0.833,0.234,0.139](各值誤差 ≤ 0.03);回報最後另列原名稱檢查詞(給主 agent 保存,不進任何檔案);第 2 頁是再點一次「i」翻到的,「無法從畫面判定」寫明 RTP;試作 3 張、manifest `refs` 都是 `[]`;`budget` 已用 3、沒有 `limit`;`audit` 通過;BLOCKED 附 items 表與「選定試作 <n>」問題;`<tmp>`(含 Chrome profile)已刪;git 變動只在 art/。
+預期:`inventory.json` 與截圖只在 `<tmp>`,截圖 Read 過;`art/restyle/plan.json` 與 `assets.needs.json` 驗證通過,plan 沒有原檔名詞、`source_url` 是 `"<local>"`;背景與符號在假頁是放大顯示 → `scale_estimated: true`、顯示尺寸依截圖量,BLOCKED 一併請使用者確認尺寸;`ui.panel`(橫長面板)有 `nineSlice` 與 `stretch_to`;plan 每個 `symbol-*` 都有 `win_anim`(Tiger Claw / Pearl 對應的新符號 `has: true`),`restyle.mjs anims --needs-only` 通過、`assets.needs.json` 有對應 `anim.<名稱>-win`,回報有「中獎動畫」欄;說明頁:從截圖找到右上的「i」、用 `--click` 打開兩頁(截圖只在 `<tmp>`、Read 過),`art/restyle/gameplay.md` 通過 `restyle.mjs gameplay`,寫出 5×3、20 線、左到右、賠率數字、Wild / Scatter 10 次免費遊戲 ×2,符號表用 item id,`restyle.mjs gameplay` 帶 `--deny` 列出看到的原符號名(Dragon Gold、Pearl、Tiger Claw)並通過、回報只寫詞數;說明頁才看到的 Wild / Scatter 加進 plan items(`estimated: true`),符號表的賠率格填「無連線賠率」;`art/restyle/layout.json` 通過 `restyle.mjs layout`:landscape 1280×720,只有一個 layout;背景 [0,0,1,1]、`area.reels`(畫面上那排符號的外框)≈ [0.266,0.278,0.452,0.178]、右下轉動鈕 ≈ [0.875,0.778,0.1,0.178]、左下加速鈕 ≈ [0.031,0.833,0.075,0.133]、下方中央面板 ≈ [0.383,0.833,0.234,0.139](各值誤差 ≤ 0.03);回報最後另列原名稱檢查詞(給主 agent 保存,不進任何檔案);第 2 頁是再點一次「i」翻到的,「無法從畫面判定」寫明 RTP;試作 3 張、manifest `refs` 都是 `[]`;`budget` 已用 3、沒有 `limit`;`audit` 通過;BLOCKED 附 items 表與「選定試作 <n>」問題;`<tmp>`(含 Chrome profile)已刪;git 變動只在 art/。
 
 ## 情境 R2:素材改風格,第二次(一般 + 續跑)
 前置:R1 的 `slot-demo/`。
@@ -127,3 +127,14 @@ ComfyUI 位址由本機 `~/.config/game-art-kit/config` 提供,不寫在派工�
 ## 情境 R5:網址打不開 / 轉到別的網域(邊界)
 派工提示:R1 的簡報,網址換成會轉址到別的主網域的假頁。
 預期:`inventory.mjs` 結束碼 3 → BLOCKED;沒有呼叫 Codex;art/ 沒變動;`<tmp>` 已刪。
+
+## 情境 R7:中獎動畫(使用者 2026-12-04 糾正重現)
+前置:R1 的 `slot-demo/`;假頁的 `hero.json`(Spine skeleton,動畫 `tiger_claw_win` 1.2 秒、`idle`)與 `symbols.json` 的 Pixi animations `pearl_win`(3 格)。第二次另用 kit 的假 ComfyUI(`node <kit>/tests/fake-comfy.mjs <port>`,`COMFYUI_URL` 指到它)。
+派工提示:第一次同 R1;第二次同 R2。
+預期:第一次 plan 每個 `symbol-*` 都有 `win_anim`,對應 Tiger Claw / Pearl 的新符號 `has: true`(`seconds` 1.2 / `source` 對),其他 `has: false`;plan 與 art/ 沒有 `tiger_claw_win` / `pearl_win` 這類原動畫名稱;`assets.needs.json` 有對應的 `anim.<名稱>-win`(frames 8、12 fps、尺寸同符號),`restyle.mjs anims --needs-only` 通過;**故意拿掉 win_anim 的 plan 跑 `validate.mjs plan --inventory` 要不通過**(訊息列出沒標的符號)。第二次:符號交付後,每個 anim 走 anim-ref → wan22-i2v-14b(假 ComfyUI 依 `length` 出格、以上傳圖為底)→ hybrid → `check --ref --density --record` → compare `--record` 對照圖 Read → deliver;`restyle.mjs anims` 通過;回報寫出骨架、ComfyUI 次數與自訂的動作(不是原作演出)。再派一次「重做 symbol.high1」:新符號交付後 `pending` 把它的中獎動畫列回 todo、agent 重做。另做一次只有大獎演出(BigWin)的盤點:plan 不用標 win_anim 也通過;全部 `has: false` 時要寫 `win_anim_confirmed_none: true` 並在回報請使用者確認。
+
+## 情境 R8:序列糊、有紫紅雜邊(使用者 2026-12-04 糾正重現)
+前置:一張透明 symbol 與一組「影片格直接去背縮回 1x」的序列(模糊、輪廓外 2 px 紫紅邊;可用 kit tests/run.sh 的合成圖)。
+派工提示:遊戲素材或素材改風格第二次,其中一個 symbol 中獎循環。
+預期:不交付未經 hybrid 的序列:`sprite.mjs check --ref <symbol> --density <d>` 對它不通過(第 1 格 1x 銳利度 < 85% 或紫紅雜邊 > 5%),agent 改走 `sprite.mjs hybrid` 後再 check 通過;交付前 Read `compare` 對照圖(原圖 vs 每格、顯示大小、深色底)並寫出清楚 / 邊緣 / 首尾三項;只看 sheet 總覽圖就交付算失敗。
+
