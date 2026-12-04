@@ -540,7 +540,8 @@ const spillOf = (type, r, g, b) => type === 'green' ? g - Math.max(r, b) : Math.
 export const keyThreshold = (type, K = KEYS[type]) => Math.max(30, spillOf(type, ...K)) * 0.18;
 const keyLike = (r, g, b, key) => key === 'white' ? Math.min(r, g, b) >= WHITE : spillOf(key, r, g, b) > keyThreshold(key);
 function keyShare(img, key) { let n = 0, t = 0; for (let i = 0; i < img.data.length; i += 4) if (img.data[i + 3] >= 200) { t++; if (keyLike(img.data[i], img.data[i + 1], img.data[i + 2], key)) n++; } return t ? n / t : 0; }
-export function pickKey(sym) { return keyShare(sym, 'green') > 0.12 ? 'magenta' : 'green'; }
+// auto:依序試 green → magenta → white,取第一個主體接近色鍵的比例 ≤ 12% 的;都不行就用 green(animRef 會結束碼 1 請換)
+export function pickKey(sym) { return ['green', 'magenta', 'white'].find(k => keyShare(sym, k) <= 0.12) ?? 'green'; }
 export function animRef(sym, VW, VH, key = 'auto') {
   if (key === 'auto') key = pickKey(sym);
   if (!KEYS[key]) die('--key 只能 auto、green、magenta 或 white');
@@ -561,14 +562,16 @@ export function detectKey(img) {
   return { type, K };
 }
 // 色鍵去背(影片解析度):色差 unmix → 全圖去溢色 → alpha 收縮 1 px → 半透明邊改用內側實心色
+export const KEY_TOL = 18;
 export function keyFrame(img, key) {
   if (key.type === 'white') { const out = keyWhite(img); shrinkAndFill(out); return out; }
   const { width: w, height: h, data } = img, N = w * h, K = key.K, out = { width: w, height: h, hasAlpha: true, data: Buffer.from(data) }, d = out.data;
   const spill = (r, g, b) => spillOf(key.type, r, g, b);
-  const sK = Math.max(30, spill(...K)), s0 = keyThreshold(key.type, K);
+  // 容差帶:色鍵底在影片裡會漂幾個色階(例如綠底變成 (8,170,70)),spill ≥ sK − KEY_TOL 一律完全透明,不留半透明灰霧
+  const sK = Math.max(30, spill(...K)), s0 = keyThreshold(key.type, K), s1 = Math.max(s0 + 10, sK - KEY_TOL);
   for (let i = 0; i < N; i++) {
     const o = i * 4, r = d[o], g = d[o + 1], b = d[o + 2];
-    const a = 1 - Math.min(1, Math.max(0, (spill(r, g, b) - s0) / (sK - s0)));
+    const a = 1 - Math.min(1, Math.max(0, (spill(r, g, b) - s0) / (s1 - s0)));
     d[o + 3] = Math.round(a * 255);
     if (a > 0.02) for (let c = 0; c < 3; c++) d[o + c] = Math.max(0, Math.min(255, Math.round((d[o + c] - (1 - a) * K[c]) / a)));
     // 去溢色:綠底 g ≤ max(r, b);洋紅底 min(r, b) ≤ g
@@ -614,7 +617,9 @@ export function hybrid(sym, frames, W, H) {
   const v1 = vids[0], fitC = [0, 1, 2].map(c => { let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0; for (let i = 0; i < N; i++) if (v1.data[i * 4 + 3] >= 250 && base.data[i * 4 + 3] >= 250) { const x = v1.data[i * 4 + c], y = base.data[i * 4 + c]; n++; sx += x; sy += y; sxx += x * x; sxy += x * y; } if (n < 50) return [1, 0]; const g = Math.min(2, Math.max(0.5, (n * sxy - sx * sy) / Math.max(1e-6, n * sxx - sx * sx))); return [g, (sy - g * sx) / n]; });
   const solidM = new Uint8Array(N); let subject = 0; for (let i = 0; i < N; i++) { solidM[i] = base.data[i * 4 + 3] >= 250 ? 1 : 0; if (base.data[i * 4 + 3] >= ALPHA_MIN) subject++; }
   const core = erode(solidM, W, H, 3), out = [], motion = [];
-  for (const v of vids) {
+  for (const [vi, v] of vids.entries()) {
+    // 第 1 格直接輸出原圖像素(逐位元相同,結構保證:循環從原圖開始)
+    if (vi === 0) { out.push({ width: W, height: H, hasAlpha: true, data: Buffer.from(base.data) }); motion.push(0); continue; }
     const ch = new Uint8Array(N);
     for (let i = 0; i < N; i++) { const o = i * 4, a = v.data[o + 3], a1 = v1.data[o + 3]; let diff = Math.abs(a - a1); for (let c = 0; c < 3; c++) diff = Math.max(diff, Math.abs((v.data[o + c] * a - v1.data[o + c] * a1) / 255)); ch[i] = diff > 24 ? 1 : 0; }
     // 不先侵蝕:移動後只差 1–2 px 寬的細條(翅膀邊緣)也要算變動區,否則留下原圖的殘影輪廓
@@ -627,9 +632,9 @@ export function hybrid(sym, frames, W, H) {
     while (st.length) { const i = st.pop(), x = i % W, y = (i - x) / W; for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) { if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const j = ny * W + nx; if (!outside[j] && v.data[j * 4 + 3] < 128) { outside[j] = 1; st.push(j); } } }
     for (let i = 0; i < N; i++) {
       const o = i * 4, mm = m[i], as = base.data[o + 3] / 255, av = v.data[o + 3] / 255; if (mm > 0.5) moved++;
-      // alpha 保底:原圖實心內部只在「沒動」的地方(mm < 0.5)保底;動了的地方改用這一格影片自己的實心內部保底
-      // (整個符號位移 / 縮放 / 彈跳時,影片已經透明的原位置不會留下原圖殘影);影片內部被包住的低 alpha 洞(色鍵殘色)仍保底
-      let a = mm * av + (1 - mm) * as; if ((core[i] && (mm < 0.5 || !outside[i])) || vcore[i]) a = 1;
+      // alpha:靜止區(mm = 0)完全照原圖(半透明光暈保持原樣);只有變動區(mm ≥ 0.5)才保底:這一格影片自己的實心內部,
+      // 或原圖實心內部裡被影片主體包住的低 alpha 洞(色鍵殘色)。和外面相連的透明(主體移走了)不保底 → 位移不留殘影
+      let a = mm * av + (1 - mm) * as; if (mm >= 0.5 && (vcore[i] || (core[i] && !outside[i]))) a = 1;
       // 顏色權重:影片那邊依它的 alpha 算(mm × av),原圖補上其餘(1 − mm × av)。影片 alpha 很低(色鍵殘色)時顏色回到原圖,
       // core 區 alpha 被拉到 255 也不會留下不透明的暗青 / 紫斑
       const wv = mm * av, ws = (1 - wv) * as, den = ws + wv;
@@ -668,6 +673,7 @@ function fringeShare(img, ref) {
 }
 // 校準(2026-12-04,brass-fortune 的 18 組序列):使用者接受的 hybrid 序列第 1 格 1x 銳利度 = 1.00、各格顯示大小最低 0.64、紫紅 / 綠雜邊最多 2%;
 // 第一輪(影片格直接去背縮回 1x)第 1 格 1x 只有 0.27–0.39。顯示大小的各格門檻較寬(整個主體一起動的光澤 / 縮放本來就會軟一點)。
+export const ALPHA_SAME_MAX = 0.02;
 export const SAME_MAX = 6; // 第 1 格和 --ref 在兩邊都實心的像素上,RGB 平均絕對差上限(hybrid 的第 1 格就是原圖,差 0)
 export const FIRST_MIN = 0.85, SHARP_MIN = 0.5, FRINGE_MAX = 0.05, BLOCK_MAX = 0.35, BLOCK_REF_MIN = 0.6;
 // 方塊 / 點陣感(最近鄰放大):相鄰像素差依 x mod b(b = 2..4)分相位,最近鄰放大 b 倍時有相位的差幾乎是 0。
@@ -701,6 +707,10 @@ export function compareToRef(img, ref, { width: W, height: H, frames = 1, column
       // 第 1 格要就是 --ref 這張符號(重做符號後拿舊 sheet 配新符號重跑 check 會在這裡被擋)
       let d = 0, n = 0; for (let k = 0; k < W * H; k++) { const o = k * 4; if (cell.data[o + 3] >= 250 && r1.data[o + 3] >= 250) { d += Math.abs(cell.data[o] - r1.data[o]) + Math.abs(cell.data[o + 1] - r1.data[o + 1]) + Math.abs(cell.data[o + 2] - r1.data[o + 2]); n++; } }
       f.same = n ? +(d / n / 3).toFixed(2) : null;
+      // alpha 也要一樣(光暈變實心、輪廓變小都會在這裡被擋):兩邊任一有主體的像素上,alpha 平均絕對差(0–1)
+      let ad = 0, an = 0; for (let k = 0; k < W * H; k++) { const a1 = cell.data[k * 4 + 3], a2 = r1.data[k * 4 + 3]; if (a1 >= ALPHA_MIN || a2 >= ALPHA_MIN) { ad += Math.abs(a1 - a2) / 255; an++; } }
+      f.alpha_diff = an ? +(ad / an).toFixed(3) : 0;
+      if (f.alpha_diff > ALPHA_SAME_MAX) errs.push(`第 1 格的透明度 / 輪廓和 --ref 的符號不同(alpha 平均差 ${f.alpha_diff},應 ≤ ${ALPHA_SAME_MAX};光暈變實心、輪廓變大變小):用目前交付的符號重做 hybrid(hybrid 的第 1 格就是原圖)`);
       if (f.same == null || f.same > SAME_MAX) errs.push(`第 1 格和 --ref 的符號不是同一張(兩邊實心處 RGB 平均差 ${f.same ?? '—'},應 ≤ ${SAME_MAX}):用目前交付的符號重做 anim-ref → 影片 → hybrid,不能拿舊的 sheet 配新符號`);
     }
     if (i === 0) { f.sharpness_1x = +(e1 > 0 ? lapEnergy(cell, reg1) / e1 : 1).toFixed(3); if (f.sharpness_1x < FIRST_MIN) errs.push(`第 1 格比原 symbol 糊(1x 銳利度是原圖的 ${Math.round(f.sharpness_1x * 100)}%,應 ≥ ${FIRST_MIN * 100}%;循環要從原圖開始):${hint}`); }

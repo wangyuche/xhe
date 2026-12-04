@@ -125,8 +125,9 @@ export function frameSequences(atlas) {
   for (const f of atlas?.frames ?? []) {
     let prefix, n;
     if (Number.isInteger(f.index) && f.index >= 0) { prefix = String(f.name); n = f.index; }
-    else { const m = /^(.*?)[-_. ]?(\d{1,4})(\.[a-z0-9]+)?$/i.exec(String(f.name)); if (!m || !m[1]) continue; prefix = m[1]; n = Number(m[2]); }
-    if (!groups.has(prefix)) groups.set(prefix, []); groups.get(prefix).push({ n, w: f.width, h: f.height });
+    else { const m = /^(.*?)[-_. ]?(\d+)(\.[a-z0-9]+)?$/i.exec(String(f.name)); if (!m || !m[1]) continue; prefix = m[1]; n = Number(m[2]); }
+    // 同一圖集用不同 query 重複載入、或多頁合併時同一張 frame 會出現兩次:(前綴, 編號) 去重
+    if (!groups.has(prefix)) groups.set(prefix, []); const g = groups.get(prefix); if (!g.some(x => x.n === n)) g.push({ n, w: f.width, h: f.height });
   }
   const isSeq = (prefix, fs) => {
     const w = words(prefix);

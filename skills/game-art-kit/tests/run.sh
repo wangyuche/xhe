@@ -772,6 +772,8 @@ o="$(node --input-type=module -e "const { frameSequences } = await import('$K/sc
 [ "$o" = '{"kind":"sequence","url":"u","animations":[{"name":"coin_win","frames":4,"win_like":true},{"name":"coin_flip","frames":4,"win_like":false}]}' ] && ok "stems frameSequences:同名 + 連號 ≥ 4 張且尺寸一樣才算序列;symbol_01..03、high1..4、L1..L5、win_line_01..20、跳號、尺寸不一的都不算" || bad "frameSequences" "$o"
 o="$(node --input-type=module -e "const { frameSequences, atlasSequences } = await import('$K/scripts/stems.mjs'); const f = (name, extra = {}) => ({ name, width: 40, height: 40, ...extra }); const a = frameSequences({ url: 'u', frames: [0,1,2,3].map(i => f('coin', { index: i })) }); const b = atlasSequences([{ url: 'm', frames: [f('gem_win_01'), f('gem_win_02')] }, { url: 'm', frames: [f('gem_win_03'), f('gem_win_04')] }]); console.log(JSON.stringify([a.animations, b.map(x => x.animations)]))")"
 [ "$o" = '[[{"name":"coin","frames":4,"win_like":false}],[[{"name":"gem_win","frames":4,"win_like":true}]]]' ] && ok "序列偵測:Spine atlas 同名 region + index 當序列;TexturePacker multipack 同一圖集 JSON 的各頁先合併再判斷" || bad "序列 index / multipack" "$o"
+o="$(node --input-type=module -e "const { frameSequences, atlasSequences } = await import('$K/scripts/stems.mjs'); const f = (name) => ({ name, width: 40, height: 40 }); const pg = [1,2,3,4].map(n => f('gem_win_0' + n)); const a = atlasSequences([{ url: 'm', frames: pg }, { url: 'm', frames: pg }]); const b = frameSequences({ url: 'u', frames: [10001,10002,10003,10004].map(n => f('spark_' + n)) }); console.log(JSON.stringify([a.map(x => x.animations), b.animations]))")"
+[ "$o" = '[[[{"name":"gem_win","frames":4,"win_like":true}]],[{"name":"spark","frames":4,"win_like":false}]]' ] && ok "序列偵測:同一圖集重複載入(同名 frame 出現兩次)以 (前綴, 編號) 去重仍是 4 格;尾數取完整數字(spark_10001..10004)" || bad "序列去重 / 長尾數" "$o"
 o="$(node --input-type=module -e "const { animationsFrom } = await import('$K/scripts/stems.mjs'); console.log(JSON.stringify([animationsFrom({ animations: { a_win: ['x', 'y'] } }, 'u'), animationsFrom({ frames: {}, animations: { a_win: [1, 2] } }, 'u'), animationsFrom({ meta: {}, animations: { a_win: ['x', 'y'] } }, 'u')?.animations.length]))")"
 [ "$o" = '[null,null,1]' ] && ok "stems animationsFrom:Pixi 分支要有 frames / meta 且 animations 是字串陣列(一般設定 JSON 的 animations 不算)" || bad "animationsFrom Pixi" "$o"
 node -e 'const fs=require("fs");fs.writeFileSync(process.argv[1],JSON.stringify({url:"http://127.0.0.1/x/",images:[],atlases:[],animations:[{kind:"spine",url:"http://127.0.0.1/x/a.json",animations:[{name:"highlight_appear",seconds:1,win_like:true},{name:"glow_loop",seconds:1,win_like:false},{name:"hit_land",seconds:1,win_like:true},{name:"intro_idle",seconds:1,win_like:false},{name:"tiger_hit",seconds:1,win_like:true}]}]}))' "$RW/inv-verbs.json"
@@ -1135,6 +1137,30 @@ console.log(JSON.stringify({ bottom: A(60, 96), moved: A(60, 86), top: A(60, 14)
 JS
 )" "$K" "$HY" > "$HY/shift.json"
 [ "$(jq_ 'j.bottom<30&&j.moved===255' < "$HY/shift.json")" = true ] && ok "sprite hybrid:整個符號上移 10 px → 原下緣處輸出透明(原圖實心內部只在沒動的地方保底,不留殘影)" || bad "hybrid 位移殘影" "$(cat "$HY/shift.json")"
+node --input-type=module -e "$(cat <<'JS'
+const [K, D] = process.argv.slice(1);
+const S = await import(K + '/scripts/sprite.mjs'); const fs = await import('node:fs');
+// 原圖有 70% alpha 的光暈環(半徑 42–48);影片只有圓盤中心一個亮點在動 → 第 1 格逐位元等於原圖、第 2 格的光暈(靜止區)仍是 70%
+const W = 120, sym = S.blank(W, W);
+for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const r = Math.hypot(x - 59.5, y - 59.5), o = (y * W + x) * 4; if (r <= 38) sym.data.set([235, 150, 40, 255], o); else if (r <= 42) sym.data.set([60, 30, 10, 255], o); else if (r <= 48) sym.data.set([255, 230, 120, 179], o); }
+sym.hasAlpha = true; fs.writeFileSync(D + '/glow.png', S.encodePng(sym));
+const ref = S.animRef(sym, 480, 480, 'green').image, p = S.refPlacement(sym, 480, 480), f2 = { width: 480, height: 480, data: Buffer.from(ref.data) }, cx = p.ox + 60 * p.k, cy = p.oy + 60 * p.k;
+for (let y = 0; y < 480; y++) for (let x = 0; x < 480; x++) if (Math.hypot(x - cx, y - cy) < 30) f2.data.set([255, 255, 200, 255], (y * 480 + x) * 4);
+const r = S.hybrid(sym, [ref, f2, ref], W, W), halo = (60 * W + 60 + 45) * 4;
+// 交付前 check --ref 用的 sheet:第 1 格光暈被改成實心;另一張的第 1 格輪廓縮小(半徑 34 的新符號)
+const solid = S.blank(W * 2, W), small = S.blank(W * 2, W);
+for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const o = (y * W + x) * 4, s2 = (y * W * 2 + x) * 4; sym.data.copy(solid.data, s2, o, o + 4); if (solid.data[s2 + 3] === 179) solid.data[s2 + 3] = 255; sym.data.copy(solid.data, s2 + W * 4, o, o + 4); const rr = Math.hypot(x - 59.5, y - 59.5); if (rr <= 34) small.data.set([235, 150, 40, 255], s2); sym.data.copy(small.data, s2 + W * 4, o, o + 4); }
+solid.hasAlpha = small.hasAlpha = true; fs.writeFileSync(D + '/glow-solid.png', S.encodePng(solid)); fs.writeFileSync(D + '/glow-small.png', S.encodePng(small));
+console.log(JSON.stringify({ first: Buffer.compare(r.frames[0].data, sym.data) === 0, halo1: r.frames[1].data[halo + 3], halo2: r.frames[2].data[halo + 3] }));
+JS
+)" "$K" "$HY" > "$HY/glow.json"
+o="$(S check "$HY/glow-solid.png" --width 120 --height 120 --frames 2 --columns 2 --ref "$HY/glow.png" --density 2)"; rc=$?; o2="$(S check "$HY/glow-small.png" --width 120 --height 120 --frames 2 --columns 2 --ref "$HY/glow.png" --density 2)"; rc2=$?
+[ "$(jq_ 'j.first&&j.halo1===179&&j.halo2===179' < "$HY/glow.json")" = true ] && [ $rc -eq 1 ] && echo "$o" | grep -q '第 1 格的透明度 / 輪廓和 --ref 的符號不同' && [ $rc2 -eq 1 ] && echo "$o2" | grep -q '第 1 格的透明度 / 輪廓' \
+  && ok "hybrid 第 1 格逐位元等於原圖、靜止區的 70% 光暈保持 70%;check --ref 比第 1 格的 alpha:光暈變實心、輪廓較小的新符號都不通過" || bad "hybrid 光暈 / alpha 比對" "$(cat "$HY/glow.json") / rc=$rc $o / rc2=$rc2 $o2"
+o="$(node --input-type=module -e "const S = await import('$K/scripts/sprite.mjs'); const px = Buffer.alloc(49 * 4); for (let i = 0; i < 49; i++) px.set([8, 170, 70, 255], i * 4); const k = S.keyFrame({ width: 7, height: 7, data: px }, { type: 'green', K: S.KEYS.green }); const m = Buffer.alloc(49 * 4); for (let i = 0; i < 49; i++) m.set([248, 8, 250, 255], i * 4); const k2 = S.keyFrame({ width: 7, height: 7, data: m }, { type: 'magenta', K: S.KEYS.magenta }); console.log(k.data[24 * 4 + 3] + ',' + k2.data[24 * 4 + 3])")"
+[ "$o" = "0,0" ] && ok "keyFrame 容差帶:綠底漂成 (8,170,70)、洋紅底漂成 (248,8,250) 仍完全透明(不留半透明灰霧)" || bad "keyFrame 容差" "$o"
+node --input-type=module -e "const S = await import('$K/scripts/sprite.mjs'); const fs = await import('node:fs'); const im = S.blank(120, 120); for (let y = 0; y < 120; y++) for (let x = 0; x < 120; x++) if (Math.hypot(x - 59.5, y - 59.5) < 42) im.data.set(x < 60 ? [30, 200, 40, 255] : [220, 30, 220, 255], (y * 120 + x) * 4); im.hasAlpha = true; fs.writeFileSync('$HY/gm.png', S.encodePng(im));"
+o="$(S anim-ref "$HY/gm.png" --out "$HY/gm-ref.png" --width 480 --height 480)" && [ "$(echo "$o" | jq_ 'j.key')" = white ] && ok "anim-ref auto:主體一半綠一半洋紅 → 依序試 green → magenta → white,選 white" || bad "anim-ref auto white" "$o"
 o="$(S hybrid "$HY/sym.png" "$HY/sym.png" --symbol "$HY/sym.png" --out "$HY/x.png" --width 120 --height 120 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '不是白 / 綠 / 洋紅' && ok "sprite hybrid:影片格底色不是白 / 綠 / 洋紅(不是 anim-ref 的底)→ 結束碼 2" || bad "hybrid 底色" "$o"
 o="$(S check "$HY/hy.png" --width 120 --height 120 --frames 8 --columns 8 --ref "$HY/sym.png" 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '要一起給' && ok "sprite check:--ref 沒給 --density → 結束碼 2(以顯示大小比較)" || bad "check --ref 缺 density" "$o"
 o="$(S compare "$HY/sym.png" "$HY/hy.png" --frames 8 --width 120 --height 120 --columns 8 --density 2 --out "$HY/cmp.png")" && [ "$(C pngsize "$HY/cmp.png")" = '{"width":620,"height":76}' ] && ok "sprite compare:原圖 | 8 格,顯示大小(÷ density)、深色底對照圖" || bad "compare" "$o $(C pngsize "$HY/cmp.png")"
