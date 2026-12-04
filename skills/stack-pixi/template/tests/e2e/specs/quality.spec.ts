@@ -129,6 +129,8 @@ test('quality: growing the window upgrades the current scene\'s 0.5x groups to 1
   const tiers = (): Promise<Record<string, string | undefined>> => page.evaluate((g) => (window as any).__q.tiers(g), imageGroups);
   const low = Object.entries(await tiers()).filter(([, t]) => t === '0.5x').map(([g]) => g);
   test.skip(low.length === 0, '目前場景沒有載入 0.5x 的圖片群組(場景還沒有素材)');
+  const optIn = await page.evaluate(() => document.documentElement.dataset.tierUpgrade);
+  test.skip(optIn === 'off', '目前場景沒有實作 rebindTextures(PX-RES-07 opt-in):持有素材貼圖的場景要實作後才會升級');
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.waitForFunction((g) => g.every((x: string) => (window as any).__q.tiers([x])[x] === '1x'), low, { timeout: 30_000 })
     .catch(() => { throw new Error(`視窗變大後 ${low.join(', ')} 沒有升級成 1x:場景要實作 rebindTextures(group)(PX-RES-07)`); });

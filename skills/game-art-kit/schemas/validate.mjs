@@ -80,6 +80,14 @@ function semantic(kind, obj, root, errs) {
   list.forEach((a, i) => { try { semanticItem(kind, a, i, root, errs); } catch (e) { errs.push(`${kind}[${i}]: 格式錯誤,無法檢查(${e.message})`); } });
 }
 
+// stack-pixi build-assets 的 frames 打包(stack-pixi SKILL.md「frames 打包」;和 sprite.mjs packedFrames 同一套,這裡內嵌是因為
+// validate.mjs 會被複製到遊戲專案的 scripts/schemas/,不能 import kit 的 scripts/):FRAME_PAD 8、FRAME_ALIGN 16,有任一 columns 放得進就算可以
+function packedFits(count, fw, fh) {
+  const up = (n) => Math.ceil(n / 16) * 16, sx = up(fw + 16), sy = up(fh + 16);
+  for (let c = 1; c <= count; c++) if (c * sx <= 2048 && Math.ceil(count / c) * sy <= 2048) return true;
+  return false;
+}
+
 function semanticItem(kind, a, i, root, errs) {
   {
     const p = `${kind}[${i}](${a?.id})`;
@@ -95,6 +103,7 @@ function semanticItem(kind, a, i, root, errs) {
       const W = Math.floor(a.width * a.density + 1e-9), H = Math.round(a.height * +(W / a.width).toFixed(4)), n = a.frames?.count ?? 1;
       const cols = Math.max(1, Math.min(n, Math.floor(2048 / W))), rows = Math.ceil(n / cols);
       if (Math.max(W, H) > 2048 || H * rows > 2048) errs.push(`${p}: 顯示尺寸 × density 超過 2048(PX-RES-01);降低 density 或不指定(交給 sprite.mjs density 算)`);
+      else if (a.type === 'frames' && !packedFits(n, W, H)) errs.push(`${p}: frames 加 gutter 打包後超過 2048(stack-pixi build-assets 每格四邊 8 px、格距對齊 16;PX-RES-04 / 06);降低 density、減少格數,或不指定 density(交給 sprite.mjs density 算)`);
     }
     if (kind !== 'assets') return;
     const files = a.files ?? [];

@@ -54,6 +54,13 @@ describe('tier upgrade (PX-RES-07)', () => {
     releaseGroup('title');
     expect(groupTier('title')).toBeUndefined();
   });
+  it('asking for the tier the group is already at drops a stale prepared tier', async () => {
+    await acquireGroup('title', '0.5x');
+    expect(await prepareTier('title', '1x')).toBe(true);
+    expect(await prepareTier('title', '0.5x')).toBe(false);
+    expect(commitTier('title', () => { throw new Error('must not rebind'); })).toBe(false);
+    releaseGroup('title');
+  });
   it('a release cancels a prepared tier', async () => {
     await acquireGroup('play', '0.5x');
     expect(await prepareTier('play', '1x')).toBe(true);

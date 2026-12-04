@@ -38,6 +38,17 @@ tf "--check:budgets 未填時失敗" bash "$K/scripts/new-pixi.sh" --check "$P"
 repl "$P/docs/performance-budgets.md" __FCP__ 3000 __INTERACTIVE__ 15000 __TBT__ 1000 __SCENE__ 5000 __BOOT__ 400 __ROUNDS__ 5 __HEAP__ 50 __NODES__ 20 __LISTENERS__ 10 __OBJECTS__ 0 __FX_PARTICLES__ 150 __FX_CONCURRENT__ 5
 t  "--check:填好後通過" bash "$K/scripts/new-pixi.sh" --check "$P"
 printf '| interactive_ms | 1 |\n' >> "$P/docs/performance-budgets.md"   # 「最新實測」節的數字不可蓋掉門檻
+cp "$P/docs/performance-budgets.md" "$W/budgets.bak"; repl "$P/docs/performance-budgets.md" "| fx_particles_max | 150 |" "| fx_particles_max | __FX_PARTICLES__ |"
+tf "--check:只剩 __FX_PARTICLES__(內含底線的佔位)也抓得到" bash "$K/scripts/new-pixi.sh" --check "$P"
+cp "$W/budgets.bak" "$P/docs/performance-budgets.md"
+python3 - "$P/docs/performance-budgets.md" "$W/nofx.md" <<'PY2'
+import sys
+s = open(sys.argv[1]).read(); a = s.index("## 特效"); b = s.index("## 素材預算"); open(sys.argv[2], "w").write(s[:a] + s[b:])
+PY2
+cp "$W/nofx.md" "$P/docs/performance-budgets.md"; mv "$P/.stack-pixi.json" "$W/marker.bak"
+r=$(bash "$K/scripts/new-pixi.sh" --check "$P"); rc=$?
+[ $rc = 1 ] && echo "$r" | grep -q '缺「## 特效」(改版前的骨架' && echo "$r" | grep -q 'template/.stack-pixi.json' && ok "--check:舊骨架缺 ## 特效 / .stack-pixi.json → 失敗並寫怎麼補" || bad "--check 舊骨架訊息" "$r"
+cp "$W/budgets.bak" "$P/docs/performance-budgets.md"; mv "$W/marker.bak" "$P/.stack-pixi.json"
 t  "--check:相對路徑也可以" bash -c "cd '$W' && bash '$K/scripts/new-pixi.sh' --check client"
 t  "design.ts 寫入 1920×1080" grep -q 'width: 1920, height: 1080' "$P/src/config/design.ts"
 t  "--net ws / --iframe 模組已加入" test -f "$P/src/services/net/WsTransport.ts" -a -f "$P/src/services/iframe/bridge.ts"
@@ -75,6 +86,9 @@ printf "import { Graphics } from 'pixi.js';\nexport function glowDots(g: Graphic
 tc 1 "check-quality:glowDots 迴圈畫圓沒有 fx-ignore → 失敗" node "$K/scripts/check-quality.mjs" "$P"
 printf "import { Graphics } from 'pixi.js';\nexport function glowDots(g: Graphics): void {\n  for (let k = 0; k < 9; k++) {\n    // fx-ignore: board pegs, not a light effect\n    g.circle(k * 40, 0, 4).fill(0x333333);\n  }\n}\n" > "$P/src/components/WinGlow.ts"
 t  "check-quality:同一段加 fx-ignore 註明不是光效 → 放行" node "$K/scripts/check-quality.mjs" "$P"
+# 字界:Array.from 迴圈畫指示燈(檔案裡有 highlight、flight 等字)不是光效字眼
+printf "import { Graphics } from 'pixi.js';\n// highlight the current step; flight time indicator\nexport function indicator(g: Graphics): void {\n  Array.from({ length: 5 }, (_, i) => g.circle(i * 20, 0, 4).fill(0x888888));\n  const highlightOn = true;\n  if (highlightOn) g.circle(0, 0, 6).stroke(0xffffff);\n}\n" > "$P/src/components/WinGlow.ts"
+t  "check-quality:Array.from 畫指示燈點、只有 highlight 字樣 → 不算光效" node "$K/scripts/check-quality.mjs" "$P"
 printf "import { ParticleLayer } from './fx/ParticleLayer';\nexport const L = ParticleLayer;\n" > "$P/src/components/WinGlow.ts"
 r=$(node "$K/scripts/check-quality.mjs" "$P"); rc=$?
 [ $rc = 1 ] && echo "$r" | grep -q 'FX_TRIGGERS' && ok "check-quality:用了 fx 元件但 FX_TRIGGERS 空白 → 失敗" || bad "check-quality FX_TRIGGERS" "$r"
@@ -296,6 +310,11 @@ out=$(bash "$WK/serve.sh" "$N-dev" "$P" 5173 -- npm run dev 2>&1); PORT_DEV=$(ec
 if [ -n "$PORT_DEV" ]; then
   t "E2E 全尺寸(DEMO-S1/S3/S4/S5)" env PORT="$PORT_DEV" SHOTS_DIR="$W/shots" E2E_OUTPUT_DIR="$W/e2e-out" npx --no playwright test demo
   t "截圖 7 張寫在暫存" test "$(find "$W/shots" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')" = 7
+  # PX-RES-07 是 opt-in:範本場景沒有 rebindTextures → 升級測試 skip 並寫原因;自我測試再讓 title 場景 opt-in(它不持有素材貼圖,空實作是正確的)
+  out=$(env PORT="$PORT_DEV" SHOTS_DIR="$W/shots" E2E_OUTPUT_DIR="$W/e2e-out" npx --no playwright test quality -g "growing" 2>&1)
+  echo "$out" | grep -q '1 skipped' && ok "E2E 畫質:場景沒有 opt-in rebindTextures → 升級測試 skip(不是失敗)" || bad "E2E 升級 opt-in skip" "$out"
+  repl src/scenes/title/TitleScene.ts "  setInputEnabled(enabled: boolean): void {" "  rebindTextures(): void {} // self-test opt-in: the title scene holds no asset textures
+  setInputEnabled(enabled: boolean): void {"
   # 畫質(PX-TEST-05):resolution 3 並跟隨 DPR、0.5x → 1x 升級、遊戲內 vs 原圖(PSNR / 邊緣銳利度 / mip 鏈)、光暈無色帶
   out=$(env PORT="$PORT_DEV" SHOTS_DIR="$W/shots" E2E_OUTPUT_DIR="$W/e2e-out" npx --no playwright test quality 2>&1); rc=$?
   [ $rc = 0 ] && echo "$out" | grep -q '6 passed' && ! echo "$out" | grep -q skipped && ok "E2E 畫質 6 項全部執行並通過(沒有 skip)" || bad "E2E 畫質" "$out"

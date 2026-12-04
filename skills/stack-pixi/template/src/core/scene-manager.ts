@@ -90,7 +90,7 @@ export class SceneManager {
 
   /**
    * PX-RES-07:目前場景的群組是 0.5x、畫面變大後需要 1x → 背景載入 1x(prepareTier),場景 idle 時換上(commitTier)並釋放 0.5x。
-   * 只升級不降級(視窗來回拉不會反覆重載)。場景沒有實作 rebindTextures 就不換(舊貼圖還在用)。
+   * 只升級不降級(視窗來回拉不會反覆重載)。場景要自己 opt-in 實作 rebindTextures 才換(沒實作 = 舊貼圖還在用,不換)。
    */
   private checkTier(): void {
     const cur = this.current;
@@ -144,6 +144,8 @@ export class SceneManager {
     this.app.stage.addChild(scene.root);
     this.current = { name, scene };
     scene.setInputEnabled(!this.modalOpen);
+    // DEV only: lets the quality E2E tell "this scene did not opt in to tier upgrades" from "the upgrade failed"
+    if (import.meta.env.DEV) document.documentElement.dataset.tierUpgrade = scene.rebindTextures ? 'on' : 'off';
     this.layout();
     if (prev) {
       prev.scene.destroy();

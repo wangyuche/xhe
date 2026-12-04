@@ -52,7 +52,9 @@ else if (!/frameLayout/.test(ba) || !/assets\.config\.json/.test(ba)) add('PX-RE
 // 4. Graphics glow
 const SHAPE = /\.(circle|ellipse|poly|star|regularPoly|roundPoly)\s*\(/;
 const LOOP = /\bfor\s*\(|\bwhile\s*\(|\.forEach\s*\(|Array\.from\s*\(|\.map\s*\(/;
-const FXWORD = /glow|halo|ray|beam|flare|shine|sparkle|spark|burst|aura|light/i;
+// 光效字眼要是完整的字:先把 camelCase 拆開(drawGlow → draw Glow),再比字界;Array、highlight、flight 不算
+const FXWORD = /\b(glow|glows|halo|halos|ray|rays|beam|beams|flare|flares|shine|sparkle|sparkles|spark|sparks|burst|aura|light|lights)\b/i;
+const words = (t) => t.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_$]/g, ' ');
 const files = [];
 const walk = (p) => {
   if (!existsSync(p)) return;
@@ -72,7 +74,7 @@ for (const full of files) {
     if (!SHAPE.test(code[i])) continue;
     const near = code.slice(Math.max(0, i - 6), i + 1).join('\n');
     const ctx = code.slice(Math.max(0, i - 15), i + 5).join('\n');
-    if (!LOOP.test(near) || !FXWORD.test(ctx)) continue;
+    if (!LOOP.test(near) || !FXWORD.test(words(ctx))) continue;
     if (/fx-ignore:/.test(raw[i] ?? '') || /fx-ignore:/.test(raw[i - 1] ?? '')) continue;
     const file = relative(dir, full);
     add('PX-FX-01', file, `${file}:${i + 1} 在迴圈裡用 Graphics 畫圖形做光效(疊圓會出色帶、多邊形是硬邊):改用 src/components/fx/ 的平滑漸層紋理(FxTextures + additive Sprite);不是光效就加 // fx-ignore: <理由>`, raw[i]);

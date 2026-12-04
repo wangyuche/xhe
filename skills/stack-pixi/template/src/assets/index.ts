@@ -138,18 +138,19 @@ async function loadImages(group: string, manifest: Manifest, t: Tier): Promise<I
 async function loadGroup(group: string, t: Tier): Promise<void> {
   const manifest = await loadManifest(group);
   const audio = new Map<string, { ogg: string; m4a: string }>();
-  const imagesP = loadImages(group, manifest, t);
-  try {
-    await Promise.all(Object.entries(manifest.assets).map(async ([id, a]) => {
-      if (a.type !== 'sfx' && a.type !== 'bgm') return;
-      const [ogg, m4a] = await Promise.all([url(group, a.files.ogg!), url(group, a.files.m4a!)]);
-      audio.set(id, { ogg, m4a });
-    }));
-  } catch (e) {
-    imagesP.then((i) => releaseAliases(i.aliases), () => {});
-    throw e;
+  const audioP = Promise.all(Object.entries(manifest.assets).map(async ([id, a]) => {
+    if (a.type !== 'sfx' && a.type !== 'bgm') return;
+    const [ogg, m4a] = await Promise.all([url(group, a.files.ogg!), url(group, a.files.m4a!)]);
+    audio.set(id, { ogg, m4a });
+  }));
+  // both settle before either failure is thrown (no unhandled rejection; images loaded before an audio failure are released)
+  const [img, aud] = await Promise.allSettled([loadImages(group, manifest, t), audioP]);
+  if (aud.status === 'rejected') {
+    if (img.status === 'fulfilled') releaseAliases(img.value.aliases);
+    throw aud.reason;
   }
-  const images = await imagesP;
+  if (img.status === 'rejected') throw img.reason;
+  const images = img.value;
   loaded.set(group, { ...images, tier: t, count: 0, manifest, audio });
 }
 
@@ -185,7 +186,8 @@ export function releaseGroup(group: string): void {
  */
 export function prepareTier(group: string, t: Tier): Promise<boolean> {
   const cur = loaded.get(group);
-  if (!cur || cur.tier === t || DEV_FLAGS.tier) return Promise.resolve(false);
+  if (!cur || DEV_FLAGS.tier) return Promise.resolve(false);
+  if (cur.tier === t) { cancelTier(group); return Promise.resolve(false); } // already there: drop a stale other-tier load
   const st0 = staged.get(group);
   if (st0 && st0.tier === t) return st0.done;
   if (st0) cancelTier(group);

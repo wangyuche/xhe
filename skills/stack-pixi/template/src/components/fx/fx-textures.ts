@@ -46,6 +46,7 @@ export function upload(p: FxPixels): Texture {
       format: 'rgba8unorm',
       alphaMode: 'premultiplied-alpha',
       autoGenerateMipmaps: true,
+      mipmapFilter: 'linear',
       scaleMode: 'linear',
     }),
   });

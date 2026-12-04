@@ -51,6 +51,15 @@ describe('PX-RES-07 tier upgrade in SceneManager', () => {
     expect(ticks).toHaveLength(0);
   });
 
+  it('does nothing for a scene that did not opt in (no rebindTextures)', () => {
+    const { sm, scene } = setup();
+    const cur = scene('title');
+    delete (cur.scene as { rebindTextures?: unknown }).rebindTextures;
+    sm.current = cur;
+    sm.layout();
+    expect(assets.prepareTier).not.toHaveBeenCalled();
+  });
+
   it('cancels the prepared tier when the scene changed before the load finished (no 1x / 0.5x pair left behind)', async () => {
     const { sm, ticks, scene } = setup();
     sm.current = scene('title');

@@ -342,6 +342,9 @@ o="$(S density --width 1020 --height 300 --frames 1)" && echo "$o" | node -e "$P
   && o2="$(node --input-type=module -e "import('$K/scripts/sprite.mjs').then((m)=>console.log(JSON.stringify(m.density1x(336,336,12))))")" && echo "$o2" | node -e "$PACK"'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(fits(12,d.width,d.height)&&d.width*d.columns<=2048&&d.height*d.rows<=2048?0:1)' \
   && o3="$(S density --width 120 --height 160)" && ! echo "$o3" | grep -q packed \
   && ok "sprite.mjs density:frames 加 gutter 打包後 ≤ 2048(1020 px 單格、12 格 336 px);單張圖不算 gutter" || bad "sprite density gutter" "${o:-} ${o2:-} ${o3:-}"
+o="$(S density --width 101 --height 99 --frames 2 --density 1.5)" && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.width%2===0&&d.height%2===0&&d.width<=151?0:1)' \
+  && o2="$(S density --width 101 --height 99 --density 1.5)" && echo "$o2" | grep -q '"width":151' \
+  && ok "sprite.mjs density:frames 的格寬高一定是偶數(build-assets 0.5x 要剛好一半);單張圖不受影響" || bad "sprite density 偶數" "${o:-} ${o2:-}"
 mkdir -p "$W/lnk"; ln -s "$K" "$W/lnk/kit"
 o="$(node "$W/lnk/kit/scripts/sprite.mjs" check "$W/sp/dirty.png" --width 300 --height 400)"; rc=$?
 o2="$(node "$W/lnk/kit/schemas/validate.mjs" needs "$W/sp/dirty.png")"; rc2=$?
@@ -399,6 +402,12 @@ if A tools >/dev/null 2>&1; then
 else skip "audio.mjs(沒有 ffmpeg / libopus / aac)"; fi
 
 V() { node "$K/schemas/validate.mjs" "$@"; }
+# needs 指定 density 的 frames 也用 stack-pixi 的 gutter 打包檢查:1020 px 單格 × density 2 = 2040 → 格距 2064 > 2048 要失敗
+mkdir -p "$W/v"
+echo '{"version":1,"design":{"width":1920,"height":1080},"needs":[{"id":"fx.big","type":"frames","group":"g","purpose":"p","width":1020,"height":300,"frames":{"count":2,"fps":10},"density":2}]}' > "$W/v/gutter.json"
+o="$(V needs "$W/v/gutter.json")"; [ $? -eq 1 ] && echo "$o" | grep -q 'gutter' && ok "schema needs:frames 1020 px 寬 2 格 density 2 加 gutter 後超過 2048 → 失敗" || bad "schema needs gutter" "$o"
+echo '{"version":1,"design":{"width":1920,"height":1080},"needs":[{"id":"fx.ok","type":"frames","group":"g","purpose":"p","width":1012,"height":300,"frames":{"count":2,"fps":10},"density":2},{"id":"ui.wide","type":"ui","group":"g","purpose":"p","width":1020,"height":300,"density":2}]}' > "$W/v/gutter-ok.json"
+o="$(V needs "$W/v/gutter-ok.json")" && ok "schema needs:1012 px 寬 2 格(格距 2048)與非 frames 的 1020 px 單張都通過" || bad "schema needs gutter ok" "$o"
 mkdir -p "$W/v/table"
 echo '{"version":1,"design":{"width":1920,"height":1080},"needs":[{"id":"hero.run","type":"frames","group":"table","purpose":"跑","width":120,"height":160,"frames":{"count":4,"fps":10},"character":"farmer"},{"id":"sfx.jump","type":"sfx","group":"table","purpose":"跳","durationSec":1}]}' > "$W/v/needs.json"
 o="$(V needs "$W/v/needs.json")" && ok "schema:合法 needs 通過" || bad "schema needs 合法" "$o"

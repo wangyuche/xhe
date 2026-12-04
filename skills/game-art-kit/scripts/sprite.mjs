@@ -228,7 +228,8 @@ export function density1x(dw, dh, frames = 0, want = 2) {
     const { columns, rows } = sheetLayout(Math.max(1, frames), W);
     const packed = frames >= 1 ? packedFrames(frames, W, H) : undefined;
     // lowered:實際 density 低於要求(needs 指定或預設 2),agent 列在已知限制;< 1 時透明素材跳過、不透明素材允許(見 agent)
-    if (H >= 1 && W * columns <= 2048 && H <= 2048 && H * rows <= 2048 && (frames < 1 || packed)) return { density: dens, width: W, height: H, columns, rows, ...(packed ? { packed } : {}), ...(dens < base - 1e-4 ? { lowered: true } : {}) };
+    // frames:格寬高要是偶數(stack-pixi build-assets 的 0.5x 要剛好一半,奇數會被拒)
+    if (H >= 1 && W * columns <= 2048 && H <= 2048 && H * rows <= 2048 && (frames < 1 || (packed && W % 2 === 0 && H % 2 === 0))) return { density: dens, width: W, height: H, columns, rows, ...(packed ? { packed } : {}), ...(dens < base - 1e-4 ? { lowered: true } : {}) };
   }
   die('找不到合適的 density(顯示尺寸太大)');
 }
