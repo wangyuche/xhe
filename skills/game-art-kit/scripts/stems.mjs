@@ -76,8 +76,14 @@ export const pixelHash = (img) => createHash('sha256').update(`${img.width}x${im
 // 名稱像「符號中獎」演出 → win_like:名稱用 words() 拆開(_ - . 空白、camelCase、字母數字交界)後整詞比對 win / hit / celebrate / payout / highlight 等;
 // twinkle、white、window 不會中;有 big / mega / super / epic / huge / ultra / grand / total / jackpot 的(BigWin、mega_win)是整體大獎演出,不算符號的中獎動畫
 const WIN_WORDS = new Set(['win', 'wins', 'winning', 'winner', 'hit', 'hits', 'celebrate', 'celebration', 'payout', 'highlight', 'highlighted']);
-const BIG_WORDS = new Set(['big', 'bigwin', 'mega', 'megawin', 'super', 'superwin', 'epic', 'epicwin', 'huge', 'ultra', 'grand', 'total', 'jackpot']);
-export const isWinLike = (name) => { const w = words(name); return w.some(x => WIN_WORDS.has(x)) && !w.some(x => BIG_WORDS.has(x)); };
+// big / mega / epic / huge / jackpot 出現就是大獎演出;super / grand / total / ultra 只有緊鄰 win 類詞才算(super_win 是大獎,super_seven_win 是符號的中獎動畫)
+const BIG_WORDS = new Set(['big', 'bigwin', 'mega', 'megawin', 'superwin', 'epic', 'epicwin', 'huge', 'jackpot']);
+const NEAR_BIG = new Set(['super', 'grand', 'total', 'ultra']);
+export const isWinLike = (name) => {
+  const w = words(name), at = w.map((x, i) => WIN_WORDS.has(x) ? i : -1).filter(i => i >= 0);
+  if (!at.length || w.some(x => BIG_WORDS.has(x))) return false;
+  return !at.some(i => NEAR_BIG.has(w[i - 1]) || NEAR_BIG.has(w[i + 1]));
+};
 const maxTime = (v) => { let m = 0; const walk = (x) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') for (const [k, y] of Object.entries(x)) { if (k === 'time' && typeof y === 'number' && y > m) m = y; else walk(y); } }; walk(v); return m; };
 // Spine skeleton JSON({skeleton, animations})→ 每個動畫的名稱與長度(秒 = 時間軸最大 time);Pixi spritesheet 的 animations → 名稱與格數
 export function animationsFrom(obj, url) {

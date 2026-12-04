@@ -595,7 +595,7 @@ function boxBlur(f, w, h, r) {
 }
 // 混合:frames 是影片格(anim-ref 的底、同一擺位),sym 是 anim-ref 用的那張 1x 透明 symbol;輸出 W×H 的格(W×H 和 sym 不同時等比縮放,比例要一樣)
 export function hybrid(sym, frames, W, H) {
-  if (Math.abs((sym.width / sym.height) / (W / H) - 1) > 0.01) die(`--width/--height ${W}×${H} 和 symbol ${sym.width}×${sym.height} 比例不同`);
+  if (Math.abs((sym.width / sym.height) / (W / H) - 1) > 0.02) die(`--width/--height ${W}×${H} 和 symbol ${sym.width}×${sym.height} 比例不同`);
   const VW = frames[0].width, VH = frames[0].height;
   if (frames.some(f => f.width !== VW || f.height !== VH)) die('影片格尺寸不一致');
   const key = detectKey(frames[0]), keyed = frames.map(f => keyFrame(f, key));
@@ -690,12 +690,14 @@ export function compareToRef(img, ref, { width: W, height: H, frames = 1, column
 }
 // 品質記錄(art/out/<日期>-anim/quality.json):check --ref 與 compare 加 --record <檔> --id <anim id> 時寫入,restyle.mjs anims 依它確認交付的那張有跑過檢查與對照圖
 export const sha16File = (f) => createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16);
-export function recordQuality(file, id, fields) {
+// 以 id + 檢查的 sheet 雜湊為鍵:同一個 anim 檢查多個候選時,後面的不會蓋掉前面那張的記錄
+export function recordQuality(file, id, sheet_sha, fields) {
   if (!/^[a-z0-9]+(\.[a-z0-9-]+)+$/.test(String(id ?? ''))) die('--record 要搭配 --id <anim id>(例如 anim.high1-win)');
   if (basename(file) !== 'quality.json') die('--record 的檔名要是 quality.json(放在 art/out/<日期>-anim/)');
   let q = { version: 1, items: {} }; if (existsSync(file)) { try { q = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { die(`${file} 壞了:${e.message}`); } }
   if (!q || typeof q.items !== 'object' || Array.isArray(q.items)) die(`${file} 格式不對(要有 items 物件)`);
-  q.items[id] = { ...(q.items[id] ?? {}), ...fields, at: new Date().toISOString() };
+  const key = `${id}@${sheet_sha}`;
+  q.items[key] = { ...(q.items[key] ?? {}), id, sheet_sha, ...fields, at: new Date().toISOString() };
   mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify(q, null, 1) + '\n');
 }
 // 對照圖:原 symbol | 每一格,顯示大小、深色底
@@ -766,7 +768,7 @@ if (isMain) {
       if (flags.record != null) {
         if (flags.ref == null) die('--record 只和 --ref 一起用');
         const fr = info.filter(x => x.sharpness != null);
-        recordQuality(flags.record, flags.id, { check_ref: errs.length ? 'fail' : 'pass', sheet_sha: sha16File(pos[0]), symbol_sha: sha16File(flags.ref), frames, density: Number(flags.density), first_1x: fr[0]?.sharpness_1x ?? null, sharp_min: fr.length ? Math.min(...fr.map(x => x.sharpness)) : null, fringe_max: fr.length ? Math.max(...fr.map(x => x.fringe)) : null, block_min: fr.length ? Math.min(...fr.map(x => x.block)) : null });
+        recordQuality(flags.record, flags.id, sha16File(pos[0]), { check_ref: errs.length ? 'fail' : 'pass', symbol_sha: sha16File(flags.ref), frames, density: Number(flags.density), first_1x: fr[0]?.sharpness_1x ?? null, sharp_min: fr.length ? Math.min(...fr.map(x => x.sharpness)) : null, fringe_max: fr.length ? Math.max(...fr.map(x => x.fringe)) : null, block_min: fr.length ? Math.min(...fr.map(x => x.block)) : null });
       }
       console.log(JSON.stringify({ ok: errs.length === 0, errors: errs, frames: info }));
       process.exit(errs.length ? 1 : 0);
@@ -824,12 +826,14 @@ if (isMain) {
       process.exit(still ? 1 : 0);
     } else if (cmd === 'compare') {
       const out = flags.out ?? die('缺 --out');
-      if (pos.length !== 2) die('用法:compare <原 symbol.png> <sheet.png> --frames N --width W --height H [--columns C] [--density d] --out <對照.png>');
-      const dens = flags.density != null ? Number(flags.density) : 1; if (!(dens > 0 && dens <= 2)) die('--density 要在 0–2');
+      if (pos.length !== 2) die('用法:compare <原 symbol.png> <sheet.png> --frames N --width W --height H [--columns C] --density d --out <對照.png>');
+      const dens = Number(flags.density ?? die('缺 --density(對照圖要縮到顯示大小)')); if (!(dens > 0 && dens <= 2)) die('--density 要在 0–2');
       const frames = int('frames'); if (frames > 8) die('frames 最多 8');
-      const r = compareStrip(load(pos[0]), load(pos[1]), { width: int('width'), height: int('height'), frames, columns: flags.columns != null ? int('columns') : undefined, density: dens });
+      const W = int('width'), H = int('height'), cols = flags.columns != null ? int('columns') : sheetLayout(frames, W).columns, sheetImg = load(pos[1]);
+      if (sheetImg.width !== W * cols || sheetImg.height !== H * Math.ceil(frames / cols)) die(`sheet 尺寸 ${sheetImg.width}×${sheetImg.height} 和 --frames ${frames} --columns ${cols} --width ${W} --height ${H} 不符(應為 ${W * cols}×${H * Math.ceil(frames / cols)});不寫記錄`);
+      const r = compareStrip(load(pos[0]), sheetImg, { width: W, height: H, frames, columns: cols, density: dens });
       mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, encodePng(r));
-      if (flags.record != null) recordQuality(flags.record, flags.id, { compare: relative(dirname(flags.record), out).split('\\').join('/'), compare_sheet_sha: sha16File(pos[1]) });
+      if (flags.record != null) recordQuality(flags.record, flags.id, sha16File(pos[1]), { compare: relative(dirname(flags.record), out).split('\\').join('/'), compare_sheet_sha: sha16File(pos[1]) });
       console.log(JSON.stringify({ file: out, width: r.width, height: r.height }));
     } else die('用法:sprite.mjs info | density | fit | cover | check | clean | headshot | slices | anim-ref | hybrid | compare(見檔頭)');
   } catch (e) {

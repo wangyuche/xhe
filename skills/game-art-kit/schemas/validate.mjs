@@ -200,12 +200,18 @@ function planSemantic(obj, inventory, errs) {
     if (a.role === 'logo' && !obj.title) errs.push(`${p}: logo 要有 plan.title(簡報的「新標題」);沒給新標題的 logo 列進 skipped`);
     if (a.win_anim && !String(a.role).startsWith('symbol-')) errs.push(`${p}: win_anim 只用在 symbol-* 項目`);
     if (a.win_anim && !a.win_anim.has && (a.win_anim.seconds != null || a.win_anim.source != null)) errs.push(`${p}: win_anim.has 是 false 時不寫 seconds / source`);
-    if (a.win_anim?.has && typeof a.id === 'string') { const aid = winAnimId(a); if (items.some(b => b?.id === aid)) errs.push(`${p}: 中獎動畫的 id ${aid} 和既有 item 撞名`); }
+    if (a.win_anim?.has && typeof a.id === 'string') { const aid = winAnimId(a); if (items.some(b => b?.id === aid)) errs.push(`${p}: 中獎動畫的 id ${aid} 和既有 item 撞名`); const twin = items.slice(0, i).find(b => b?.win_anim?.has && typeof b.id === 'string' && winAnimId(b) === aid); if (twin) errs.push(`${p}: 中獎動畫的 id ${aid} 和 ${twin.id} 產生的一樣(不同 group 同名):改其中一個 item 的名稱`); }
   });
   // 中獎動畫:盤點看到像中獎演出的動畫 → 每個 symbol 都要明確標 win_anim(有 / 沒有),而且至少一個有(漏標 = 第二次不會做 anim.*-win)
   if (inventory) {
     const anims = Array.isArray(inventory.animations) ? inventory.animations : [];
     const winLike = anims.reduce((n, a) => n + (Array.isArray(a?.animations) ? a.animations.filter(x => x?.win_like).length : 0), 0);
+    // 有動畫設定、但沒有像中獎的名稱(Spine 二進位 .skel 讀不到名稱、名稱藏在 JS bundle、只有大獎演出):一樣要每個符號明確標 win_anim(至少 has: false),或寫 win_anim_confirmed_none
+    if (!winLike && anims.length) {
+      const syms = items.filter(a => typeof a?.role === 'string' && a.role.startsWith('symbol-'));
+      const undecided = syms.filter(a => !a.win_anim).map(a => a.id), bin = anims.filter(a => a?.kind === 'spine-binary').length;
+      if (undecided.length && obj.win_anim_confirmed_none !== true) errs.push(`win_anim:盤點看到 ${anims.length} 組動畫設定${bin ? `(其中 ${bin} 個是 Spine 二進位,讀不到動畫名稱)` : ''},但認不出哪些是中獎演出;這些符號沒標 win_anim:${undecided.join(', ')}(依截圖判斷每個符號寫 {"has": true|false},或確定都沒有時在 plan 寫 "win_anim_confirmed_none": true;回報要列出請使用者確認)`);
+    }
     if (winLike) {
       const syms = items.filter(a => typeof a?.role === 'string' && a.role.startsWith('symbol-'));
       const undecided = syms.filter(a => !a.win_anim).map(a => a.id);

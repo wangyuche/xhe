@@ -518,15 +518,17 @@ export function animQuality(art, sym, a) {
   const animFile = a.files?.[0] ? join(art, 'assets', a.files[0]) : null;
   if (!animFile || !existsSync(animFile)) return { problem: '檔案不存在' };
   const sheet = fileSha16(animFile), symSha = symFile && existsSync(symFile) ? fileSha16(symFile) : null;
-  const out = join(art, 'out'), recs = [];
-  if (existsSync(out)) for (const d of readdirSync(out).filter(d => /-anim(-\d+)?$/.test(d)).sort()) {
+  // 所有 art/out/*-anim/quality.json 裡 id 與 sheet 雜湊都符合的記錄,依記錄的 at 排序取最新(目錄名的字典序不可靠:-anim-10 < -anim-2);壞掉的檔先記下,找不到記錄時才列出
+  const out = join(art, 'out'), recs = [], broken = [];
+  if (existsSync(out)) for (const d of readdirSync(out).filter(d => /-anim(-\d+)?$/.test(d))) {
     const f = join(out, d, 'quality.json'); if (!existsSync(f)) continue;
-    let q; try { q = JSON.parse(readFileSync(f, 'utf8')); } catch { return { problem: `品質記錄 out/${d}/quality.json 壞了(不是 JSON)` }; }
-    const r = q?.items?.[a.id]; if (r && r.sheet_sha === sheet) recs.push({ d, r });
+    let q; try { q = JSON.parse(readFileSync(f, 'utf8')); } catch { broken.push(`out/${d}/quality.json`); continue; }
+    for (const r of Object.values(q?.items ?? {})) if (r && r.id === a.id && r.sheet_sha === sheet) recs.push({ d, r });
   }
+  recs.sort((p, q) => (Date.parse(p.r.at) || 0) - (Date.parse(q.r.at) || 0));
   const how = `跑 sprite.mjs check <sheet> … --ref <${sym.id} 的 1x 圖> --density <d> --record art/out/<日期>-anim/quality.json --id ${a.id} 與 sprite.mjs compare … --record 同一個檔`;
   const hit = recs.at(-1);
-  if (!hit) return { problem: `沒有交付的這張的 check --ref 記錄(或記錄的是別張):${how}` };
+  if (!hit) return { problem: `沒有交付的這張的 check --ref 記錄(或記錄的是別張):${how}${broken.length ? `;這些品質記錄壞了(不是 JSON),讀不到:${broken.join(', ')}` : ''}` };
   if (hit.r.check_ref !== 'pass') return { problem: `check --ref 記錄是 ${hit.r.check_ref ?? '空的'}(不通過的不能交付):照訊息 hybrid 或重跑影片` };
   if (!hit.r.compare || hit.r.compare_sheet_sha !== sheet || !existsSync(join(out, hit.d, hit.r.compare))) return { problem: `沒有這張的對照圖記錄:${how}` };
   if (symSha && hit.r.symbol_sha !== symSha) return { problem: `第一格的 ${sym.id} 已經換過(重做符號後):以新的 ${sym.id} 重做中獎動畫`, stale: true };
