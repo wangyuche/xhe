@@ -1088,6 +1088,20 @@ o="$(S anim-ref "$HY/sym.png" --out "$HY/ref.png" --width 480 --height 480)" && 
 o="$(S check "$HY/naive.png" --width 120 --height 120 --frames 5 --columns 5 --ref "$HY/sym.png" --density 2)"; rc=$?
 [ $rc -eq 1 ] && echo "$o" | grep -q '第 1 格比原 symbol 糊' && echo "$o" | grep -q '輪廓外有異色雜邊' && echo "$o" | grep -q 'sprite.mjs hybrid' \
   && ok "sprite check --ref:重現第一輪(影片格直接縮回 1x:糊 + 紫紅邊)→ 不通過,訊息指出改用 hybrid 或重跑" || bad "check --ref 擋糊 / 紫邊" "rc=$rc $o"
+node --input-type=module -e "$(cat <<'JS'
+const [K, D] = process.argv.slice(1);
+const S = await import(K + '/scripts/sprite.mjs'); const fs = await import('node:fs');
+// 160×160 原圖(圓盤半徑 42)+ 第 2 格:一枚金幣飛出輪廓約 10 px;bad 版金幣外圈 2 px 紫紅邊 rgb(190,40,200)
+const W = 160, disk = (im, ox) => { for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const r = Math.hypot(x - 79.5, y - 79.5); if (r <= 42) im.data.set([...(r > 38 ? [60, 30, 10] : [235, 150, 40]), 255], ((y) * im.width + x + ox) * 4); } };
+const sym = S.blank(W, W); disk(sym, 0); sym.hasAlpha = true; fs.writeFileSync(D + '/sym160.png', S.encodePng(sym));
+for (const kind of ['ring', 'clean']) { const sh = S.blank(W * 2, W); disk(sh, 0); disk(sh, W);
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) { const r = Math.hypot(x - 79.5, y - 22); const o = (y * W * 2 + x + W) * 4; if (r <= 6) sh.data.set([230, 180, 40, 255], o); else if (kind === 'ring' && r <= 8) sh.data.set([190, 40, 200, 255], o); }
+  sh.hasAlpha = true; fs.writeFileSync(D + '/coin-' + kind + '.png', S.encodePng(sh)); }
+JS
+)" "$K" "$HY"
+o="$(S check "$HY/coin-ring.png" --width 160 --height 160 --frames 2 --columns 2 --ref "$HY/sym160.png" --density 2)"; rc=$?; o2="$(S check "$HY/coin-clean.png" --width 160 --height 160 --frames 2 --columns 2 --ref "$HY/sym160.png" --density 2)"
+[ $rc -eq 1 ] && echo "$o" | grep -q '第 2 格輪廓外有異色雜邊' && ! echo "$o2" | grep -q '雜邊' \
+  && ok "sprite check --ref:移出原圖輪廓約 10 px 的物件(飛出的金幣)帶紫紅邊 → 不通過;同一枚金幣沒有紫紅邊 → 不報雜邊" || bad "check --ref 移出輪廓的雜邊" "rc=$rc $o / ${o2:-}"
 o="$(S check "$HY/naive.png" --width 120 --height 120 --frames 5 --columns 5)"; [ $? -eq 0 ] && ok "sprite check(不加 --ref):同一組糊 + 紫紅邊的序列照樣通過 → 證明舊檢查擋不到,要加 --ref" || bad "check 對照" "$o"
 o="$(S hybrid "$HY"/bad-{1,2,3,4,5,4,3,2}.png --symbol "$HY/sym.png" --out "$HY/hy.png" --width 120 --height 120 --frames-dir "$HY/hyf")" && [ "$(echo "$o" | jq_ 'j.key+":"+j.frames+":"+j.columns+":"+(j.motion[0]===0&&j.motion[3]>0.01)')" = "green:8:8:true" ] && [ -s "$HY/hyf/frame-8.png" ] \
   && o2="$(S check "$HY/hy.png" --width 120 --height 120 --frames 8 --columns 8 --ref "$HY/sym.png" --density 2)" && [ "$(echo "$o2" | jq_ 'j.frames[0].sharpness_1x>=0.99&&j.frames.every(f=>f.fringe===0)')" = true ] \
@@ -1145,7 +1159,7 @@ o="$(R anims --plan "$EA/restyle/plan.json")" && ok "交付的 sheet 也比像�
 node -e 'const fs=require("fs"),f=process.argv[1],d=JSON.parse(fs.readFileSync(f));d.assets.find(a=>a.id==="anim.high1-win").density=1.5;fs.writeFileSync(process.argv[2],JSON.stringify(d))' "$EA/assets/assets.json" "$E/a-dens.json"; cp "$EA/assets/assets.json" "$E/a-ok.json"; cp "$E/a-dens.json" "$EA/assets/assets.json"
 o="$(R anims --plan "$EA/restyle/plan.json" 2>&1)"; rc=$?; cp "$E/a-ok.json" "$EA/assets/assets.json"
 [ $rc -eq 1 ] && echo "$o" | grep -q '品質記錄檢查的是 8 格、density 2,交付的是 8 格、density 1.5' && ok "restyle anims:品質記錄的格數 / density 和交付的不同 → 不通過" || bad "anims 記錄 frames/density" "rc=$rc $o"
-o="$(S check "$E/stage/anim/anim.high1-win.png" --width 120 --height 120 --frames 8 --columns "$C8" --ref "$EA/assets/symbols/symbol.high1.png" --density 2 --record "$E/q9/quality.json" --id anim.high1-win 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '只接受 art/out/<名稱>-anim(-N)/quality.json' && [ ! -e "$E/q9" ] && ok "sprite check --record:路徑不是 art/out/<名稱>-anim(-N)/quality.json → 結束碼 2、不寫" || bad "record 路徑" "$o"
+o="$(S check "$E/stage/anim/anim.high1-win.png" --width 120 --height 120 --frames 8 --columns "$C8" --ref "$EA/assets/symbols/symbol.high1.png" --density 2 --record "$E/q9/quality.json" --id anim.high1-win 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '只接受 out/<名稱>-anim(-N)/quality.json' && [ ! -e "$E/q9" ] && ok "sprite check --record:路徑不是 out/<名稱>-anim(-N)/quality.json → 結束碼 2、不寫" || bad "record 路徑" "$o"
 mkdir -p "$EA/out/20261204-anim-3"; node -e 'const fs=require("fs"),f=process.argv[1],d=JSON.parse(fs.readFileSync(f));const [k,r]=Object.entries(d.items).find(([,x])=>x.id==="anim.high1-win"&&x.compare);const c={...r};delete c.check_ref;delete c.symbol_sha;fs.writeFileSync(process.argv[2],JSON.stringify({version:1,items:{[k]:c}}));delete r.compare;delete r.compare_sheet_sha;fs.writeFileSync(f,JSON.stringify(d))' "$EQ" "$EA/out/20261204-anim-3/quality.json"; mv "$EA/out/20261204-anim/anim.high1-win-compare.png" "$EA/out/20261204-anim-3/"
 o="$(R anims --plan "$EA/restyle/plan.json")" && ok "restyle anims:check --ref 與 compare 的記錄寫在不同 -anim 目錄 → 同 id + sheet 合併欄位後判斷,通過" || bad "anims 合併記錄" "$o"
 o="$(S compare "$EA/assets/symbols/symbol.high1.png" "$E/stage/anim/anim.high1-win.png" --frames 8 --width 120 --height 120 --columns "$C8" --out "$E/c2.png" 2>&1)"; rc=$?

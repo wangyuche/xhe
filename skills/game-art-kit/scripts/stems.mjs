@@ -91,7 +91,7 @@ const maxTime = (v) => { let m = 0; const walk = (x) => { if (Array.isArray(x)) 
 export function animationsFrom(obj, url) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !obj.animations || typeof obj.animations !== 'object' || Array.isArray(obj.animations)) return null;
   if (obj.skeleton && typeof obj.skeleton === 'object') {
-    const list = Object.entries(obj.animations).map(([name, a]) => ({ name, seconds: +maxTime(a).toFixed(3), win_like: isWinLike(name) }));
+    const list = Object.entries(obj.animations).map(([name, a]) => { const t = +maxTime(a).toFixed(3); return { name, ...(t > 0 ? { seconds: t } : {}), win_like: isWinLike(name) }; }); // 時間軸讀不到長度(0)就不寫 seconds
     return list.length ? { kind: 'spine', url, animations: list } : null;
   }
   // Pixi spritesheet:要有 frames 或 meta,animations 的值是 frame 名稱(字串)陣列

@@ -651,9 +651,11 @@ function fringeShare(img, ref) {
   const nearT = dilate(tr, w, h, 2); let n = 0, odd = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x, o = i * 4; if (tr[i] || !nearT[i] || d[o + 3] < 48) continue;
-    let best = Infinity;
-    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; const q = (yy * w + xx) * 4; if (r[q + 3] < 200) continue; const dd = (d[o] - r[q]) ** 2 + (d[o + 1] - r[q + 1]) ** 2 + (d[o + 2] - r[q + 2]) ** 2; if (dd < best) best = dd; }
-    if (best === Infinity) continue; n++; if (best > 100 * 100 && fringeHue(d[o], d[o + 1], d[o + 2])) odd++;
+    // 比對對象:原圖 4 px 內的實心像素;離原圖輪廓 > 4 px 的地方(移出去的金幣、火花)改比這一格自己 4 px 內的內部實心像素
+    // (邊緣和自己內部顏色差很多、又是紫紅 / 綠色相 = 色鍵雜邊;整個物件本來就是紫色時內部也是紫,不算)
+    const near = (src, inner) => { let best = Infinity; for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue; const j = yy * w + xx, q = j * 4; if (inner ? (src[q + 3] < 250 || nearT[j]) : src[q + 3] < 200) continue; const dd = (d[o] - src[q]) ** 2 + (d[o + 1] - src[q + 1]) ** 2 + (d[o + 2] - src[q + 2]) ** 2; if (dd < best) best = dd; } return best; };
+    let best = near(r, false); if (best === Infinity) best = near(d, true);
+    n++; if (best !== Infinity && best > 100 * 100 && fringeHue(d[o], d[o + 1], d[o + 2])) odd++;
   }
   return n ? odd / n : 0;
 }
@@ -709,7 +711,7 @@ export const pixelSha16File = (f) => { const im = decodePng(readFileSync(f)); re
 export function recordQuality(file, id, sheet_sha, fields) {
   if (!/^[a-z0-9]+(\.[a-z0-9-]+)+$/.test(String(id ?? ''))) die('--record 要搭配 --id <anim id>(例如 anim.high1-win)');
   const abs = resolve(file), dir = dirname(abs);
-  if (basename(abs) !== 'quality.json' || !/-(anim|assets)(-\d+)?$/.test(basename(dir)) || basename(dirname(dir)) !== 'out' || basename(dirname(dirname(dir))) !== 'art') die('--record 只接受 art/out/<名稱>-anim(-N)/quality.json 或 art/out/<名稱>-assets(-N)/quality.json(restyle.mjs anims 只讀這些目錄)');
+  if (basename(abs) !== 'quality.json' || !/-(anim|assets)(-\d+)?$/.test(basename(dir)) || basename(dirname(dir)) !== 'out') die('--record 只接受 out/<名稱>-anim(-N)/quality.json 或 out/<名稱>-assets(-N)/quality.json(通常在 art/ 下;restyle.mjs anims 只讀這些目錄)');
   let q = { version: 1, items: {} }; if (existsSync(file)) { try { q = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { die(`${file} 壞了:${e.message}`); } }
   if (!q || typeof q.items !== 'object' || Array.isArray(q.items)) die(`${file} 格式不對(要有 items 物件)`);
   const key = `${id}@${sheet_sha}`;
