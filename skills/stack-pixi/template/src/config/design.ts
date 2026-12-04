@@ -13,7 +13,8 @@ export const GROUP_MAX_SCALE: Readonly<Record<string, number>> = {};
 /**
  * 特效光的顏色(PX-FX-02):依素材主色,只在這裡定義。key = 素材 id(或專案自訂的符號 key)。
  * `main` 給光暈 / 放射光 / 光環,`light` 給星芒 / 火花 / 掃光。
- * FX_TRIGGERS = 會觸發特效演出的 key;src/config/fx-tint.test.ts 檢查每個都在 FX_TINT 裡(沒有 fallback 色)。
+ * FX_TRIGGERS = **所有會傳進 fxTint() 的 key**(每個會觸發特效演出的素材 id);src/config/fx-tint.test.ts 檢查每個都在 FX_TINT 裡(沒有 fallback 色)。
+ * 新增會觸發演出的素材時,同時加進 FX_TRIGGERS 與 FX_TINT;沒列進來的 key 只會在執行到時由 fxTint() 丟錯。
  */
 export interface FxTint { readonly main: number; readonly light: number }
 export const FX_TRIGGERS: readonly string[] = [];

@@ -13,6 +13,12 @@ describe('orientedFit', () => {
   it('leaves a screen already in the game orientation alone', () => {
     expect(orientedFit(1920, 1080, none, true)).toEqual(computeFit(1920, 1080, none));
   });
+  it('does not turn a portrait game on a landscape desktop (it cannot rotate)', () => {
+    expect(orientedFit(1920, 1080, none, false, false)).toEqual(computeFit(1920, 1080, none));
+  });
+  it('does not turn a square (any-orientation) design', () => {
+    expect(orientedFit(390, 844, none, true, true)).toEqual(computeFit(390, 844, none));
+  });
 });
 
 describe('computeFit', () => {

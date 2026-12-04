@@ -190,7 +190,7 @@ export async function drawsDuring(page: Page, ms = 500): Promise<number> {
  */
 export async function captureFrames(page: Page, name: string, timesMs: readonly number[], dir = join(SHOTS_DIR, 'frames')): Promise<string[]> {
   mkdirSync(dir, { recursive: true });
-  await page.evaluate(() => (window as any).__app.ticker.stop());
+  const wasStarted = await page.evaluate(() => { const tk = (window as any).__app.ticker; const s = tk.started as boolean; tk.stop(); return s; });
   const out: string[] = [];
   let now = 0;
   try {
@@ -206,7 +206,7 @@ export async function captureFrames(page: Page, name: string, timesMs: readonly 
     out.push(path);
   }
   } finally {
-    await page.evaluate(() => (window as any).__app.ticker.start()); // also when a step or a screenshot throws
+    if (wasStarted) await page.evaluate(() => (window as any).__app.ticker.start()); // only restart what was running (also when a step throws)
   }
   return out;
 }

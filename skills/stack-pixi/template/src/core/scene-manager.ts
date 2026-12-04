@@ -173,6 +173,8 @@ export class SceneManager {
 
   layout(): void {
     const { width, height } = this.app.screen;
+    // every resize: groups acquired without a tier (panels, HUD) follow the screen even when no tier upgrade check runs
+    setScreenPx(orientedFit(width, height, readSafeArea()).scale, this.app.renderer.resolution);
     this.current?.scene.layout(computeFit(width, height, readSafeArea()));
     this.checkTier();
   }

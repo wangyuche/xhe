@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // SceneManager without pixi or a DOM: the asset module, the error screen, safe area and the dialog watcher are mocked.
+const screen = vi.hoisted(() => ({ px: 1 }));
 const assets = vi.hoisted(() => ({
   acquireGroup: vi.fn(async () => {}),
   releaseGroup: vi.fn(),
@@ -8,7 +9,7 @@ const assets = vi.hoisted(() => ({
   cancelTier: vi.fn(),
   commitTier: vi.fn((_g: string, rebind: () => void) => { rebind(); return true; }),
   groupTier: vi.fn(() => '0.5x'),
-  setScreenPx: vi.fn(),
+  setScreenPx: vi.fn((scale: number, res: number) => { screen.px = scale * res; }),
 }));
 vi.mock('../assets', () => assets);
 vi.mock('./app', () => ({ showError: vi.fn() }));
@@ -21,6 +22,7 @@ vi.mock('../scenes/play/PlayScene', () => ({ default: fakeScene }));
 
 const { SceneManager } = await import('./scene-manager');
 const { DESIGN } = await import('../config/design');
+const { tierFor } = await import('../assets/tier');
 
 function setup() {
   const ticks: Array<() => void> = [];
@@ -162,5 +164,19 @@ describe('PX-RES-07 tier upgrade in SceneManager', () => {
     assets.prepareTier.mockReturnValue(new Promise(() => {}));
     await sm.go('play');
     expect(internals.failedTiers.has('title:1x')).toBe(false);
+  });
+});
+
+describe('screen px for groups acquired without a tier (PX-RES-09)', () => {
+  it('small window at boot → grown: a panel group acquired afterwards gets 1x even when no upgrade check runs', () => {
+    const { sm } = setup();
+    const app = (sm as unknown as { app: { screen: { width: number; height: number } } }).app;
+    app.screen.width = Math.round(DESIGN.width * 0.4); app.screen.height = Math.round(DESIGN.height * 0.4);
+    sm.current = { name: 'title', scene: { root: {}, layout: vi.fn(), setInputEnabled: vi.fn(), destroy: vi.fn() } }; // no rebindTextures: checkTier returns early
+    sm.layout();
+    expect(tierFor('shop', screen.px, 1)).toBe('0.5x');
+    app.screen.width = DESIGN.width; app.screen.height = DESIGN.height;
+    sm.layout();
+    expect(tierFor('shop', screen.px, 1)).toBe('1x');
   });
 });
