@@ -8,6 +8,7 @@ const assets = vi.hoisted(() => ({
   cancelTier: vi.fn(),
   commitTier: vi.fn((_g: string, rebind: () => void) => { rebind(); return true; }),
   groupTier: vi.fn(() => '0.5x'),
+  setScreenPx: vi.fn(),
 }));
 vi.mock('../assets', () => assets);
 vi.mock('./app', () => ({ showError: vi.fn() }));

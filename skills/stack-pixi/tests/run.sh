@@ -115,6 +115,8 @@ r=$(node "$K/scripts/check-quality.mjs" "$P"); rc=$?
 [ $rc = 1 ] && echo "$r" | grep -q 'FX_TRIGGERS' && ok "check-quality:用了 fx 元件但 FX_TRIGGERS 空白 → 失敗" || bad "check-quality FX_TRIGGERS" "$r"
 printf "export const loadFx = () => import('./fx/ParticleLayer');\n" > "$P/src/components/WinGlow.ts"
 tc 1 "check-quality:動態 import('…/fx/…') 也算用了特效(FX_TRIGGERS 空白 → 失敗)" node "$K/scripts/check-quality.mjs" "$P"
+printf "export { upload } from './fx/fx-textures.ts';\n" > "$P/src/components/WinGlow.ts"
+tc 1 "check-quality:帶副檔名的 './fx/fx-textures.ts' 也算用了特效" node "$K/scripts/check-quality.mjs" "$P"
 printf "import { ParticleLayer } from './fx/ParticleLayer';\nexport const L = ParticleLayer;\n" > "$P/src/components/WinGlow.ts"
 cp "$P/src/config/design.ts" "$W/design0.bak"; repl "$P/src/config/design.ts" "export const FX_TRIGGERS: readonly string[] = [];" "export const FX_TRIGGERS: readonly string[] = Object.keys(FX_TINT);"
 t  "check-quality:FX_TRIGGERS 用非字面值(Object.keys(…))也算有設定" node "$K/scripts/check-quality.mjs" "$P"

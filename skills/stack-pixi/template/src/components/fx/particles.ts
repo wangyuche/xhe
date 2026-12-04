@@ -55,7 +55,7 @@ export class ParticlePool {
       if (p.age >= p.life) { p.live = false; p.alpha = 0; this.liveCount--; continue; }
       const k = p.age / p.life;
       p.vy += p.g * dt;
-      p.vx *= 1 - 0.0012 * dt;
+      p.vx *= Math.exp(-0.0012 * dt); // air drag, stable for any frame time (a long frame never flips the sign)
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.rot += p.spin * dt;

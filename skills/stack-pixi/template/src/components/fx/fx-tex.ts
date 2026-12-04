@@ -20,9 +20,8 @@ const smooth = (e0: number, e1: number, x: number): number => {
 };
 
 /**
- * Fill a w × h buffer from `f(nx, ny)` (pixel centre in −1..1 on both axes) → alpha 0..1.
- * `edge` = normalised distance from the centre where the field must already be 0: radial fields are evaluated on r / edge so
- * the outermost pixel ring is guaranteed transparent.
+ * Fill a w × h buffer from `f(nx, ny)` (pixel centre in −1..1 on both axes) → alpha 0..1, rounded once to 8 bits.
+ * Radial fields reach 0 at R_END themselves; the border pixels are cleared here as well, so no texture ends in a hard edge.
  */
 function field(w: number, h: number, f: (nx: number, ny: number) => number): FxPixels {
   const data = new Uint8ClampedArray(w * h * 4);

@@ -1,5 +1,5 @@
 import type { Application, Container } from 'pixi.js';
-import { acquireGroup, cancelTier, commitTier, groupTier, prepareTier, releaseGroup } from '../assets';
+import { acquireGroup, cancelTier, commitTier, groupTier, prepareTier, releaseGroup, setScreenPx } from '../assets';
 import { tierFor, type Tier } from '../assets/tier';
 import { t } from '../i18n';
 import { showError } from './app';
@@ -77,6 +77,7 @@ export class SceneManager {
   /** 群組在目前畫面需要的級別(PX-RES-09);用「轉到正確方向後」的畫面算(直式開機的橫式遊戲,旋轉後也拿 1x)。 */
   private tierOf(group: string): Tier {
     const fit = orientedFit(this.app.screen.width, this.app.screen.height, readSafeArea());
+    setScreenPx(fit.scale, this.app.renderer.resolution); // groups acquired without a tier (panels, HUD) follow the same screen
     return tierFor(group, fit.scale, this.app.renderer.resolution);
   }
 
@@ -102,14 +103,15 @@ export class SceneManager {
       // a scene switch started meanwhile (it already cleared `upgrading` and cancelled this tier): drop the result, let the
       // new scene decide for itself; never mark the old scene's failure on the new one
       if (epoch !== this.upgradeEpoch) { if (ok) cancelTier(group); this.checkTier(); return; }
-      if (!ok) { this.upgrading = undefined; this.failedTiers.add(`${group}:1x`); return; }
+      if (!ok) { this.upgrading = undefined; this.failedTiers.add(`${group}:1x`); this.markTier('failed'); return; }
       const tick = (): void => {
         if (epoch !== this.upgradeEpoch) { this.stopCommitTick(); return; }
         if (cur.scene.texturesIdle && !cur.scene.texturesIdle()) return;
         this.stopCommitTick();
         this.upgrading = undefined;
         // false = the group has other holders (count > 1) that cannot be rebound: stay on 0.5x for this scene
-        if (!commitTier(group, () => cur.scene.rebindTextures!(group))) this.failedTiers.add(`${group}:1x`);
+        if (commitTier(group, () => cur.scene.rebindTextures!(group))) this.markTier('done');
+        else { this.failedTiers.add(`${group}:1x`); this.markTier('shared'); }
       };
       this.commitTick = tick;
       this.app.ticker.add(tick);
@@ -125,6 +127,16 @@ export class SceneManager {
     this.stopCommitTick();
     if (this.upgrading) cancelTier(this.upgrading);
     this.upgrading = undefined;
+  }
+
+  /**
+   * DEV only: tier-upgrade state for the quality E2E (`<html data-tier-upgrade data-scene-group>`): off = the scene did not opt
+   * in, on = waiting / not needed yet, done = upgraded, shared = refused because the group has other holders, failed = 1x load failed.
+   */
+  private markTier(state: 'off' | 'on' | 'done' | 'shared' | 'failed', group?: string): void {
+    if (!import.meta.env.DEV || typeof document === 'undefined') return;
+    document.documentElement.dataset.tierUpgrade = state;
+    if (group) document.documentElement.dataset.sceneGroup = group;
   }
 
   private stopCommitTick(): void {
@@ -150,8 +162,7 @@ export class SceneManager {
     this.current = { name, scene };
     this.failedTiers.clear(); // failures belonged to the previous scene
     scene.setInputEnabled(!this.modalOpen);
-    // DEV only: lets the quality E2E tell "this scene did not opt in to tier upgrades" from "the upgrade failed"
-    if (import.meta.env.DEV && typeof document !== 'undefined') document.documentElement.dataset.tierUpgrade = scene.rebindTextures ? 'on' : 'off';
+    this.markTier(scene.rebindTextures ? 'on' : 'off', def.group);
     this.layout();
     if (prev) {
       prev.scene.destroy();

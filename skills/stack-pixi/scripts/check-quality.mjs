@@ -85,8 +85,8 @@ for (const full of files) {
 }
 
 // 5. fx components in use
-// 靜態 import 與動態 import('…') 都算
-const usesFx = files.some((f) => /(?:from\s+|import\s*\(\s*)['"][^'"]*(?:components\/fx\/|\/fx\/(?:fx-textures|ParticleLayer|particles)['"])/.test(readFileSync(f, 'utf8')));
+// 靜態 import 與動態 import('…') 都算;路徑裡有 /fx/ 就算(./fx/x、../components/fx/x.ts …)
+const usesFx = files.some((f) => /(?:from\s+|import\s*\(\s*)['"][^'"]*\/fx\/[^'"]*['"]/.test(readFileSync(f, 'utf8')));
 if (usesFx) {
   const design = stripComments(read('src/config/design.ts'));
   // 任何不是空陣列的初始值都算有設定(字面值、Object.keys(FX_TINT)、從別處匯入的清單…);`as const` / `satisfies …` 不算

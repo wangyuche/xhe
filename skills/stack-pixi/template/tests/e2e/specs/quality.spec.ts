@@ -119,22 +119,27 @@ test('quality: canvas backing store = CSS size × min(DPR, 3) and follows a DPR 
   await context.close();
 });
 
-test('quality: growing the window upgrades the current scene\'s 0.5x groups to 1x (PX-RES-07)', async ({ browser }) => {
+test('quality: growing the window upgrades the current scene\'s main group from 0.5x to 1x (PX-RES-07)', async ({ browser }) => {
   const small: Size = { name: '800x450', width: 800, height: 450, dsf: 1, mobile: false };
   const { context, page } = await openContext(browser, small);
   const fetched: string[] = [];
   page.on('request', (r) => { const m = /\/([^/?]+@1x\.(?:avif|png|jpg))(\?.*)?$/.exec(r.url()); if (m && !/[?&](url|import)\b/.test(m[2] ?? '')) fetched.push(m[1]!); });
   await gotoReady(page);
   await loadProbe(page);
-  const tiers = (): Promise<Record<string, string | undefined>> => page.evaluate((g) => (window as any).__q.tiers(g), imageGroups);
-  const low = Object.entries(await tiers()).filter(([, t]) => t === '0.5x').map(([g]) => g);
-  test.skip(low.length === 0, '目前場景沒有載入 0.5x 的圖片群組(場景還沒有素材)');
-  const optIn = await page.evaluate(() => document.documentElement.dataset.tierUpgrade);
-  test.skip(optIn === 'off', '目前場景沒有實作 rebindTextures(PX-RES-07 opt-in):持有素材貼圖的場景要實作後才會升級');
+  // SceneManager only upgrades the current scene's own group (dev-only <html data-scene-group data-tier-upgrade>)
+  const state = (): Promise<{ group?: string; upgrade?: string }> => page.evaluate(() => ({ group: document.documentElement.dataset.sceneGroup, upgrade: document.documentElement.dataset.tierUpgrade }));
+  const { group, upgrade } = await state();
+  test.skip(!group, 'SceneManager 沒有寫 data-scene-group(不是 dev server,或 scene-manager.ts 是舊版)');
+  const tierOf = (): Promise<string | undefined> => page.evaluate((g) => (window as any).__q.tiers([g])[g], group!);
+  test.skip(!imageGroups.includes(group!) || (await tierOf()) !== '0.5x', `目前場景的群組 ${group} 沒有圖片或不是 0.5x(場景還沒有素材)`);
+  test.skip(upgrade === 'off', '目前場景沒有實作 rebindTextures(PX-RES-07 opt-in):持有素材貼圖的場景要實作後才會升級');
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.waitForFunction((g) => g.every((x: string) => (window as any).__q.tiers([x])[x] === '1x'), low, { timeout: 30_000 })
-    .catch(() => { throw new Error(`視窗變大後 ${low.join(', ')} 沒有升級成 1x:場景要實作 rebindTextures(group)(PX-RES-07)`); });
-  for (const g of low) expect(fetched.some((f) => Object.values(MANIFESTS[g]!).some((e) => e.files['1x.avif']?.replace(/\.avif$/, '') === f.replace(/\.(avif|png|jpg)$/, ''))), `${g} 的 1x 檔有下載`).toBe(true);
+  await page.waitForFunction((g) => (window as any).__q.tiers([g])[g] === '1x' || ['shared', 'failed'].includes(document.documentElement.dataset.tierUpgrade ?? ''), group!, { timeout: 30_000 })
+    .catch(() => { throw new Error(`視窗變大後 ${group} 沒有升級成 1x,也沒有回報失敗(data-tier-upgrade=${upgrade}):檢查 SceneManager.checkTier 與場景的 texturesIdle()`); });
+  const after = (await state()).upgrade;
+  test.skip(after === 'shared', `${group} 同時被其他持有者使用(例如 HUD),PX-RES-07 依設計不升級(只有一個持有者時才換級別)`);
+  expect(after, `${group} 的 1x 載入失敗(data-tier-upgrade=failed):看 console / 網路請求`).not.toBe('failed');
+  expect(fetched.some((f) => Object.values(MANIFESTS[group!]!).some((e) => e.files['1x.avif']?.replace(/\.avif$/, '') === f.replace(/\.(avif|png|jpg)$/, ''))), `${group} 的 1x 檔有下載`).toBe(true);
   expectNoErrors(page);
   await context.close();
 });
@@ -153,6 +158,11 @@ for (const size of SIZES) {
       const s = await page.evaluate(([g, id, f, k]) => (window as any).__q.show((window as any).__app, g, id, f, k), [t.group, t.id, t.frame, t.scale] as const) as Shown;
       const shot = await page.screenshot({ scale: 'device', animations: 'disabled' });
       await page.evaluate(() => (window as any).__q.hide((window as any).__app));
+      const meta = await sharp(shot).metadata();
+      if (s.x < 0 || s.y < 0 || s.x + s.w > (meta.width ?? 0) || s.y + s.h > (meta.height ?? 0)) {
+        rows.push(`${t.group}/${t.id} 略過:畫出來 ${s.w}×${s.h}dp 比畫面 ${meta.width}×${meta.height} 大(縮小 @scale 或用較大的視窗比對)`);
+        continue;
+      }
       const got = await rgb(shot, s);
       let src = sharp(join(ASSETS, t.group, s.file1x!));
       if (s.frames) {

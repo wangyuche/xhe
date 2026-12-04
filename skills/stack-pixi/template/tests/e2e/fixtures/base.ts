@@ -193,6 +193,7 @@ export async function captureFrames(page: Page, name: string, timesMs: readonly 
   await page.evaluate(() => (window as any).__app.ticker.stop());
   const out: string[] = [];
   let now = 0;
+  try {
   for (const t of [...timesMs].sort((a, b) => a - b)) {
     const steps = Math.max(0, Math.round(((t - now) * 60) / 1000));
     await page.evaluate((n) => {
@@ -204,6 +205,8 @@ export async function captureFrames(page: Page, name: string, timesMs: readonly 
     await page.screenshot({ path, animations: 'disabled' });
     out.push(path);
   }
-  await page.evaluate(() => (window as any).__app.ticker.start());
+  } finally {
+    await page.evaluate(() => (window as any).__app.ticker.start()); // also when a step or a screenshot throws
+  }
   return out;
 }

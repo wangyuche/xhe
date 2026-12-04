@@ -1,6 +1,6 @@
 import { Assets, NineSliceSprite, Rectangle, Texture } from 'pixi.js';
 import { forgetAudio } from '../core/audio';
-import type { Tier } from './tier';
+import { tierFor, type Tier } from './tier';
 
 /**
  * 素材載入(PX-LOAD-01 / 03 / 08、PX-RES-01 / 04 / 05、PX-LIFE-01):
@@ -71,8 +71,17 @@ async function url(group: string, file: string): Promise<string> {
   return load();
 }
 
-/** `t` = tier for this group on the current screen (assets/tier.ts tierFor); ignored when the group is already loaded (use prepareTier / commitTier). */
-export async function acquireGroup(group: string, t: Tier = '1x'): Promise<void> {
+/**
+ * Screen px per design unit (fit scale × renderer resolution) of the current screen: SceneManager keeps it up to date, so groups
+ * loaded outside SceneManager (panels, HUD) without an explicit tier still get the right one (PX-RES-09).
+ */
+let screenPx = 1;
+export function setScreenPx(fitScale: number, resolution: number): void {
+  screenPx = fitScale * (resolution || 1);
+}
+
+/** `t` = tier for this group (default: assets/tier.ts tierFor on the current screen); ignored when the group is already loaded (use prepareTier / commitTier). */
+export async function acquireGroup(group: string, t: Tier = tierFor(group, screenPx, 1)): Promise<void> {
   if (DEV_FLAGS.tier) t = DEV_FLAGS.tier;
   const cur = loaded.get(group);
   if (cur) {
@@ -129,7 +138,9 @@ async function loadImages(group: string, manifest: Manifest, t: Tier): Promise<I
     }));
     if (aliases.length) await Assets.load(aliases.filter((al) => !Assets.cache.has(al)));
   } catch (e) {
-    for (const al of aliases) { const n = (aliasRefs.get(al) ?? 1) - 1; if (n > 0) aliasRefs.set(al, n); else aliasRefs.delete(al); }
+    // a load that failed half way may already have put some textures in the cache: drop our references and unload the ones
+    // nobody else holds (same as a release)
+    releaseAliases(aliases);
     throw e;
   }
   return { aliases, aliasById };
@@ -295,5 +306,7 @@ export function describeTexture(tex: Texture): { group: string; id: string; entr
 /** Tier the group is currently loaded at (undefined = not loaded). */
 export const groupTier = (group: string): Tier | undefined => loaded.get(group)?.tier;
 
+/** 測試用:直接載入一份 manifest 的圖片(驗證失敗時的清理)。 */
+export const __loadImages = (group: string, manifest: Manifest, t: Tier): Promise<unknown> => loadImages(group, manifest, t);
 /** 測試用:群組目前的參考計數(沒載入 = 0)。 */
 export const __refCount = (group: string): number => loaded.get(group)?.count ?? 0;
