@@ -535,7 +535,10 @@ export function warp(src, sx, sy, sw, sh, dw, dh) {
   return out;
 }
 // 主體(alpha ≥ 200)有多少像素偏某個色鍵:偏綠 > 12% → 用洋紅底
-const keyLike = (r, g, b, key) => key === 'green' ? g > r + 40 && g > b + 40 : key === 'magenta' ? Math.min(r, b) > g + 60 : Math.min(r, g, b) >= 230;
+// 和 keyFrame 同一個門檻:色差(spill)超過 s0 = 0.18 × 色鍵自己的 spill 就會開始變透明 → 主體這樣的像素算「接近色鍵」(橄欖綠 / 灰綠也算)
+const spillOf = (type, r, g, b) => type === 'green' ? g - Math.max(r, b) : Math.min(r, b) - g;
+export const keyThreshold = (type, K = KEYS[type]) => Math.max(30, spillOf(type, ...K)) * 0.18;
+const keyLike = (r, g, b, key) => key === 'white' ? Math.min(r, g, b) >= WHITE : spillOf(key, r, g, b) > keyThreshold(key);
 function keyShare(img, key) { let n = 0, t = 0; for (let i = 0; i < img.data.length; i += 4) if (img.data[i + 3] >= 200) { t++; if (keyLike(img.data[i], img.data[i + 1], img.data[i + 2], key)) n++; } return t ? n / t : 0; }
 export function pickKey(sym) { return keyShare(sym, 'green') > 0.12 ? 'magenta' : 'green'; }
 export function animRef(sym, VW, VH, key = 'auto') {
@@ -561,8 +564,8 @@ export function detectKey(img) {
 export function keyFrame(img, key) {
   if (key.type === 'white') { const out = keyWhite(img); shrinkAndFill(out); return out; }
   const { width: w, height: h, data } = img, N = w * h, K = key.K, out = { width: w, height: h, hasAlpha: true, data: Buffer.from(data) }, d = out.data;
-  const spill = (r, g, b) => key.type === 'green' ? g - Math.max(r, b) : Math.min(r, b) - g;
-  const sK = Math.max(30, spill(...K)), s0 = sK * 0.18;
+  const spill = (r, g, b) => spillOf(key.type, r, g, b);
+  const sK = Math.max(30, spill(...K)), s0 = keyThreshold(key.type, K);
   for (let i = 0; i < N; i++) {
     const o = i * 4, r = d[o], g = d[o + 1], b = d[o + 2];
     const a = 1 - Math.min(1, Math.max(0, (spill(r, g, b) - s0) / (sK - s0)));

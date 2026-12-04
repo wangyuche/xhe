@@ -204,8 +204,9 @@ function planSemantic(obj, inventory, errs) {
   });
   // 中獎動畫:盤點看到像中獎演出的動畫 → 每個 symbol 都要明確標 win_anim(有 / 沒有),而且至少一個有(漏標 = 第二次不會做 anim.*-win)
   if (inventory) {
-    const anims = Array.isArray(inventory.animations) ? inventory.animations : [];
-    const winLike = anims.reduce((n, a) => n + (Array.isArray(a?.animations) ? a.animations.filter(x => x?.win_like).length : 0), 0);
+    // 多個 inventory(盤點 + 說明頁…)會重複載入同一份 spritesheet:動畫組以 kind + url、動畫以 url + name 去重
+    const anims = [...new Map((Array.isArray(inventory.animations) ? inventory.animations : []).filter(a => a && typeof a === 'object').map(a => [`${a.kind}|${a.url}`, a])).values()];
+    const winLike = new Set(anims.flatMap(a => Array.isArray(a?.animations) ? a.animations.filter(x => x?.win_like).map(x => `${a.url}|${x.name}`) : [])).size;
     // 有動畫設定、但沒有像中獎的名稱(Spine 二進位 .skel 讀不到名稱、名稱藏在 JS bundle、只有大獎演出):一樣要每個符號明確標 win_anim(至少 has: false),或寫 win_anim_confirmed_none
     if (!winLike && anims.length) {
       const syms = items.filter(a => typeof a?.role === 'string' && a.role.startsWith('symbol-'));

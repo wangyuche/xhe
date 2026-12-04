@@ -65,10 +65,12 @@ export function planSources(inv) {
     for (const f of at.frames ?? []) { names.push(f.name); add(f.sha256, f.frame_width ?? f.width, f.frame_height ?? f.height); }
   }
   // 動畫設定(Spine skeleton / 序列):網址與動畫名稱也是原作用語
-  for (const an of inv?.animations ?? []) { urlWords(an.url); for (const a of an.animations ?? []) names.push(a.name); }
+  // 動畫名稱拆詞後去掉常見動作詞(loop、appear、highlight、win…):這些是一般用詞,不是原作題材,進 stems 會誤擋 plan 的描述
+  for (const an of inv?.animations ?? []) { urlWords(an.url); for (const a of an.animations ?? []) names.push(words(a.name).filter(w => !ANIM_WORDS.has(w)).join(' ')); }
   return { source_fingerprints: [...fp.values()].sort((a, b) => a.sha256.localeCompare(b.sha256)), source_stems: stemHashes(names) };
 }
 
+export const ANIM_WORDS = new Set(['anim', 'anims', 'animation', 'loop', 'loops', 'looping', 'appear', 'appears', 'appearance', 'disappear', 'highlight', 'highlights', 'highlighted', 'hit', 'hits', 'glow', 'glows', 'intro', 'outro', 'idle', 'win', 'wins', 'winning', 'spin', 'spins', 'spinning', 'land', 'landing', 'lands', 'stop', 'start', 'end', 'show', 'hide', 'fade', 'enter', 'exit', 'open', 'close', 'play', 'shine', 'shake', 'bounce', 'pulse', 'blink', 'flash', 'burst', 'pop', 'drop', 'fall', 'sparkle', 'celebrate', 'celebration', 'payout', 'active', 'static', 'normal', 'default', 'trigger', 'expand', 'collect', 'move', 'turn', 'rotate', 'scale', 'zoom', 'out']);
 // PNG 像素雜湊(重新編碼過的複本也認得):sha256("<寬>x<高>\n" + RGBA8),img = sprite.mjs decodePng 的結果
 export const pixelHash = (img) => createHash('sha256').update(`${img.width}x${img.height}\n`).update(img.data).digest('hex');
 
@@ -95,10 +97,19 @@ export function animationsFrom(obj, url) {
   const list = Object.entries(obj.animations).filter(([, v]) => Array.isArray(v) && v.length >= 2).map(([name, v]) => ({ name, frames: v.length, win_like: isWinLike(name) }));
   return list.length ? { kind: 'sequence', url, animations: list } : null;
 }
-// 圖集裡「同名 + 流水號」的 frame(coin_win_0001…)≥ 3 張 → 序列動畫
+// 圖集裡「同名 + 流水號」的 frame(coin_win_0001…)→ 序列動畫:至少 4 張、尺寸都一樣、編號連續;
+// 靜態編號圖不算:前綴少於 3 個字母(L1..L5)、或最後一個詞是 symbol / high / low / icon / card / line / payline / frame / button / number 類(symbol_01..08、win_line_01..20)
+const SEQ_EXCLUDE = new Set(['symbol', 'symbols', 'sym', 'high', 'low', 'icon', 'icons', 'card', 'cards', 'item', 'items', 'line', 'lines', 'payline', 'paylines', 'frame', 'frames', 'btn', 'button', 'buttons', 'num', 'number', 'numbers', 'digit', 'digits', 'reel', 'reels', 'bg', 'level', 'lv']);
 export function frameSequences(atlas) {
   const groups = new Map();
-  for (const f of atlas?.frames ?? []) { const m = /^(.*?)[-_. ]?(\d{1,4})(\.[a-z0-9]+)?$/i.exec(String(f.name)); if (!m || !m[1]) continue; groups.set(m[1], (groups.get(m[1]) ?? 0) + 1); }
-  const list = [...groups].filter(([, n]) => n >= 3).map(([name, frames]) => ({ name, frames, win_like: isWinLike(name) }));
+  for (const f of atlas?.frames ?? []) { const m = /^(.*?)[-_. ]?(\d{1,4})(\.[a-z0-9]+)?$/i.exec(String(f.name)); if (!m || !m[1]) continue; if (!groups.has(m[1])) groups.set(m[1], []); groups.get(m[1]).push({ n: Number(m[2]), w: f.width, h: f.height }); }
+  const isSeq = (prefix, fs) => {
+    const w = words(prefix);
+    if (fs.length < 4 || prefix.replace(/[^a-z]/gi, '').length < 3 || !w.length || SEQ_EXCLUDE.has(w.at(-1))) return false;
+    if (fs.some(f => f.w !== fs[0].w || f.h !== fs[0].h)) return false;
+    const ns = [...new Set(fs.map(f => f.n))].sort((a, b) => a - b);
+    return ns.length === fs.length && ns.at(-1) - ns[0] === ns.length - 1;
+  };
+  const list = [...groups].filter(([p, fs]) => isSeq(p, fs)).map(([name, fs]) => ({ name, frames: fs.length, win_like: isWinLike(name) }));
   return list.length ? { kind: 'sequence', url: atlas.url, animations: list } : null;
 }

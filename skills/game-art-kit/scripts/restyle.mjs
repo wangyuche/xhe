@@ -478,14 +478,13 @@ export function pendingItems(planPath, { art: artArg, redo = [] }) {
     else todo.push({ id: item.id, reason: st.reason });
   }
   // 中獎動畫(ComfyUI,不送 Codex、不算張數):還沒交付的列在 win_anims.todo,第 0 步要算進 ComfyUI 生成次數
-  const af = join(art, 'assets', 'assets.json'); let have = []; if (existsSync(af)) { try { have = (JSON.parse(readFileSync(af, 'utf8')).assets ?? []).map(a => a?.id); } catch { /* 交給 anims 檢查 */ } }
-  // 已交付但品質記錄不齊或第一格符號換過 → 也列 todo(附原因)
-  let assetsList = []; if (existsSync(af)) { try { assetsList = JSON.parse(readFileSync(af, 'utf8')).assets ?? []; } catch { /* */ } }
+  // 已交付但品質記錄不齊或第一格符號換過 → 也列 todo(附原因);assets.json 只讀一次
+  const af = join(art, 'assets', 'assets.json'); let assetsList = []; if (existsSync(af)) { try { assetsList = JSON.parse(readFileSync(af, 'utf8')).assets ?? []; } catch { /* 交給 anims 檢查 */ } }
   const win_anims = { todo: [], delivered: [] };
   for (const i of plan.items.filter(x => x.win_anim?.has)) {
     const id = winAnimId(i), a = assetsList.find(x => x?.id === id);
-    if (!have.includes(id) || !a) { win_anims.todo.push({ id, reason: '還沒交付' }); continue; }
-    const q = animQuality(art, i, a);
+    if (!a) { win_anims.todo.push({ id, reason: '還沒交付' }); continue; }
+    const q = animQuality(art, i, a, assetsList);
     if (q.problem) win_anims.todo.push({ id, reason: q.problem }); else win_anims.delivered.push(id);
   }
   return { ok: true, anchor: !!anchor_sha, count: todo.length, items: todo, skipped, blocked, undecided, reprocess, win_anims, ...(anchor_sha ? {} : { note: '還沒有 anchor.png:要先 pick 選定試作' }), ...(style && !style.style ? { style_empty: true } : {}) };
@@ -512,12 +511,14 @@ export function needs(planPath, { out, art: artArg }) {
 
 // 交付的中獎動畫有沒有品質記錄(art/out/*-anim/quality.json,sprite.mjs check --ref / compare 加 --record 寫的):
 // 記錄的 sheet 雜湊 = 交付檔、check_ref pass、有對照圖、第一格的符號雜湊 = 目前交付的符號(重做符號後舊動畫不算完成)
-export function animQuality(art, sym, a) {
-  const symAsset = (() => { const f = join(art, 'assets', 'assets.json'); try { return (JSON.parse(readFileSync(f, 'utf8')).assets ?? []).find(x => x?.id === sym.id); } catch { return null; } })();
+export function animQuality(art, sym, a, assetsList = null) {
+  const list = assetsList ?? (() => { try { return JSON.parse(readFileSync(join(art, 'assets', 'assets.json'), 'utf8')).assets ?? []; } catch { return []; } })();
+  const symAsset = list.find(x => x?.id === sym.id);
   const symFile = symAsset?.files?.[0] ? join(art, 'assets', symAsset.files[0]) : null;
   const animFile = a.files?.[0] ? join(art, 'assets', a.files[0]) : null;
   if (!animFile || !existsSync(animFile)) return { problem: '檔案不存在' };
   const sheet = fileSha16(animFile), symSha = symFile && existsSync(symFile) ? fileSha16(symFile) : null;
+  if (!symSha) return { problem: `找不到交付的 ${sym.id} 檔案(assets.json 沒有它或檔案不見):第一格的符號要先交付,中獎動畫才能確認` };
   // 所有 art/out/*-anim/quality.json 裡 id 與 sheet 雜湊都符合的記錄,依記錄的 at 排序取最新(目錄名的字典序不可靠:-anim-10 < -anim-2);壞掉的檔先記下,找不到記錄時才列出
   const out = join(art, 'out'), recs = [], broken = [];
   if (existsSync(out)) for (const d of readdirSync(out).filter(d => /-anim(-\d+)?$/.test(d))) {
@@ -526,13 +527,16 @@ export function animQuality(art, sym, a) {
     for (const r of Object.values(q?.items ?? {})) if (r && r.id === a.id && r.sheet_sha === sheet) recs.push({ d, r });
   }
   recs.sort((p, q) => (Date.parse(p.r.at) || 0) - (Date.parse(q.r.at) || 0));
+  // 同一張 sheet 的記錄可能分在不同 -anim 目錄(check 寫在一個、compare 寫在另一個):依時間合併,每個欄位取最新;對照圖路徑相對寫它的那個目錄
+  let merged = null, compareDir = null;
+  for (const { d, r } of recs) { merged = { ...(merged ?? {}), ...r }; if (r.compare != null) compareDir = d; }
   const how = `跑 sprite.mjs check <sheet> … --ref <${sym.id} 的 1x 圖> --density <d> --record art/out/<日期>-anim/quality.json --id ${a.id} 與 sprite.mjs compare … --record 同一個檔`;
-  const hit = recs.at(-1);
+  const hit = merged && { d: compareDir, r: merged };
   if (!hit) return { problem: `沒有交付的這張的 check --ref 記錄(或記錄的是別張):${how}${broken.length ? `;這些品質記錄壞了(不是 JSON),讀不到:${broken.join(', ')}` : ''}` };
   if (hit.r.check_ref !== 'pass') return { problem: `check --ref 記錄是 ${hit.r.check_ref ?? '空的'}(不通過的不能交付):照訊息 hybrid 或重跑影片` };
   if (!hit.r.compare || hit.r.compare_sheet_sha !== sheet || !existsSync(join(out, hit.d, hit.r.compare))) return { problem: `沒有這張的對照圖記錄:${how}` };
-  if (symSha && hit.r.symbol_sha !== symSha) return { problem: `第一格的 ${sym.id} 已經換過(重做符號後):以新的 ${sym.id} 重做中獎動畫`, stale: true };
-  return { ok: true, record: `out/${hit.d}/quality.json` };
+  if (hit.r.symbol_sha !== symSha) return { problem: `第一格的 ${sym.id} 已經換過(重做符號後):以新的 ${sym.id} 重做中獎動畫`, stale: true };
+  return { ok: true, records: [...new Set(recs.map(x => `out/${x.d}/quality.json`))] };
 }
 export const winAnimNeed = (i) => ({ id: winAnimId(i), type: 'frames', group: WIN_ANIM.group, purpose: `win-anim of ${i.id}: 中獎循環(第一格 = 交付的 ${i.id};ComfyUI wan22-i2v-14b + sprite.mjs hybrid,首尾接得上)`, width: i.width, height: i.height, frames: { count: WIN_ANIM.count, fps: WIN_ANIM.fps } });
 
