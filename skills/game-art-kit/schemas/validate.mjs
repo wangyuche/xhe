@@ -204,13 +204,12 @@ function planSemantic(obj, inventory, errs) {
   });
   // 中獎動畫:盤點看到像中獎演出的動畫 → 每個 symbol 都要明確標 win_anim(有 / 沒有),而且至少一個有(漏標 = 第二次不會做 anim.*-win)
   if (inventory) {
-    // 多個 inventory(盤點 + 說明頁…)會重複載入同一份 spritesheet:動畫組以 kind + url、動畫以 url + name 去重
-    const anims = [...new Map((Array.isArray(inventory.animations) ? inventory.animations : []).filter(a => a && typeof a === 'object').map(a => [`${a.kind}|${a.url}`, a])).values()];
-    const winLike = new Set(anims.flatMap(a => Array.isArray(a?.animations) ? a.animations.filter(x => x?.win_like).map(x => `${a.url}|${x.name}`) : [])).size;
+    // 逐個動畫以 kind|url|名稱去重(stems.mjs animSummary,inventory.mjs 摘要同一套)
+    const sum = stemsMod.animSummary(inventory.animations), winLike = sum.win_like, anims = { length: sum.animations + sum.binary };
     // 有動畫設定、但沒有像中獎的名稱(Spine 二進位 .skel 讀不到名稱、名稱藏在 JS bundle、只有大獎演出):一樣要每個符號明確標 win_anim(至少 has: false),或寫 win_anim_confirmed_none
     if (!winLike && anims.length) {
       const syms = items.filter(a => typeof a?.role === 'string' && a.role.startsWith('symbol-'));
-      const undecided = syms.filter(a => !a.win_anim).map(a => a.id), bin = anims.filter(a => a?.kind === 'spine-binary').length;
+      const undecided = syms.filter(a => !a.win_anim).map(a => a.id), bin = sum.binary;
       if (undecided.length && obj.win_anim_confirmed_none !== true) errs.push(`win_anim:盤點看到 ${anims.length} 組動畫設定${bin ? `(其中 ${bin} 個是 Spine 二進位,讀不到動畫名稱)` : ''},但認不出哪些是中獎演出;這些符號沒標 win_anim:${undecided.join(', ')}(依截圖判斷每個符號寫 {"has": true|false},或確定都沒有時在 plan 寫 "win_anim_confirmed_none": true;回報要列出請使用者確認)`);
     }
     if (winLike) {

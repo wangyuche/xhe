@@ -97,6 +97,18 @@ export function animationsFrom(obj, url) {
   const list = Object.entries(obj.animations).filter(([, v]) => Array.isArray(v) && v.length >= 2).map(([name, v]) => ({ name, frames: v.length, win_like: isWinLike(name) }));
   return list.length ? { kind: 'sequence', url, animations: list } : null;
 }
+// 動畫設定的計數(validate.mjs plan 與 inventory.mjs 摘要共用):逐個動畫以 kind|url|名稱去重(同一份 spritesheet 的 animations 與流水號序列、
+// multipack、多個 inventory 重複載入都不會互相覆蓋);spine-binary(沒有名稱)以 url 計
+export function animSummary(animations) {
+  const named = new Map(), binary = new Set(), groups = new Set();
+  for (const a of Array.isArray(animations) ? animations : []) {
+    if (!a || typeof a !== 'object') continue;
+    groups.add(`${a.kind}|${a.url}`);
+    if (a.kind === 'spine-binary') { binary.add(String(a.url)); continue; }
+    for (const x of Array.isArray(a.animations) ? a.animations : []) if (x && x.name != null) { const k = `${a.kind}|${a.url}|${x.name}`; named.set(k, (named.get(k) ?? false) || !!x.win_like); }
+  }
+  return { groups: groups.size, animations: named.size, win_like: [...named.values()].filter(Boolean).length, binary: binary.size };
+}
 // 圖集裡「同名 + 流水號」的 frame(coin_win_0001…)→ 序列動畫:至少 4 張、尺寸都一樣、編號連續;
 // 靜態編號圖不算:前綴少於 3 個字母(L1..L5)、或最後一個詞是 symbol / high / low / icon / card / line / payline / frame / button / number 類(symbol_01..08、win_line_01..20)
 const SEQ_EXCLUDE = new Set(['symbol', 'symbols', 'sym', 'high', 'low', 'icon', 'icons', 'card', 'cards', 'item', 'items', 'line', 'lines', 'payline', 'paylines', 'frame', 'frames', 'btn', 'button', 'buttons', 'num', 'number', 'numbers', 'digit', 'digits', 'reel', 'reels', 'bg', 'level', 'lv']);

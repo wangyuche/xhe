@@ -45,7 +45,7 @@
 import { readFileSync, writeFileSync, mkdirSync, realpathSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { dirname, basename, relative } from 'node:path';
+import { dirname, basename, relative, resolve } from 'node:path';
 import { inflateSync, deflateSync } from 'node:zlib';
 
 // CRC32(zlib.crc32 要 Node 22.2 以上,自己算以支援 22.0)
@@ -693,10 +693,13 @@ export function compareToRef(img, ref, { width: W, height: H, frames = 1, column
 }
 // 品質記錄(art/out/<日期>-anim/quality.json):check --ref 與 compare 加 --record <檔> --id <anim id> 時寫入,restyle.mjs anims 依它確認交付的那張有跑過檢查與對照圖
 export const sha16File = (f) => createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16);
+// 像素雜湊(和 stems.mjs pixelHash 同一個算法):重新編碼過的同一張圖也相同,只看畫的內容
+export const pixelSha16File = (f) => { const im = decodePng(readFileSync(f)); return createHash('sha256').update(`${im.width}x${im.height}\n`).update(im.data).digest('hex').slice(0, 16); };
 // 以 id + 檢查的 sheet 雜湊為鍵:同一個 anim 檢查多個候選時,後面的不會蓋掉前面那張的記錄
 export function recordQuality(file, id, sheet_sha, fields) {
   if (!/^[a-z0-9]+(\.[a-z0-9-]+)+$/.test(String(id ?? ''))) die('--record 要搭配 --id <anim id>(例如 anim.high1-win)');
-  if (basename(file) !== 'quality.json') die('--record 的檔名要是 quality.json(放在 art/out/<日期>-anim/)');
+  const abs = resolve(file), dir = dirname(abs);
+  if (basename(abs) !== 'quality.json' || !/-anim(-\d+)?$/.test(basename(dir)) || basename(dirname(dir)) !== 'out' || basename(dirname(dirname(dir))) !== 'art') die('--record 只接受 art/out/<名稱>-anim(-N)/quality.json(restyle.mjs anims 只讀這些目錄)');
   let q = { version: 1, items: {} }; if (existsSync(file)) { try { q = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { die(`${file} 壞了:${e.message}`); } }
   if (!q || typeof q.items !== 'object' || Array.isArray(q.items)) die(`${file} 格式不對(要有 items 物件)`);
   const key = `${id}@${sheet_sha}`;
@@ -771,7 +774,7 @@ if (isMain) {
       if (flags.record != null) {
         if (flags.ref == null) die('--record 只和 --ref 一起用');
         const fr = info.filter(x => x.sharpness != null);
-        recordQuality(flags.record, flags.id, sha16File(pos[0]), { check_ref: errs.length ? 'fail' : 'pass', symbol_sha: sha16File(flags.ref), frames, density: Number(flags.density), first_1x: fr[0]?.sharpness_1x ?? null, sharp_min: fr.length ? Math.min(...fr.map(x => x.sharpness)) : null, fringe_max: fr.length ? Math.max(...fr.map(x => x.fringe)) : null, block_min: fr.length ? Math.min(...fr.map(x => x.block)) : null });
+        recordQuality(flags.record, flags.id, sha16File(pos[0]), { check_ref: errs.length ? 'fail' : 'pass', symbol_sha: pixelSha16File(flags.ref), frames, density: Number(flags.density), first_1x: fr[0]?.sharpness_1x ?? null, sharp_min: fr.length ? Math.min(...fr.map(x => x.sharpness)) : null, fringe_max: fr.length ? Math.max(...fr.map(x => x.fringe)) : null, block_min: fr.length ? Math.min(...fr.map(x => x.block)) : null });
       }
       console.log(JSON.stringify({ ok: errs.length === 0, errors: errs, frames: info }));
       process.exit(errs.length ? 1 : 0);

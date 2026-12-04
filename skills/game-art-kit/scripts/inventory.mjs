@@ -20,7 +20,7 @@ import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { decodePng } from './sprite.mjs';
-import { pixelHash, animationsFrom, frameSequences } from './stems.mjs';
+import { pixelHash, animationsFrom, frameSequences, animSummary } from './stems.mjs';
 
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const USAGE = '用法:node inventory.mjs <網址> --out <目錄> [--wait 15] [--click x,y[@秒]]... [--mobile] [--load-timeout 30]';
@@ -102,7 +102,7 @@ async function doFinish(code) {
   result.exit = code;
   writeFileSync(join(out, 'inventory.json'), JSON.stringify(result, null, 1) + '\n');
   const frames = result.atlases.reduce((s, a) => s + a.frames.length, 0);
-  console.log(JSON.stringify({ ok: code === 0, exit: code, inventory: join(out, 'inventory.json'), final_url: result.final_url, http: result.http, shots: result.shots.map(s => s.file), images: result.images.length, atlases: result.atlases.length, frames, animations: result.animations.reduce((s, a) => s + a.animations.length, 0), win_like: result.animations.reduce((s, a) => s + a.animations.filter(x => x.win_like).length, 0), canvas: result.viewports.map(v => v.canvas), adaptive_canvas: result.adaptive_canvas, errors: result.errors }));
+  console.log(JSON.stringify({ ok: code === 0, exit: code, inventory: join(out, 'inventory.json'), final_url: result.final_url, http: result.http, shots: result.shots.map(s => s.file), images: result.images.length, atlases: result.atlases.length, frames, ...(({ animations, win_like, binary }) => ({ animations, win_like, spine_binary: binary }))(animSummary(result.animations)), canvas: result.viewports.map(v => v.canvas), adaptive_canvas: result.adaptive_canvas, errors: result.errors }));
   process.exit(code);
 }
 class Exit extends Error { constructor(code, m) { super(m); this.exitCode = code; } }

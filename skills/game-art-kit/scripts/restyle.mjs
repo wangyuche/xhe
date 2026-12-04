@@ -517,8 +517,9 @@ export function animQuality(art, sym, a, assetsList = null) {
   const symFile = symAsset?.files?.[0] ? join(art, 'assets', symAsset.files[0]) : null;
   const animFile = a.files?.[0] ? join(art, 'assets', a.files[0]) : null;
   if (!animFile || !existsSync(animFile)) return { problem: '檔案不存在' };
-  const sheet = fileSha16(animFile), symSha = symFile && existsSync(symFile) ? fileSha16(symFile) : null;
-  if (!symSha) return { problem: `找不到交付的 ${sym.id} 檔案(assets.json 沒有它或檔案不見):第一格的符號要先交付,中獎動畫才能確認` };
+  // 第一格符號比像素雜湊(重新存檔不算換過;check --record 記的是 --ref 的像素雜湊)
+  const sheet = fileSha16(animFile), symSha = symFile && existsSync(symFile) ? (() => { try { return pixelHash(decodePng(readFileSync(symFile))).slice(0, 16); } catch { return null; } })() : null;
+  if (!symSha) return { problem: `找不到交付的 ${sym.id} 檔案(assets.json 沒有它、檔案不見或不是 PNG):第一格的符號要先交付,中獎動畫才能確認` };
   // 所有 art/out/*-anim/quality.json 裡 id 與 sheet 雜湊都符合的記錄,依記錄的 at 排序取最新(目錄名的字典序不可靠:-anim-10 < -anim-2);壞掉的檔先記下,找不到記錄時才列出
   const out = join(art, 'out'), recs = [], broken = [];
   if (existsSync(out)) for (const d of readdirSync(out).filter(d => /-anim(-\d+)?$/.test(d))) {
@@ -535,6 +536,7 @@ export function animQuality(art, sym, a, assetsList = null) {
   if (!hit) return { problem: `沒有交付的這張的 check --ref 記錄(或記錄的是別張):${how}${broken.length ? `;這些品質記錄壞了(不是 JSON),讀不到:${broken.join(', ')}` : ''}` };
   if (hit.r.check_ref !== 'pass') return { problem: `check --ref 記錄是 ${hit.r.check_ref ?? '空的'}(不通過的不能交付):照訊息 hybrid 或重跑影片` };
   if (!hit.r.compare || hit.r.compare_sheet_sha !== sheet || !existsSync(join(out, hit.d, hit.r.compare))) return { problem: `沒有這張的對照圖記錄:${how}` };
+  if (hit.r.frames !== a.frames?.count || (a.density != null && Math.abs((hit.r.density ?? 0) - a.density) > 1e-3)) return { problem: `品質記錄檢查的是 ${hit.r.frames} 格、density ${hit.r.density},交付的是 ${a.frames?.count} 格、density ${a.density}:用交付的參數重跑 check --ref --record` };
   if (hit.r.symbol_sha !== symSha) return { problem: `第一格的 ${sym.id} 已經換過(重做符號後):以新的 ${sym.id} 重做中獎動畫`, stale: true };
   return { ok: true, records: [...new Set(recs.map(x => `out/${x.d}/quality.json`))] };
 }
