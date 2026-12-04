@@ -79,8 +79,7 @@ paths: ["**/src/scenes/**/*.ts", "**/src/core/**/*.ts", "**/src/components/**/*.
 - **PX-FX-02(MUST)** 光效依素材主色著色:顏色表只在 `config/design.ts` 的 `FX_TINT` 定義(`main` 給光暈 / 放射光 / 光環,`light` 給星芒 / 火花 / 掃光),會觸發演出的 key 列在 `FX_TRIGGERS`,元件透過 `fxTint(key)` 取(沒有設定色就丟錯,不靜默變白光);不在元件裡寫色碼。檢查:`src/config/fx-tint.test.ts`(每個 `FX_TRIGGERS` 都有 `FX_TINT`)、`check-quality`(用了 fx 元件但 `FX_TRIGGERS` 空白 → 失敗)。
 - **PX-FX-03(MUST)** 粒子用固定池(`ParticlePool`,上限 = budgets「## 特效」的 `fx_particles_max`),滿了就少噴,不擴充、不在每次演出時 new;每個池位的 Sprite 建立一次。檢查:`particles.test.ts` 範本(上限、物件重複使用);專案的中獎情境另測同時存活數上限。
 - **PX-FX-04(MUST)** `prefers-reduced-motion` 或快轉 / 跳過時不播粒子、閃光、旋轉、掃光,只留靜態高亮(PX-A11Y-06 的延伸;`ParticleLayer.burst(o, skip)`)。
-- **PX-FX-05(MUST)** 新增或修改特效演出時,交付附改前 / 改後的逐格對照圖(同一時間點,至少起手、高峰、循環各一格;E2E fixture `captureFrames()` 截圖,改前版本 = 改動前 commit 的 `git archive` 解到 `<tmp>/base/`(和效能「不得退步」共用同一份),在那裡跑同一支測試,`node <skill>/scripts/check-quality.mjs <project> [--baseline <json>]   # 畫質 / 特效結構(只看骨架專案;外部專案 = 3)
-node <skill>/scripts/frame-compare.mjs --before <dir> --after <dir> --out <png>` 拼圖),能錄影就附錄影。全新特效(改前版本沒有這個演出)只附改後逐格,並註明「全新,無改前」。
+- **PX-FX-05(MUST)** 新增或修改特效演出時,交付附改前 / 改後的逐格對照圖(同一時間點,至少起手、高峰、循環各一格;E2E fixture `captureFrames()` 截圖,改前版本 = 改動前 commit 的 `git archive` 解到 `<tmp>/base/`(和效能「不得退步」共用同一份),在那裡跑同一支測試,再用 `node <skill>/scripts/frame-compare.mjs --before <dir> --after <dir> --out <png>` 拼圖),能錄影就附錄影。全新特效(改前版本沒有這個演出)只附改後逐格,並註明「全新,無改前」。
 
 ### A11Y 無障礙
 - **PX-A11Y-01(MUST)** 可操作的 Pixi 物件設 `accessible = true`、`accessibleType = 'button'`、`accessibleTitle`(來自 i18n);Pixi 的 a11y 層把 title 寫進 div 的 `title`,E2E 用 `[title="…"]` 選。

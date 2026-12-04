@@ -1,5 +1,5 @@
 import type { Application, Container } from 'pixi.js';
-import { acquireGroup, commitTier, groupTier, prepareTier, releaseGroup } from '../assets';
+import { acquireGroup, cancelTier, commitTier, groupTier, prepareTier, releaseGroup } from '../assets';
 import { tierFor, type Tier } from '../assets/tier';
 import { t } from '../i18n';
 import { showError } from './app';
@@ -99,9 +99,10 @@ export class SceneManager {
     if (groupTier(group) !== '0.5x' || this.tierOf(group) !== '1x') return;
     this.upgrading = group;
     void prepareTier(group, '1x').then((ok) => {
-      if (!ok || this.current !== cur) { this.upgrading = undefined; return; } // 場景已離開:releaseGroup 會取消暫存的級別
+      if (!ok) { this.upgrading = undefined; return; }
+      if (this.current !== cur) { this.dropUpgrade(group); return; }
       const tick = (): void => {
-        if (this.current !== cur) { this.stopCommitTick(); this.upgrading = undefined; return; }
+        if (this.current !== cur) { this.stopCommitTick(); this.dropUpgrade(group); return; }
         if (cur.scene.texturesIdle && !cur.scene.texturesIdle()) return;
         this.stopCommitTick();
         this.upgrading = undefined;
@@ -110,6 +111,16 @@ export class SceneManager {
       this.commitTick = tick;
       this.app.ticker.add(tick);
     });
+  }
+
+  /**
+   * 準備好的級別沒有換上就換了場景:丟掉暫存的那一份(新場景可能共用同一群組,releaseGroup 不會清掉它,
+   * 否則 1x / 0.5x 兩份貼圖並存),再讓新場景自己判斷要不要升級。
+   */
+  private dropUpgrade(group: string): void {
+    cancelTier(group);
+    this.upgrading = undefined;
+    this.checkTier();
   }
 
   private stopCommitTick(): void {

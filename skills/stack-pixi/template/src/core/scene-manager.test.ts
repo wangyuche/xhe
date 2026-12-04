@@ -1,0 +1,80 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// SceneManager without pixi or a DOM: the asset module, the error screen, safe area and the dialog watcher are mocked.
+const assets = vi.hoisted(() => ({
+  acquireGroup: vi.fn(async () => {}),
+  releaseGroup: vi.fn(),
+  prepareTier: vi.fn(),
+  cancelTier: vi.fn(),
+  commitTier: vi.fn((_g: string, rebind: () => void) => { rebind(); return true; }),
+  groupTier: vi.fn(() => '0.5x'),
+}));
+vi.mock('../assets', () => assets);
+vi.mock('./app', () => ({ showError: vi.fn() }));
+vi.mock('./safe-area', () => ({ readSafeArea: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
+vi.mock('./modal-guard', () => ({ watchModalDialogs: () => () => {} }));
+
+const { SceneManager } = await import('./scene-manager');
+const { DESIGN } = await import('../config/design');
+
+function setup() {
+  const ticks: Array<() => void> = [];
+  const app = {
+    screen: { width: DESIGN.width, height: DESIGN.height }, // fit scale 1 → the group needs 1x
+    renderer: { resolution: 1, on: vi.fn() },
+    ticker: { add: (f: () => void) => ticks.push(f), remove: (f: () => void) => { const i = ticks.indexOf(f); if (i >= 0) ticks.splice(i, 1); } },
+    stage: { addChild: vi.fn() },
+  };
+  const sm = new SceneManager(app as never);
+  const scene = (name: string) => ({ name, scene: { root: {}, layout: vi.fn(), setInputEnabled: vi.fn(), destroy: vi.fn(), rebindTextures: vi.fn() } });
+  return { sm: sm as unknown as { current: unknown; layout(): void }, ticks, scene };
+}
+const deferred = () => { let resolve!: (v: boolean) => void; const p = new Promise<boolean>((r) => { resolve = r; }); return { p, resolve }; };
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe('PX-RES-07 tier upgrade in SceneManager', () => {
+  beforeEach(() => { for (const f of Object.values(assets)) f.mockClear(); assets.groupTier.mockReturnValue('0.5x'); });
+
+  it('commits the prepared 1x on the next tick and rebinds the scene', async () => {
+    const { sm, ticks, scene } = setup();
+    const cur = scene('title');
+    sm.current = cur;
+    assets.prepareTier.mockReturnValue(Promise.resolve(true));
+    sm.layout();
+    expect(assets.prepareTier).toHaveBeenCalledWith('title', '1x');
+    await flush();
+    expect(ticks).toHaveLength(1);
+    ticks[0]!();
+    expect(assets.commitTier).toHaveBeenCalledTimes(1);
+    expect(cur.scene.rebindTextures).toHaveBeenCalledWith('title');
+    expect(assets.cancelTier).not.toHaveBeenCalled();
+    expect(ticks).toHaveLength(0);
+  });
+
+  it('cancels the prepared tier when the scene changed before the load finished (no 1x / 0.5x pair left behind)', async () => {
+    const { sm, ticks, scene } = setup();
+    sm.current = scene('title');
+    const d = deferred();
+    assets.prepareTier.mockReturnValueOnce(d.p).mockReturnValue(new Promise(() => {}));
+    sm.layout();
+    sm.current = scene('play');
+    d.resolve(true);
+    await flush();
+    expect(assets.cancelTier).toHaveBeenCalledWith('title');
+    expect(assets.commitTier).not.toHaveBeenCalled();
+    expect(ticks).toHaveLength(0);
+    expect(assets.prepareTier).toHaveBeenLastCalledWith('play', '1x'); // the new scene decides for itself
+  });
+
+  it('cancels the prepared tier when the scene changed while waiting for an idle tick', async () => {
+    const { sm, ticks, scene } = setup();
+    sm.current = scene('title');
+    assets.prepareTier.mockReturnValueOnce(Promise.resolve(true)).mockReturnValue(new Promise(() => {}));
+    sm.layout();
+    await flush();
+    sm.current = scene('play');
+    ticks[0]!();
+    expect(assets.cancelTier).toHaveBeenCalledWith('title');
+    expect(assets.commitTier).not.toHaveBeenCalled();
+  });
+});

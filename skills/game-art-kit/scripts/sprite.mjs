@@ -199,7 +199,24 @@ function centroidX(img, b) {
   return wsum ? sum / wsum : b.w / 2;
 }
 
-export function density1x(dw, dh, frames = 1, want = 2) {
+// stack-pixi build-assets 會把 frames sheet 加 gutter 重新打包(stack-pixi SKILL.md「frames 打包」,PX-RES-04 / 06):
+// 每格四邊 FRAME_PAD、格距對齊 FRAME_ALIGN,columns 1..count 中挑 W、H 都 ≤ 2048 且面積最小(平手取 |W−H| 小、先找到的)。
+// density 要讓打包後也放得進,否則 build-assets 會失敗。
+const FRAME_PAD = 8, FRAME_ALIGN = 16;
+export function packedFrames(count, fw, fh) {
+  const up = (n) => Math.ceil(n / FRAME_ALIGN) * FRAME_ALIGN;
+  const sx = up(fw + 2 * FRAME_PAD), sy = up(fh + 2 * FRAME_PAD);
+  let best;
+  for (let columns = 1; columns <= count; columns++) {
+    const rows = Math.ceil(count / columns), W = columns * sx, H = rows * sy;
+    if (W > 2048 || H > 2048) continue;
+    if (!best || W * H < best.width * best.height || (W * H === best.width * best.height && Math.abs(W - H) < Math.abs(best.width - best.height))) best = { columns, rows, width: W, height: H };
+  }
+  return best;
+}
+
+// frames = 0:單張圖(sprite / ui / background…);≥ 1:frames sheet(會加 gutter 打包,1 格也是)
+export function density1x(dw, dh, frames = 0, want = 2) {
   if (!Number.isFinite(want) || want <= 0) die(`--density 要是正數(收到 ${want})`);
   if (Math.floor(dw * want + 1e-9) < 1) die(`--density ${want} 太小:顯示寬 ${dw} × density 不到 1 px`);
   // 寬取整(無條件捨去)後,印出的 density = 寬 ÷ 顯示寬(4 位小數),高用同一個 density 四捨五入(validate 同樣算法)
@@ -208,9 +225,10 @@ export function density1x(dw, dh, frames = 1, want = 2) {
   // 從要求的寬(且單邊 ≤ 2048)往下逐 px 找第一個單張與整張 sheet 都 ≤ 2048 的寬:最大可行值,不會多降
   for (let W = Math.floor(Math.min(dw * want, dw * 2048 / Math.max(dw, dh)) + 1e-9); W >= 1; W--) {
     const { dens, H } = size(W);
-    const { columns, rows } = sheetLayout(frames, W);
+    const { columns, rows } = sheetLayout(Math.max(1, frames), W);
+    const packed = frames >= 1 ? packedFrames(frames, W, H) : undefined;
     // lowered:實際 density 低於要求(needs 指定或預設 2),agent 列在已知限制;< 1 時透明素材跳過、不透明素材允許(見 agent)
-    if (H >= 1 && W * columns <= 2048 && H <= 2048 && H * rows <= 2048) return { density: dens, width: W, height: H, columns, rows, ...(dens < base - 1e-4 ? { lowered: true } : {}) };
+    if (H >= 1 && W * columns <= 2048 && H <= 2048 && H * rows <= 2048 && (frames < 1 || packed)) return { density: dens, width: W, height: H, columns, rows, ...(packed ? { packed } : {}), ...(dens < base - 1e-4 ? { lowered: true } : {}) };
   }
   die('找不到合適的 density(顯示尺寸太大)');
 }
@@ -494,7 +512,7 @@ if (isMain) {
       writeFileSync(out, encodePng(r.sheet));
       console.log(JSON.stringify({ file: out, width: r.sheet.width, height: r.sheet.height, frames: pos.length, columns: r.columns, rows: r.rows, scale: +r.scale.toFixed(4), margin: r.margin }));
     } else if (cmd === 'density') {
-      const frames = flags.frames != null ? int('frames') : 1; if (frames > 8) die('frames 最多 8');
+      const frames = flags.frames != null ? int('frames') : 0; if (frames > 8) die('frames 最多 8');
       const want = flags.density != null ? Number(flags.density) : 2; if (!(want > 0 && want <= 2)) die('--density 要在 0–2');
       console.log(JSON.stringify(density1x(int('width'), int('height'), frames, want)));
     } else if (cmd === 'cover') {

@@ -335,6 +335,13 @@ o="$(S info "$W/sp/noisy.png")" && echo "$o" | grep -q '"bbox":{"x":100,"y":100,
 o="$(S fit "$W/sp/f1.png" --out "$W/sp/big.png" --width 2400 --height 1600 --margin 0 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q 'PX-RES-01' && ok "sprite.mjs fit:1x 超過 2048 → 結束碼 2(提示 density 上限)" || bad "sprite 2048 上限" "$o"
 o="$(S density --width 300 --height 400 --frames 8)" && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.width*d.columns<=2048&&d.height*d.rows<=2048&&d.density<2&&d.lowered===true&&Number.isInteger(d.width)?0:1)' \
   && o4="$(S density --width 300 --height 1100)" && echo "$o4" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(Math.abs(d.height-Math.round(1100*d.density))<=1&&d.height<=2048?0:1)' && o2="$(S density --width 120 --height 160)" && echo "$o2" | grep -q '"density":2,"width":240,"height":320' && ! echo "$o2" | grep -q lowered && o5="$(S density --width 101 --height 100 --density 1.5)" && ! echo "$o5" | grep -q lowered && o6="$(S density --width 1280 --height 720)" && echo "$o6" | grep -q '"width":2048,.*"lowered":true' && o7="$(S density --width 20 --height 20 --density 1.15)" && echo "$o7" | grep -q '"width":23' && ok "sprite.mjs density:8 格大動作自動降 density 讓 sheet ≤ 2048、小素材為 2、1x 為整數" || bad "sprite density" "$o $o2 ${o4:-} ${o5:-} ${o6:-} ${o7:-}"
+# frames 加 gutter 打包後也要 ≤ 2048(stack-pixi SKILL.md「frames 打包」:FRAME_PAD 8、FRAME_ALIGN 16、columns 搜尋取面積最小)
+# 這裡獨立重算打包(不信 density 輸出的 packed 欄位);舊算法 1020 px 單格 → 2040 → 格距 2064 > 2048,build-assets 會失敗
+PACK='const up=(n)=>Math.ceil(n/16)*16;const fits=(n,w,h)=>{const sx=up(w+16),sy=up(h+16);for(let c=1;c<=n;c++){if(c*sx<=2048&&Math.ceil(n/c)*sy<=2048)return true}return false};'
+o="$(S density --width 1020 --height 300 --frames 1)" && echo "$o" | node -e "$PACK"'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(fits(1,d.width,d.height)&&d.width<2040&&d.lowered===true?0:1)' \
+  && o2="$(node --input-type=module -e "import('$K/scripts/sprite.mjs').then((m)=>console.log(JSON.stringify(m.density1x(336,336,12))))")" && echo "$o2" | node -e "$PACK"'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(fits(12,d.width,d.height)&&d.width*d.columns<=2048&&d.height*d.rows<=2048?0:1)' \
+  && o3="$(S density --width 120 --height 160)" && ! echo "$o3" | grep -q packed \
+  && ok "sprite.mjs density:frames 加 gutter 打包後 ≤ 2048(1020 px 單格、12 格 336 px);單張圖不算 gutter" || bad "sprite density gutter" "${o:-} ${o2:-} ${o3:-}"
 mkdir -p "$W/lnk"; ln -s "$K" "$W/lnk/kit"
 o="$(node "$W/lnk/kit/scripts/sprite.mjs" check "$W/sp/dirty.png" --width 300 --height 400)"; rc=$?
 o2="$(node "$W/lnk/kit/schemas/validate.mjs" needs "$W/sp/dirty.png")"; rc2=$?

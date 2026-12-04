@@ -70,11 +70,17 @@ r=$(node "$K/scripts/check-quality.mjs" "$P"); rc=$?
 [ $rc = 1 ] && echo "$r" | grep -q 'WinGlow.ts:4 在迴圈裡用 Graphics' && echo "$r" | grep -q 'components/fx' && ok "check-quality 抓到迴圈疊圓光暈(PX-FX-01),訊息指向 components/fx" || bad "check-quality 疊圓光暈" "$r"
 printf "import { Graphics } from 'pixi.js';\nexport function rays(g: Graphics): void {\n  for (let k = 0; k < 12; k++) {\n    const a = (k / 12) * Math.PI * 2;\n    g.poly([0, 0, Math.cos(a) * 300, Math.sin(a) * 300, Math.cos(a + 0.1) * 300, Math.sin(a + 0.1) * 300]).fill(0xffee88);\n  }\n}\n// burst rays\n" > "$P/src/components/WinGlow.ts"
 tc 1 "check-quality 抓到硬邊三角形放射光(poly)" node "$K/scripts/check-quality.mjs" "$P"
-printf "import { Graphics } from 'pixi.js';\n// light grid of dots for the board\nexport function dots(g: Graphics): void {\n  for (let k = 0; k < 9; k++) {\n    // fx-ignore: board pegs, not a light effect\n    g.circle(k * 40, 0, 4).fill(0x333333);\n  }\n}\n" > "$P/src/components/WinGlow.ts"
-t  "check-quality:fx-ignore 註明不是光效就放行" node "$K/scripts/check-quality.mjs" "$P"
+# fx-ignore:程式碼裡有光效字眼(glowDots)時,沒註明會失敗、註明了才放行
+printf "import { Graphics } from 'pixi.js';\nexport function glowDots(g: Graphics): void {\n  for (let k = 0; k < 9; k++) {\n    g.circle(k * 40, 0, 4).fill(0x333333);\n  }\n}\n" > "$P/src/components/WinGlow.ts"
+tc 1 "check-quality:glowDots 迴圈畫圓沒有 fx-ignore → 失敗" node "$K/scripts/check-quality.mjs" "$P"
+printf "import { Graphics } from 'pixi.js';\nexport function glowDots(g: Graphics): void {\n  for (let k = 0; k < 9; k++) {\n    // fx-ignore: board pegs, not a light effect\n    g.circle(k * 40, 0, 4).fill(0x333333);\n  }\n}\n" > "$P/src/components/WinGlow.ts"
+t  "check-quality:同一段加 fx-ignore 註明不是光效 → 放行" node "$K/scripts/check-quality.mjs" "$P"
 printf "import { ParticleLayer } from './fx/ParticleLayer';\nexport const L = ParticleLayer;\n" > "$P/src/components/WinGlow.ts"
 r=$(node "$K/scripts/check-quality.mjs" "$P"); rc=$?
 [ $rc = 1 ] && echo "$r" | grep -q 'FX_TRIGGERS' && ok "check-quality:用了 fx 元件但 FX_TRIGGERS 空白 → 失敗" || bad "check-quality FX_TRIGGERS" "$r"
+cp "$P/src/config/design.ts" "$W/design0.bak"; repl "$P/src/config/design.ts" "export const FX_TRIGGERS: readonly string[] = [];" "export const FX_TRIGGERS: readonly string[] = Object.keys(FX_TINT);"
+t  "check-quality:FX_TRIGGERS 用非字面值(Object.keys(…))也算有設定" node "$K/scripts/check-quality.mjs" "$P"
+cp "$W/design0.bak" "$P/src/config/design.ts"
 rm "$P/src/components/WinGlow.ts"
 cp "$P/src/core/resolution.ts" "$W/res.bak"; repl "$P/src/core/resolution.ts" "MAX_RESOLUTION = 3" "MAX_RESOLUTION = 2"
 tc 1 "check-quality:MAX_RESOLUTION 2 → 失敗(PX-RES-08)" node "$K/scripts/check-quality.mjs" "$P"
@@ -255,6 +261,14 @@ node -e "const f='src/assets/play/manifest.json';const m=require('$W/play-manife
 r=$(node "$K/scripts/check-assets.mjs" "$P"); rc=$?
 [ $rc = 1 ] && echo "$r" | grep -q 'detail.lines: play 列在 scripts/assets.config.json 的 minifiedGroups' && ok "check-assets:minifiedGroups 的 manifest 沒有 mipmap → 失敗" || bad "check-assets mipmap" "$r"
 cp "$W/play-manifest.json" src/assets/play/manifest.json
+node -e "const f='src/assets/play/manifest.json';const m=require('$W/play-manifest.json');delete m.assets['hero.run'].mipmap;require('fs').writeFileSync(f,JSON.stringify(m))"
+r=$(node "$K/scripts/check-assets.mjs" "$P"); rc=$?
+[ $rc = 1 ] && echo "$r" | grep -q 'hero.run: frames 沒有 mipmap' && ok "check-assets:build-assets 產生的 frames 沒有 mipmap → 失敗" || bad "check-assets frames mipmap" "$r"
+cp "$W/play-manifest.json" src/assets/play/manifest.json
+cp src/assets/boot/manifest.json "$W/boot-manifest.json"
+printf '{"group":"boot","assets":{"logo":{"type":"sprite","files":{"1x.avif":"logo@1x.avif"}},"spin":{"type":"frames","frames":{"count":2,"fps":10,"frameWidth":8,"frameHeight":8,"columns":2},"files":{}}}}\n' > src/assets/boot/manifest.json
+t  "check-assets:手寫 manifest(boot,沒有 generatedBy)的 frames 不套 gutter / mipmap 規則" node "$K/scripts/check-assets.mjs" "$P" --art "$A"
+cp "$W/boot-manifest.json" src/assets/boot/manifest.json
 t  "check-assets 通過(含 --art)" node "$K/scripts/check-assets.mjs" "$P" --art "$A"
 t  "接上素材後 build 與 check-early 仍通過" bash -c "npm run build -- --outDir '$D' --emptyOutDir >/dev/null 2>&1 && node '$K/scripts/check-early.mjs' '$P' --dist '$D'"
 repl docs/performance-budgets.md '| title | 300 | 100 |' '| title | 0.1 | 100 |'

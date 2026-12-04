@@ -83,8 +83,9 @@ for (const full of files) {
 const usesFx = files.some((f) => /from\s+['"][^'"]*components\/fx\/|from\s+['"][^'"]*\/fx\/(fx-textures|ParticleLayer|particles)['"]/.test(readFileSync(f, 'utf8')));
 if (usesFx) {
   const design = stripComments(read('src/config/design.ts'));
-  const trig = /FX_TRIGGERS[^=]*=\s*\[([^\]]*)\]/.exec(design);
-  if (!trig || !/['"]/.test(trig[1])) add('PX-FX-02', 'src/config/design.ts', '用了 src/components/fx/ 的特效,但 design.ts 的 FX_TRIGGERS 是空的或不存在:列出會觸發演出的素材 key,並在 FX_TINT 給每個 key 主色(src/config/fx-tint.test.ts 會檢查)');
+  // 任何不是空陣列的初始值都算有設定(字面值、Object.keys(FX_TINT)、從別處匯入的清單…)
+  const trig = /FX_TRIGGERS\b[^=;]*=\s*([^;]+);/.exec(design);
+  if (!trig || /^\[\s*\]$/.test(trig[1].trim())) add('PX-FX-02', 'src/config/design.ts', '用了 src/components/fx/ 的特效,但 design.ts 的 FX_TRIGGERS 是空的或不存在:列出會觸發演出的素材 key,並在 FX_TINT 給每個 key 主色(src/config/fx-tint.test.ts 會檢查)');
   if (!has('src/config/fx-tint.test.ts')) add('PX-FX-02', 'src/config/fx-tint.test.ts', `缺 src/config/fx-tint.test.ts(FX_TRIGGERS 都在 FX_TINT 裡)。${FROM}`);
   const budgets = read('docs/performance-budgets.md');
   const sec = budgets.split(/^## /m).find((s) => s.startsWith('特效')) ?? '';
