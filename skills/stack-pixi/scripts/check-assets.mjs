@@ -73,7 +73,11 @@ const IMAGE_TYPES = new Set(['sprite', 'frames', 'tile', 'background', 'ui']);
 function minifiedGroups() {
   const f = join(dir, 'scripts/assets.config.json');
   if (!existsSync(f)) return new Set();
-  try { return new Set(JSON.parse(readFileSync(f, 'utf8')).minifiedGroups ?? []); } catch (e) { errors.push(`scripts/assets.config.json 不是 JSON:${e.message}`); return new Set(); }
+  let c;
+  try { c = JSON.parse(readFileSync(f, 'utf8')); } catch (e) { errors.push(`scripts/assets.config.json 不是 JSON:${e.message}`); return new Set(); }
+  const list = c?.minifiedGroups ?? [];
+  if (!Array.isArray(list) || list.some((g) => typeof g !== 'string')) { errors.push('scripts/assets.config.json 的 minifiedGroups 要是群組名稱(字串)陣列'); return new Set(); }
+  return new Set(list);
 }
 const MINIFIED = minifiedGroups();
 const root = join(dir, 'src/assets');
@@ -108,7 +112,7 @@ for (const g of groups) {
     if (generated && a.frames) {
       const f = a.frames;
       const has = ['offsetX', 'offsetY', 'strideX', 'strideY'].every((k) => Number.isFinite(f[k]));
-      if (!has) errors.push(`${g}/${id}: frames 沒有 offsetX / offsetY / strideX / strideY(格與格之間沒有 gutter,縮小或 mipmap 時會混到隔壁格,PX-RES-06)。改法:把 stack-pixi 範本的 scripts/build-assets.mjs(frameLayout / packFrames)與 src/assets/index.ts(frameRects、mipmap)更新進專案,重跑 npm run assets`);
+      if (!has) errors.push(`${g}/${id}: frames 沒有 offsetX / offsetY / strideX / strideY(格與格之間沒有 gutter,縮小或 mipmap 時會混到隔壁格,PX-RES-06)。改法:照 skills/stack-pixi/scripts/upgrade-files.txt 從範本補齊(build-assets.mjs、assets/index.ts、scene-manager.ts、layout.ts 等要一起換),重跑 npm run assets`);
       else if (f.offsetX < FRAME_PAD_MIN || f.offsetY < FRAME_PAD_MIN || f.strideX < f.frameWidth + 2 * f.offsetX || f.strideY < f.frameHeight + 2 * f.offsetY) errors.push(`${g}/${id}: frames gutter 不足(offset ${f.offsetX}×${f.offsetY}、stride ${f.strideX}×${f.strideY}、格 ${f.frameWidth}×${f.frameHeight};每邊至少 ${FRAME_PAD_MIN} px,PX-RES-06)。改法:用 stack-pixi 範本的 build-assets.mjs 重跑 npm run assets`);
     }
     if (generated && a.frames && a.mipmap !== true) errors.push(`${g}/${id}: frames 沒有 mipmap: true(build-assets 對 frames 一律開 mipmap;manifest 過期或 build-assets 是舊版,PX-RES-06)。改法:更新 build-assets.mjs 後重跑 npm run assets`);

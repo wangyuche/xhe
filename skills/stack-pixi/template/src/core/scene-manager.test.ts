@@ -37,7 +37,17 @@ const deferred = () => { let resolve!: (v: boolean) => void; const p = new Promi
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe('PX-RES-07 tier upgrade in SceneManager', () => {
-  beforeEach(() => { for (const f of Object.values(assets)) f.mockClear(); assets.groupTier.mockReturnValue('0.5x'); });
+  beforeEach(() => {
+    for (const f of Object.values(assets)) f.mockClear();
+    assets.groupTier.mockReturnValue('0.5x');
+    assets.prepareTier.mockReset().mockReturnValue(new Promise(() => {}));
+  });
+  /** enter a scene without triggering an upgrade on the way in (its group already at 1x), then report 0.5x again */
+  const enter = async (sm: { go(n: string): Promise<void> }, name: string): Promise<void> => {
+    assets.groupTier.mockReturnValue('1x');
+    await sm.go(name);
+    assets.groupTier.mockReturnValue('0.5x');
+  };
 
   it('commits the prepared 1x on the next tick and rebinds the scene', async () => {
     const { sm, ticks, scene } = setup();
@@ -71,18 +81,6 @@ describe('PX-RES-07 tier upgrade in SceneManager', () => {
     expect(assets.prepareTier).toHaveBeenCalledWith('title', '1x');
   });
 
-  it('A was upgrading when B took over: the load of A comes back cancelled (false) → B is checked, not marked failed', async () => {
-    const { sm, scene } = setup();
-    sm.current = scene('title');
-    const d = deferred();
-    assets.prepareTier.mockReturnValueOnce(d.p).mockReturnValue(new Promise(() => {}));
-    sm.layout(); // A (title) starts its 1x load
-    sm.current = scene('play'); // B is now current (it grew while loading; its own check was skipped)
-    d.resolve(false); // B's switch released A's group, which cancelled the prepared tier
-    await flush();
-    expect(assets.prepareTier).toHaveBeenLastCalledWith('play', '1x');
-  });
-
   it('a failed 1x load is not retried on every resize, only after a scene switch', async () => {
     const { sm, scene } = setup();
     sm.current = scene('title');
@@ -108,30 +106,60 @@ describe('PX-RES-07 tier upgrade in SceneManager', () => {
     expect(assets.prepareTier).toHaveBeenCalledTimes(1);
   });
 
-  it('cancels the prepared tier when the scene changed before the load finished (no 1x / 0.5x pair left behind)', async () => {
-    const { sm, ticks, scene } = setup();
-    sm.current = scene('title');
+  // scene switches below go through go() (mocked scene modules), like the game does
+  it('A was upgrading when B took over: A is cancelled, its late result is ignored (not marked failed), B is checked', async () => {
+    const { sm } = setup();
+    const internals = sm as unknown as { failedTiers: Set<string> };
+    await enter(sm, 'title');
     const d = deferred();
-    assets.prepareTier.mockReturnValueOnce(d.p).mockReturnValue(new Promise(() => {}));
+    assets.prepareTier.mockReset().mockReturnValueOnce(d.p).mockReturnValue(new Promise(() => {}));
+    sm.layout(); // A (title) starts its 1x load
+    await sm.go('play'); // B takes over
+    expect(assets.cancelTier).toHaveBeenCalledWith('title');
+    expect(assets.prepareTier).toHaveBeenLastCalledWith('play', '1x'); // checked after the switch
+    d.resolve(false); // A's cancelled load reports back late
+    await flush();
+    expect(internals.failedTiers.has('title:1x')).toBe(false);
+    expect(assets.commitTier).not.toHaveBeenCalled();
+  });
+
+  it('a prepared tier that finishes after the switch started is cancelled, not committed (no 1x / 0.5x pair left behind)', async () => {
+    const { sm, ticks } = setup();
+    await enter(sm, 'title');
+    const d = deferred();
+    assets.prepareTier.mockReset().mockReturnValueOnce(d.p).mockReturnValue(new Promise(() => {}));
     sm.layout();
-    sm.current = scene('play');
+    await sm.go('play');
     d.resolve(true);
     await flush();
     expect(assets.cancelTier).toHaveBeenCalledWith('title');
     expect(assets.commitTier).not.toHaveBeenCalled();
     expect(ticks).toHaveLength(0);
-    expect(assets.prepareTier).toHaveBeenLastCalledWith('play', '1x'); // the new scene decides for itself
   });
 
-  it('cancels the prepared tier when the scene changed while waiting for an idle tick', async () => {
-    const { sm, ticks, scene } = setup();
-    sm.current = scene('title');
-    assets.prepareTier.mockReturnValueOnce(Promise.resolve(true)).mockReturnValue(new Promise(() => {}));
+  it('a switch while waiting for the idle tick stops the tick and cancels the prepared tier', async () => {
+    const { sm, ticks } = setup();
+    await enter(sm, 'title');
+    assets.prepareTier.mockReset().mockReturnValueOnce(Promise.resolve(true)).mockReturnValue(new Promise(() => {}));
     sm.layout();
     await flush();
-    sm.current = scene('play');
-    ticks[0]!();
+    expect(ticks).toHaveLength(1);
+    await sm.go('play');
+    expect(ticks).toHaveLength(0);
     expect(assets.cancelTier).toHaveBeenCalledWith('title');
     expect(assets.commitTier).not.toHaveBeenCalled();
+  });
+
+  it('failures of the old scene are cleared only when the new scene is current', async () => {
+    const { sm } = setup();
+    const internals = sm as unknown as { failedTiers: Set<string> };
+    await enter(sm, 'title');
+    assets.prepareTier.mockReset().mockReturnValue(Promise.resolve(false));
+    sm.layout();
+    await flush();
+    expect(internals.failedTiers.has('title:1x')).toBe(true);
+    assets.prepareTier.mockReturnValue(new Promise(() => {}));
+    await sm.go('play');
+    expect(internals.failedTiers.has('title:1x')).toBe(false);
   });
 });

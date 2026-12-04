@@ -219,6 +219,7 @@ export function packedFrames(count, fw, fh) {
 export function density1x(dw, dh, frames = 0, want = 2) {
   if (!Number.isFinite(want) || want <= 0) die(`--density 要是正數(收到 ${want})`);
   if (Math.floor(dw * want + 1e-9) < 1) die(`--density ${want} 太小:顯示寬 ${dw} × density 不到 1 px`);
+  if (frames >= 1 && Math.floor(dw * want + 1e-9) < 2) die(`frames 的 1x 格寬至少 2 px(要是偶數;顯示寬 ${dw} × density ${want} 不到 2 px)`); // validate.mjs needs 同樣拒絕
   // 寬取整(無條件捨去)後,印出的 density = 寬 ÷ 顯示寬(4 位小數),高用同一個 density 四捨五入(validate 同樣算法)
   // frames(stack-pixi build-assets 的 0.5x 要剛好一半):寬只取偶數,高取 dh × density 最近的偶數(和四捨五入差 ≤ 1;validate 同樣接受)
   const size = (W) => { const dens = +(W / dw).toFixed(4); return { W, dens, H: frames >= 1 ? Math.max(2, 2 * Math.round((dh * dens) / 2)) : Math.round(dh * dens) }; };

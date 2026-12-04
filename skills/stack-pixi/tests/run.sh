@@ -60,6 +60,23 @@ t "typecheck" npm run typecheck
 t "vitest" npx --no vitest run
 t "build 輸出到暫存(--outDir),專案內沒有 dist/" bash -c "npm run build -- --outDir '$W/dist-check' --emptyOutDir >/dev/null 2>&1 && test -f '$W/dist-check/.vite/manifest.json' && test ! -e dist"
 D="$W/dist-check"
+# 改版前的骨架專案照 scripts/upgrade-files.txt 補完要能 typecheck(清單漏檔 → 失敗)。舊範本取自改版前的 commit(46ba91a);
+# 不在 git 裡或找不到那個 commit 時略過。merge: 的檔案這裡整檔複製(舊專案沒有自己的改動要保留)。
+REPO=$(git -C "$K" rev-parse --show-toplevel 2>/dev/null); OLD=46ba91a
+if [ -n "$REPO" ] && git -C "$REPO" cat-file -e "$OLD^{commit}" 2>/dev/null; then
+  O="$W/oldp"; mkdir -p "$O" "$W/old-src"
+  git -C "$REPO" archive "$OLD" skills/stack-pixi/template | tar -x -C "$W/old-src"
+  cp -R "$W/old-src/skills/stack-pixi/template/." "$O/"; rm -rf "$O/optional" "$W/old-src"
+  ln -s "$P/node_modules" "$O/node_modules"
+  upg() { grep -v '^#' "$K/scripts/upgrade-files.txt" | awk 'NF{print $1}' | while read -r f; do [ "$f" = "$1" ] && continue; mkdir -p "$O/$(dirname "$f")"; cp "$K/template/$f" "$O/$f"; done; repl "$O/src/config/design.ts" __DESIGN_W__ 1920 __DESIGN_H__ 1080; }
+  upg src/core/scene-manager.ts
+  tf "舊骨架只補清單的一部分(漏 scene-manager.ts,還在 import setTier)→ typecheck 失敗" bash -c "cd '$O' && node_modules/.bin/tsc --noEmit"
+  tc 1 "舊骨架漏 scene-manager.ts → check-quality 抓到(PX-RES-07)" node "$K/scripts/check-quality.mjs" "$O"
+  upg ""
+  t  "舊骨架照 upgrade-files.txt 整份補完 → typecheck(含 tests 的 tsconfig.node)通過" bash -c "cd '$O' && node_modules/.bin/tsc --noEmit && node_modules/.bin/tsc -p tsconfig.node.json"
+  t  "舊骨架照清單補完 → check-quality 通過" node "$K/scripts/check-quality.mjs" "$O"
+  rm -rf "$O"
+else echo "SKIP  舊範本遷移測試(不在 git 裡或沒有 commit $OLD)"; fi
 # src/components/fx/ 是可選的:刪掉後 typecheck、vitest、build 仍要過(quality-probe 用 glob 載入 fx)
 mv "$P/src/components/fx" "$W/fx.bak"
 t  "刪掉可選的 src/components/fx/ 後 typecheck / vitest / build 仍通過" bash -c "npm run typecheck >/dev/null 2>&1 && npx --no vitest run >/dev/null 2>&1 && npx --no vite build --outDir '$W/dist-nofx' >/dev/null 2>&1"
@@ -96,6 +113,9 @@ t  "check-quality:Array.from 畫指示燈點、只有 highlight 字樣 → 不�
 printf "import { ParticleLayer } from './fx/ParticleLayer';\nexport const L = ParticleLayer;\n" > "$P/src/components/WinGlow.ts"
 r=$(node "$K/scripts/check-quality.mjs" "$P"); rc=$?
 [ $rc = 1 ] && echo "$r" | grep -q 'FX_TRIGGERS' && ok "check-quality:用了 fx 元件但 FX_TRIGGERS 空白 → 失敗" || bad "check-quality FX_TRIGGERS" "$r"
+printf "export const loadFx = () => import('./fx/ParticleLayer');\n" > "$P/src/components/WinGlow.ts"
+tc 1 "check-quality:動態 import('…/fx/…') 也算用了特效(FX_TRIGGERS 空白 → 失敗)" node "$K/scripts/check-quality.mjs" "$P"
+printf "import { ParticleLayer } from './fx/ParticleLayer';\nexport const L = ParticleLayer;\n" > "$P/src/components/WinGlow.ts"
 cp "$P/src/config/design.ts" "$W/design0.bak"; repl "$P/src/config/design.ts" "export const FX_TRIGGERS: readonly string[] = [];" "export const FX_TRIGGERS: readonly string[] = Object.keys(FX_TINT);"
 t  "check-quality:FX_TRIGGERS 用非字面值(Object.keys(…))也算有設定" node "$K/scripts/check-quality.mjs" "$P"
 repl "$P/src/config/design.ts" "Object.keys(FX_TINT);" "[] as const;"
@@ -115,7 +135,7 @@ mv "$W/q.bak" "$P/tests/e2e/specs/quality.spec.ts"
 mkdir -p "$W/ext/src/scenes"; tc 3 "check-quality:外部專案(沒有標記也沒有 early.ts)→ layout absent" node "$K/scripts/check-quality.mjs" "$W/ext"; rm -rf "$W/ext"
 mkdir -p "$W/old/src/assets"; touch "$W/old/src/assets/early.ts"
 r=$(node "$K/scripts/check-quality.mjs" "$W/old"); rc=$?
-[ $rc = 1 ] && [ "$(jget "$r" 'j.violations.map(v=>v.rule).sort().join()')" = "PX-RES-06,PX-RES-08,PX-RES-08,PX-TEST-05,PX-TEST-05" ] && ok "check-quality:改版前的骨架(只有 early.ts)→ 列出要補的 resolution / quality.spec / build-assets" || bad "check-quality 舊骨架" "$r"
+[ $rc = 1 ] && [ "$(jget "$r" 'j.violations.map(v=>v.rule).sort().join()')" = "PX-RES-06,PX-RES-07,PX-RES-07,PX-RES-08,PX-RES-08,PX-TEST-05,PX-TEST-05" ] && ok "check-quality:改版前的骨架(只有 early.ts)→ 列出要補的 resolution / quality.spec / build-assets" || bad "check-quality 舊骨架" "$r"
 rm -rf "$W/old"
 tc 2 "check-quality --baseline 缺值" node "$K/scripts/check-quality.mjs" "$P" --baseline
 # PX-FX-02:FX_TRIGGERS 有 key 卻沒有 FX_TINT → vitest 失敗(不靜默變白光)
@@ -279,6 +299,10 @@ for bad in '[]' '{"avif":[]}' '{"avif":{"play":5}}' '{"avif":{"play":{"0.5x":70}
 done
 echo '{"minifiedGroups":["play"],"avif":{}}' > scripts/assets.config.json
 node scripts/build-assets.mjs --src "$A" >/dev/null
+echo '{"minifiedGroups":"play"}' > scripts/assets.config.json
+r=$(node "$K/scripts/check-assets.mjs" "$P"); rc=$?
+[ $rc = 1 ] && echo "$r" | grep -q 'minifiedGroups 要是群組名稱' && ok "check-assets:minifiedGroups 不是字串陣列 → 報錯" || bad "check-assets minifiedGroups 型別" "$r"
+echo '{"minifiedGroups":["play"],"avif":{}}' > scripts/assets.config.json
 # check-assets:frames 沒有 gutter 欄位(舊版 build-assets)→ 失敗並指出改法;minifiedGroups 的 manifest 過期 → 失敗
 cp src/assets/play/manifest.json "$W/play-manifest.json"
 node -e "const f='src/assets/play/manifest.json';const m=require('./'+f);delete m.assets['hero.run'].frames.strideX;delete m.assets['hero.run'].frames.offsetX;require('fs').writeFileSync(f,JSON.stringify(m))"
@@ -369,6 +393,7 @@ TS
   [ "$(jget "$r" 'j.pairs + "/" + j.onlyAfter.join()')" = "2/title-1200ms.png" ] && test -f "$W/fx-compare.png" && ok "frame-compare 拼同名的前後格、列出只有一邊的" || bad "frame-compare" "$r"
   mkdir -p "$W/frames-empty"
   tc 2 "frame-compare 兩邊沒有同名檔 → 用法錯誤" node "$K/scripts/frame-compare.mjs" --project "$P" --before "$W/frames-empty" --after "$W/frames-a" --out "$W/x.png"
+  tc 2 "frame-compare --width 不是整數 → 用法錯誤" node "$K/scripts/frame-compare.mjs" --project "$P" --before "$W/frames-b" --after "$W/frames-a" --out "$W/x.png" --width 320.5
   out=$(env PORT="$PORT_DEV" QUALITY_QUERY=dprcap=2 SHOTS_DIR="$W/shots" E2E_OUTPUT_DIR="$W/e2e-out" npx --no playwright test quality -g "844x390" 2>&1)
   echo "$out" | grep -q 'detail.lines: 銳利度' && ok "E2E 畫質抓得到 DPR 3 手機畫在 resolution 2(?dprcap=2 → 銳利度不足)" || bad "E2E 畫質 dprcap=2 應失敗" "$out"
 else bad "啟動 dev server" "$out"; fi

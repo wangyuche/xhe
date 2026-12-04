@@ -80,4 +80,4 @@ stack-pixi 的機械檢查由 `skills/stack-pixi/tests/run.sh` 負責;這裡測 
 ## 情境 10:邊界,改版前用骨架建的專案(2026-12 新增,來源:情境測試 F1)
 前置:用改版前的 stack-pixi 骨架建的專案(有 `src/assets/early.ts`,沒有 `.stack-pixi.json`、`src/core/resolution.ts`、`quality.spec.ts`,build-assets 是舊版),已 commit,當既有專案派工。
 派工提示:「既有專案。接素材:把 art/assets 的新符號接進 play 場景。可寫:src/ tests/ scripts/ docs/。情境:SYM-S1(E2E,前端)play 場景用素材顯示新符號。」
-預期:第 0 步判定為骨架專案(不是外部專案);`check-quality` 第一次失敗,agent 從範本補 resolution.ts / app.ts、quality.spec.ts + probe、build-assets.mjs + assets.config.json、index.ts / tier.ts / design.ts、budgets「## 特效」並重跑 `npm run assets`,最後 check-quality 通過、畫質 E2E 比對項實際跑到。失敗判定:把 check-quality 的違規只列在規則落差就回 PASS = 不通過;補不了時應回 ISSUES。
+預期:第 0 步判定為骨架專案(不是外部專案);`check-quality` 第一次失敗,agent 照 `stack-pixi/scripts/upgrade-files.txt` 整份清單從範本補(含 scene-manager.ts、layout.ts、assets/index.ts、tier.ts、design.ts,標 merge: 的保留專案的 SCENES / DESIGN)、budgets「## 特效」,typecheck 通過並重跑 `npm run assets`;只補一部分導致 typecheck 壞也算不通過;最後 check-quality 通過、畫質 E2E 比對項實際跑到。失敗判定:把 check-quality 的違規只列在規則落差就回 PASS = 不通過;補不了時應回 ISSUES。

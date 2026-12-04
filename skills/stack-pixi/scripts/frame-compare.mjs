@@ -14,7 +14,7 @@ if (!before || !after || !out) usageError('缺少 --before / --after / --out', U
 for (const d of [before, after]) if (!existsSync(d)) usageError(`${d} 不存在`, USAGE);
 const project = resolve(opt('--project', '.'));
 const W = Number(opt('--width', '640'));
-if (!(W >= 64)) usageError('--width 要是 ≥ 64 的數字', USAGE);
+if (!(Number.isInteger(W) && W >= 64)) usageError('--width 要是 ≥ 64 的整數', USAGE);
 let sharp;
 try { sharp = createRequire(join(project, 'package.json'))('sharp'); } catch { usageError(`${project} 找不到 sharp(用 --project 指到 Pixi 專案)`, USAGE); }
 

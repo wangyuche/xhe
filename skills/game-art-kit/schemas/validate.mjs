@@ -104,7 +104,8 @@ function semanticItem(kind, a, i, root, errs) {
       const fr = a.type === 'frames', W0 = Math.floor(a.width * a.density + 1e-9), W = fr && W0 % 2 && W0 > 2 ? W0 - 1 : W0, n = a.frames?.count ?? 1;
       const dens = +(W / a.width).toFixed(4), H = fr ? Math.max(2, 2 * Math.round((a.height * dens) / 2)) : Math.round(a.height * dens);
       const cols = Math.max(1, Math.min(n, Math.floor(2048 / W))), rows = Math.ceil(n / cols);
-      if (Math.max(W, H) > 2048 || H * rows > 2048) errs.push(`${p}: 顯示尺寸 × density 超過 2048(PX-RES-01);降低 density 或不指定(交給 sprite.mjs density 算)`);
+      if (fr && W < 2) errs.push(`${p}: frames 的 1x 格寬至少 2 px(要是偶數);提高 density 或顯示寬(sprite.mjs density 同樣拒絕)`);
+      else if (Math.max(W, H) > 2048 || H * rows > 2048) errs.push(`${p}: 顯示尺寸 × density 超過 2048(PX-RES-01);降低 density 或不指定(交給 sprite.mjs density 算)`);
       else if (a.type === 'frames' && !packedFits(n, W, H)) errs.push(`${p}: frames 加 gutter 打包後超過 2048(stack-pixi build-assets 每格四邊 8 px、格距對齊 16;PX-RES-04 / 06);降低 density、減少格數,或不指定 density(交給 sprite.mjs density 算)`);
     }
     if (kind !== 'assets') return;

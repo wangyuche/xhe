@@ -82,7 +82,9 @@ export class SceneManager {
 
   private upgrading?: string;
   private commitTick?: () => void;
-  /** `<group>:<tier>` that failed to load or could not be committed on this scene: not retried on every resize (cleared on scene switch). */
+  /** bumped when a scene switch starts: upgrade results from before it are ignored (they belong to the old scene). */
+  private upgradeEpoch = 0;
+  /** `<group>:<tier>` that failed to load or could not be committed on this scene: not retried on every resize (cleared when the next scene becomes current). */
   private readonly failedTiers = new Set<string>();
 
   /**
@@ -95,16 +97,14 @@ export class SceneManager {
     const group = SCENES[cur.name].group;
     if (groupTier(group) !== '0.5x' || this.tierOf(group) !== '1x' || this.failedTiers.has(`${group}:1x`)) return;
     this.upgrading = group;
+    const epoch = this.upgradeEpoch;
     void prepareTier(group, '1x').then((ok) => {
-      if (!ok) {
-        this.upgrading = undefined;
-        if (this.current === cur) this.failedTiers.add(`${group}:1x`);
-        else this.checkTier(); // cancelled because the scene changed: the new scene decides for itself
-        return;
-      }
-      if (this.current !== cur) { this.dropUpgrade(group); return; }
+      // a scene switch started meanwhile (it already cleared `upgrading` and cancelled this tier): drop the result, let the
+      // new scene decide for itself; never mark the old scene's failure on the new one
+      if (epoch !== this.upgradeEpoch) { if (ok) cancelTier(group); this.checkTier(); return; }
+      if (!ok) { this.upgrading = undefined; this.failedTiers.add(`${group}:1x`); return; }
       const tick = (): void => {
-        if (this.current !== cur) { this.stopCommitTick(); this.dropUpgrade(group); return; }
+        if (epoch !== this.upgradeEpoch) { this.stopCommitTick(); return; }
         if (cur.scene.texturesIdle && !cur.scene.texturesIdle()) return;
         this.stopCommitTick();
         this.upgrading = undefined;
@@ -117,13 +117,14 @@ export class SceneManager {
   }
 
   /**
-   * 準備好的級別沒有換上就換了場景:丟掉暫存的那一份(新場景可能共用同一群組,releaseGroup 不會清掉它,
-   * 否則 1x / 0.5x 兩份貼圖並存),再讓新場景自己判斷要不要升級。
+   * A scene switch starts: stop waiting to commit, drop a prepared (or still loading) tier of the old scene — a shared group
+   * would otherwise keep both tiers — and ignore whatever that upgrade reports later.
    */
-  private dropUpgrade(group: string): void {
-    cancelTier(group);
+  private abandonUpgrade(): void {
+    this.upgradeEpoch++;
+    this.stopCommitTick();
+    if (this.upgrading) cancelTier(this.upgrading);
     this.upgrading = undefined;
-    this.checkTier();
   }
 
   private stopCommitTick(): void {
@@ -133,7 +134,7 @@ export class SceneManager {
 
   private async swap(name: SceneName): Promise<void> {
     const def = SCENES[name];
-    this.failedTiers.clear();
+    this.abandonUpgrade();
     const acquired = acquireGroup(def.group, this.tierOf(def.group));
     let scene: Scene;
     try {
@@ -147,6 +148,7 @@ export class SceneManager {
     const prev = this.current;
     this.app.stage.addChild(scene.root);
     this.current = { name, scene };
+    this.failedTiers.clear(); // failures belonged to the previous scene
     scene.setInputEnabled(!this.modalOpen);
     // DEV only: lets the quality E2E tell "this scene did not opt in to tier upgrades" from "the upgrade failed"
     if (import.meta.env.DEV && typeof document !== 'undefined') document.documentElement.dataset.tierUpgrade = scene.rebindTextures ? 'on' : 'off';
