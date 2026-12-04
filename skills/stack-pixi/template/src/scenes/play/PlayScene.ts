@@ -101,6 +101,9 @@ class PlayScene implements Scene {
     this.world.position.set(fit.x, fit.y);
   }
 
+  // PX-RES-07 opt-in: a scene that shows asset textures adds `rebindTextures(group)` and re-points every sprite holding a
+  // texture of `group` to texture() / frameTextures(); without it the scene keeps its tier until the next scene switch.
+
   setInputEnabled(enabled: boolean): void {
     this.root.interactiveChildren = enabled;
   }
