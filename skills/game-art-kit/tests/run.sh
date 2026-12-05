@@ -173,7 +173,7 @@ const ok=w["wan22-i2v-14b"]===true&&w["wan-alpha-t2v"]===true&&f.wan14b_high_une
 echo "$c3" | node -e 'const w=JSON.parse(require("fs").readFileSync(0,"utf8")).workflows_available;process.exit(w["wan22-i2v-14b"]===false&&w["wan-alpha-t2v"]===false?0:1)' \
   && ok "check:沒有影片模型 → wan22-i2v-14b、wan-alpha-t2v 不可用" || bad "check 無影片 wan14b" "$c3"
 P8=$((PORT - 6600))
-FAKE_WAN14B_NOLORA=1 FAKE_NO_IMAGETOMASK=1 node "$K/tests/fake-comfy.mjs" "$P8" "$W/req8.log" > "$W/fake8.out" 2>&1 & PID2=$!
+FAKE_WAN14B_NOLORA=1 FAKE_NO_IMAGETOMASK=1 FAKE_NO_FLF=1 node "$K/tests/fake-comfy.mjs" "$P8" "$W/req8.log" > "$W/fake8.out" 2>&1 & PID2=$!
 for i in $(seq 1 50); do grep -q listening "$W/fake8.out" 2>/dev/null && break; sleep 0.1; done
 if ! grep -q listening "$W/fake8.out"; then bad "第 8 個假 ComfyUI 沒有啟動(埠 $P8)" "$(cat "$W/fake8.out")"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""; else
 c8="$(C check --url "http://127.0.0.1:$P8" 2>&1)"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""
@@ -211,6 +211,36 @@ e="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name c2 "${WB[@]}"
 e="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name c3 "${WB[@]/length=33/length=81}" --set lora_high=none --set lora_low=none --set steps=20 --set cfg=3.5 --set shift=8 --set split=10 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'length 上限 33' && ok "wan22-i2v-14b:不用 LoRA 時 length > 33 → 結束碼 2" || bad "wan14b 無 LoRA 格數上限" "$e"
 e="$(C run "$K/workflows/wan-alpha-t2v.json" --out "$W/va" --name c4 "${WA[@]}" --set alpha_lora=none 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'alpha_lora 不可為 none' && ok "wan-alpha-t2v:alpha_lora=none → 結束碼 2" || bad "wan-alpha alpha_lora none" "$e"
 e="$(C run "$K/workflows/wan22-i2v-14b.json" --out "$W/v14" --name c5 "${WB[@]/length=33/length=81}" --set lora_high=None --set lora_low=NONE --set steps=20 --set cfg=3.5 --set shift=8 --set split=10 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'length 上限 33' && ok "wan22-i2v-14b:None / NONE 也當 none(不分大小寫)" || bad "wan14b none 大小寫" "$e"
+# 頭尾格(循環接得上):wan22-flf2v-14b / ltx23-flf2v
+echo "$c" | node -e 'const w=JSON.parse(require("fs").readFileSync(0,"utf8")).workflows_available;process.exit(w["wan22-flf2v-14b"]===true&&w["ltx23-flf2v"]===true?0:1)' \
+  && ok "check:有 WanFirstLastFrameToVideo / LTXVAddGuide / LTXVCropGuides → 兩個頭尾格骨架可用" || bad "check 頭尾格可用" "$c"
+echo "$c3" | node -e 'const w=JSON.parse(require("fs").readFileSync(0,"utf8")).workflows_available;process.exit(w["wan22-flf2v-14b"]===false&&w["ltx23-flf2v"]===false?0:1)' \
+  && ok "check:沒有影片模型 → 頭尾格骨架不可用" || bad "check 無影片 頭尾格" "$c3"
+P10=$((PORT - 6700))
+FAKE_NO_FLF=1 node "$K/tests/fake-comfy.mjs" "$P10" "$W/req10.log" > "$W/fake10.out" 2>&1 & PID2=$!
+for i in $(seq 1 50); do grep -q listening "$W/fake10.out" 2>/dev/null && break; sleep 0.1; done
+if ! grep -q listening "$W/fake10.out"; then bad "第 10 個假 ComfyUI 沒有啟動(埠 $P10)" "$(cat "$W/fake10.out")"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""; else
+c10="$(C check --url "http://127.0.0.1:$P10" 2>&1)"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""
+echo "$c10" | node -e 'const w=JSON.parse(require("fs").readFileSync(0,"utf8")).workflows_available;process.exit(w["wan22-i2v-14b"]===true&&w["wan22-flf2v-14b"]===false&&w["ltx23-i2v"]===true&&w["ltx23-flf2v"]===false?0:1)' \
+  && ok "check:有 LoRA 但缺頭尾格節點 → wan22-i2v-14b / ltx23-i2v 可用、兩個頭尾格骨架不可用" || bad "check 缺頭尾格節點" "$c10"
+fi
+r="$(C run "$K/workflows/wan22-flf2v-14b.json" --out "$W/flf" --name w "${WB[@]}" --set 'ref_end=y.png [temp]' --set lora_high=lh --set lora_low=ll --set steps=4 --set cfg=1 --set shift=5 --set split=2)" \
+  && [ -s "$W/flf/w-3.png" ] && node -e 'const g=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const f=Object.values(g).find(v=>v&&v.class_type==="WanFirstLastFrameToVideo");const img=l=>g[g[l[0]].inputs.image[0]].inputs.image;
+const ks=Object.values(g).filter(v=>v&&v.class_type==="KSamplerAdvanced");process.exit(f&&img(f.inputs.start_image)==="x.png [temp]"&&img(f.inputs.end_image)==="y.png [temp]"&&f.inputs.length===33&&ks.length===2&&ks.every(k=>g[k.inputs.positive[0]]===f)&&!Object.values(g).some(v=>v&&v.class_type==="WanImageToVideo")?0:1)' "$W/flf/workflows/w.json" \
+  && ok "wan22-flf2v-14b:第一格 ref、最後一格 ref_end 接到 WanFirstLastFrameToVideo,兩段取樣、逐格下載" || bad "wan22-flf2v-14b 送出" "$r"
+e="$(C run "$K/workflows/wan22-flf2v-14b.json" --out "$W/flf" --name w2 "${WB[@]}" --set lora_high=lh --set lora_low=ll --set steps=4 --set cfg=1 --set shift=5 --set split=2 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '沒填的參數:ref_end' && ok "wan22-flf2v-14b:缺 ref_end → 結束碼 2" || bad "flf 缺 ref_end" "$e"
+e="$(C run "$K/workflows/wan22-flf2v-14b.json" --out "$W/flf" --name w3 "${WB[@]/length=33/length=97}" --set 'ref_end=y.png [temp]' --set lora_high=lh --set lora_low=ll --set steps=4 --set cfg=1 --set shift=5 --set split=2 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '上限 81' && ok "wan22-flf2v-14b:沿用 length 上限 81" || bad "flf length 上限" "$e"
+LB=(--set ckpt=a --set te=b --set lora_strength=1 --set prompt=p --set width=704 --set height=1280 --set length=49 --set seed=1 --set 'ref=x.png [temp]' --set 'ref_end=y.png [temp]' --set end_strength=1)
+r="$(C run "$K/workflows/ltx23-flf2v.json" --out "$W/flf" --name l "${LB[@]}" --set lora=c)" \
+  && [ -s "$W/flf/l-3.png" ] && node -e 'const g=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const id=t=>Object.keys(g).find(k=>g[k]&&g[k].class_type===t);const n=t=>g[id(t)];
+const a=n("LTXVAddGuide"),c=n("LTXVCropGuides"),gd=n("CFGGuider"),cat=n("LTXVConcatAVLatent"),dec=n("VAEDecodeTiled"),inp=n("LTXVImgToVideoInplace");
+const end=g[g[g[a.inputs.image[0]].inputs.image[0]].inputs.image[0]].inputs.image, start=g[g[g[inp.inputs.image[0]].inputs.image[0]].inputs.image[0]].inputs.image;
+process.exit(a.inputs.frame_idx===-1&&a.inputs.strength===1&&a.inputs.latent[0]===id("LTXVImgToVideoInplace")&&cat.inputs.video_latent[0]===id("LTXVAddGuide")&&gd.inputs.positive[0]===id("LTXVAddGuide")&&gd.inputs.negative[0]===id("LTXVAddGuide")
+&&c.inputs.latent[0]===id("LTXVSeparateAVLatent")&&dec.inputs.samples[0]===id("LTXVCropGuides")&&dec.inputs.samples[1]===2&&start==="x.png [temp]"&&end==="y.png [temp]"?0:1)' "$W/flf/workflows/l.json" \
+  && ok "ltx23-flf2v:第一格 Inplace、最後一格 LTXVAddGuide(frame_idx -1)→ 取樣 → LTXVCropGuides 後才解碼" || bad "ltx23-flf2v 送出" "$r"
+e="$(C run "$K/workflows/ltx23-flf2v.json" --out "$W/flf" --name l3 "${LB[@]/end_strength=1/end_strength=8}" --set lora=c 2>&1)"; [ $? -eq 2 ] && ok "ltx23-flf2v:end_strength 8 超出範圍 → 結束碼 2" || bad "ltx flf end_strength 範圍" "$e"
+r="$(C run "$K/workflows/ltx23-flf2v.json" --out "$W/flf" --name l2 "${LB[@]}" --set lora=none)" \
+  && ! grep -q LoraLoaderModelOnly "$W/flf/workflows/l2.json" && ok "ltx23-flf2v:lora=none 拿掉 LoRA 節點仍可送出" || bad "ltx23-flf2v lora none" "$r"
 e="$(C run "$K/workflows/qwen-t2i.json" --out "$W/o" --name lim "${QS[@]}" --set width=64 --set height=64 --timeout 240 --queue-timeout 180 2>&1)"; [ $? -eq 0 ] && ok "run:預設時限(240 + 180 + 60 = 480)仍可執行" || bad "預設時限被擋" "$e"
 P4=$((PORT - 8000))
 FAKE_WIN_PATHS=1 node "$K/tests/fake-comfy.mjs" "$P4" "$W/req4.log" > "$W/fake4.out" 2>&1 & PID2=$!
