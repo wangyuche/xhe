@@ -330,7 +330,7 @@
    "seed": "seed",
    "ref": "第一格(comfy.mjs upload 的 loadImage);會等比蓋滿再置中裁成 width×height",
    "ref_end": "最後一格(同上);做無縫循環時填和 ref 同一張,組循環時丟掉最後一格",
-   "end_strength": "最後一格的引導強度(1 = 盡量貼齊;接不上時維持 1,動作太僵再降到 0.8)"
+   "end_strength": "最後一格的引導強度(0 < 值 ≤ 1;1 = 盡量貼齊;接不上時維持 1,動作太僵再降到 0.8)"
   },
   "numeric": [
    "lora_strength",
@@ -339,6 +339,12 @@
    "length",
    "seed",
    "end_strength"
-  ]
+  ],
+  "between": {
+   "end_strength": [
+    0,
+    1.01
+   ]
+  }
  }
 }

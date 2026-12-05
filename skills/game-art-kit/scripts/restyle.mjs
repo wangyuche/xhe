@@ -553,7 +553,7 @@ export function animDeliveryProblems(art, sym, a) {
   if (!(a.files ?? []).length || missing.length) bad.push(`檔案不存在:${missing.join(', ') || '(沒有 files)'}`);
   return bad;
 }
-export const winAnimNeed = (i) => ({ id: winAnimId(i), type: 'frames', group: WIN_ANIM.group, purpose: `win-anim of ${i.id}: 中獎循環(第一格 = 交付的 ${i.id};ComfyUI wan22-i2v-14b + sprite.mjs hybrid,首尾接得上)`, width: i.width, height: i.height, frames: { count: WIN_ANIM.count, fps: WIN_ANIM.fps } });
+export const winAnimNeed = (i) => ({ id: winAnimId(i), type: 'frames', group: WIN_ANIM.group, purpose: `win-anim of ${i.id}: 中獎循環(第一格 = 交付的 ${i.id};ComfyUI wan22-i2v-14b(單向演出用 wan22-flf2v-14b)+ sprite.mjs hybrid,首尾接得上)`, width: i.width, height: i.height, frames: { count: WIN_ANIM.count, fps: WIN_ANIM.fps } });
 
 // 中獎動畫檢查:plan 標 win_anim.has 的每個符號,assets.needs.json 要有對應的 anim.<名稱>-win(格數 / fps / 尺寸對),
 // assets.json 要已交付(type frames、8 格 12 fps、尺寸同符號、檔案存在);needs 有 plan 沒標的 anim.*-win 也算錯。--needs-only 只查 needs(第一次派工)
@@ -580,7 +580,7 @@ export function animsCheck(planPath, { art: artArg, needs: needsPath, needsOnly 
     const assets = existsSync(af) ? (readJson(af, 'assets.json').assets ?? []) : [];
     for (const { sym, need } of want) {
       const a = assets.find(x => x?.id === need.id);
-      const how = `以交付的 ${sym.id} 為第一格:sprite.mjs anim-ref → ComfyUI wan22-i2v-14b → sprite.mjs hybrid → check --ref ${'<'}${sym.id}.png> --density <d> 通過 → compare 對照圖 Read → deliver`;
+      const how = `以交付的 ${sym.id} 為第一格:sprite.mjs anim-ref → ComfyUI wan22-i2v-14b → sprite.mjs hybrid → check --ref ${'<'}${sym.id}.png> --density <d> 通過 → compare 對照圖 Read → deliver(單向演出例如掃光:改用 wan22-flf2v-14b,ref 與 ref_end 都是 anim-ref、length 33,單向挑 1,5,…,29)`;
       if (!assets.some(x => x?.id === sym.id)) { errs.push(`${need.id} 沒交付:先交付 ${sym.id}(中獎動畫的第一格),再 ${how}`); continue; }
       if (!a) { errs.push(`${need.id} 沒交付(${sym.id} 在參考遊戲有中獎動畫):${how}`); continue; }
       const bad = animDeliveryProblems(art, sym, a);

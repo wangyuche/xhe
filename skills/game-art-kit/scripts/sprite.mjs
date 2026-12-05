@@ -503,7 +503,7 @@ export function measureSlices(img, density) {
 }
 
 // ---------- symbol 中獎循環:影片參考圖(anim-ref)、混合後製(hybrid)、和原 symbol 比對(check --ref)、對照圖(compare) ----------
-// 流程:anim-ref 把 1x 透明 symbol 等比放大置中到色鍵底(綠 #00b140,主體偏綠改洋紅 #ff00ff)→ 上傳當 wan22-i2v-14b 的第一格
+// 流程:anim-ref 把 1x 透明 symbol 等比放大置中到色鍵底(綠 #00b140,主體偏綠改洋紅 #ff00ff)→ 上傳當 wan22-i2v-14b 的第一格(單向演出:wan22-flf2v-14b 的第一格與最後一格)
 // → hybrid 用同一套擺位把影片格縮回 symbol 的 1x 畫布:靜止區用原 symbol 像素,只有會動的地方用影片像素(畫質不會比原圖糊、不會留色鍵雜邊)。
 export const KEYS = { green: [0, 177, 64], magenta: [255, 0, 255], white: [255, 255, 255] };
 export const ANIM_REF_FILL = 0.72; // 主體佔影片短邊的比例(四周留邊給動作)
