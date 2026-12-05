@@ -24,7 +24,7 @@ const NODES = ['UNETLoader', 'CLIPLoader', 'DualCLIPLoader', 'VAELoader', 'LoraL
   'ModelSamplingSD3', 'Wan22ImageToVideoLatent', 'LTXAVTextEncoderLoader', 'LTXVConditioning', 'LTXVPreprocess', 'EmptyLTXVLatentVideo', 'LTXVImgToVideoInplace',
   'LTXVAudioVAELoader', 'LTXVEmptyLatentAudio', 'LTXVConcatAVLatent', 'CFGGuider', 'KSamplerSelect', 'ManualSigmas', 'RandomNoise', 'SamplerCustomAdvanced', 'LTXVSeparateAVLatent', 'VAEDecodeTiled',
   // 影片(Wan 2.2 I2V A14B、Wan-Alpha)
-  'WanImageToVideo', 'KSamplerAdvanced', 'EmptyHunyuanLatentVideo', ...(process.env.FAKE_NO_IMAGETOMASK === '1' ? [] : ['ImageToMask']),
+  'WanImageToVideo', 'KSamplerAdvanced', 'EmptyHunyuanLatentVideo', ...(process.env.FAKE_NO_FLF === '1' ? [] : ['WanFirstLastFrameToVideo', 'LTXVAddGuide', 'LTXVCropGuides']), ...(process.env.FAKE_NO_IMAGETOMASK === '1' ? [] : ['ImageToMask']),
   // 旁白(TTS Audio Suite 的 Qwen3-TTS)
   'Qwen3TTSEngineNode', 'UnifiedTTSTextNode', 'UnifiedVoiceDesignerNode'];
 const OUTPUT_NODES = new Set(['PreviewImage', 'PreviewAudio', 'SaveImage', 'SaveAudio', 'CheckpointSave']);
@@ -125,7 +125,7 @@ createServer(async (req, res) => {
     const bad = Object.entries(g).filter(([, v]) => !NODES.includes(v.class_type));
     if (bad.length) return send(res, 400, { error: { type: 'invalid_prompt' }, node_errors: Object.fromEntries(bad.map(([k, v]) => [k, { class_type: v.class_type, errors: [{ message: 'unknown node' }] }])) });
     const id = `fake-${++n}`;
-    const VIDEO_LATENTS = ['EmptyLTXVLatentVideo', 'Wan22ImageToVideoLatent', 'WanImageToVideo', 'EmptyHunyuanLatentVideo'];
+    const VIDEO_LATENTS = ['EmptyLTXVLatentVideo', 'Wan22ImageToVideoLatent', 'WanImageToVideo', 'WanFirstLastFrameToVideo', 'EmptyHunyuanLatentVideo'];
     const lat = Object.values(g).find(v => ['EmptySD3LatentImage', ...VIDEO_LATENTS].includes(v.class_type))?.inputs ?? {};
     const isVideo = Object.values(g).some(v => VIDEO_LATENTS.includes(v.class_type));
     const upName = String(Object.values(g).find(v => v.class_type === 'LoadImage')?.inputs?.image ?? '').replace(/ \[temp\]$/, '');

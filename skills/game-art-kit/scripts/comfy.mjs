@@ -235,6 +235,8 @@ async function check() {
   // 只有加速 LoRA(4 步)的時間在時限內;沒有成組 LoRA 時不可用(不用 LoRA 33 格約 290 秒,太貼近 --timeout 300)
   workflows['wan22-i2v-14b'] = !!(d.wan14b_high_unet && d.wan14b_low_unet && d.wan_clip && d.wan14b_vae && d.wan14b_lightx2v_high !== 'none' && ['UNETLoader', 'CLIPLoader', 'VAELoader', 'ModelSamplingSD3', 'CLIPTextEncode',
     'LoadImage', 'ImageScale', 'WanImageToVideo', 'KSamplerAdvanced', 'VAEDecode', 'PreviewImage', 'LoraLoaderModelOnly'].every(has));
+  // 頭尾格(循環接得上):模型同 wan22-i2v-14b / ltx23-i2v,只多頭尾格節點
+  workflows['wan22-flf2v-14b'] = workflows['wan22-i2v-14b'] && has('WanFirstLastFrameToVideo');
   // Wan-Alpha 官方 ComfyUI 範例的 RGBA 存檔是自訂節點(會寫 output/);骨架改用核心節點 ImageToMask → InvertMask → JoinImageWithAlpha 合成,不需要自訂節點
   // 只驗證過 lightx2v 4 步設定;沒有 T2V LoRA 時不可用(不提供未實測的無 LoRA 參數)
   workflows['wan-alpha-t2v'] = !!(d.wan_alpha_unet && d.wan_clip && d.wan_alpha_lora && d.wan_alpha_lightx2v !== 'none' && d.wan_alpha_vae_rgb && d.wan_alpha_vae_alpha && ['UNETLoader', 'CLIPLoader', 'LoraLoaderModelOnly',
@@ -242,6 +244,7 @@ async function check() {
   workflows['ltx23-i2v'] = !!(d.ltx_ckpt && d.ltx_te && d.ltx_distill_lora && ['CheckpointLoaderSimple', 'LTXAVTextEncoderLoader', ...(d.ltx_distill_lora === 'none' ? [] : ['LoraLoaderModelOnly']), 'CLIPTextEncode', 'LTXVConditioning',
     'LoadImage', 'ImageScale', 'LTXVPreprocess', 'EmptyLTXVLatentVideo', 'LTXVImgToVideoInplace', 'LTXVAudioVAELoader', 'LTXVEmptyLatentAudio', 'LTXVConcatAVLatent',
     'CFGGuider', 'KSamplerSelect', 'ManualSigmas', 'RandomNoise', 'SamplerCustomAdvanced', 'LTXVSeparateAVLatent', 'VAEDecodeTiled', 'PreviewImage'].every(has));
+  workflows['ltx23-flf2v'] = workflows['ltx23-i2v'] && has('LTXVAddGuide') && has('LTXVCropGuides');
   workflows['ace-step-bgm'] = !!(d.bgm_ckpt && ['CheckpointLoaderSimple', 'ModelSamplingAuraFlow', 'TextEncodeAceStepAudio1.5', 'ConditioningZeroOut', 'EmptyAceStep1.5LatentAudio', 'VAEDecodeAudio', 'PreviewAudio'].every(has));
   // 旁白:Qwen3-TTS(TTS Audio Suite 的 Qwen3TTSEngineNode + UnifiedTTSTextNode)。只認主機上已下載的本機模型(local: 開頭,不在主機上自動下載),
   // 而且要有 ⚠️ Shared Runtime(2026-11-24 實測 Main Environment 載入失敗,只回 1 秒靜音)。
@@ -284,7 +287,7 @@ async function check() {
       bgm: workflows['ace-step-bgm'] ? [d.bgm_ckpt] : [],
       tts: [workflows['qwen3-tts-design'] && 'qwen3-tts-design', workflows['qwen3-tts'] && 'qwen3-tts'].filter(Boolean),
     },
-    // 影片骨架:ltx23-i2v(快)、wan22-i2v-14b(大動作不變形)、wan22-i2v(備援)是圖生影片;wan-alpha-t2v 是文生透明影片
+    // 影片骨架:ltx23-i2v(快)、wan22-i2v-14b(大動作不變形)、wan22-i2v(備援)是圖生影片;wan22-flf2v-14b / ltx23-flf2v 是頭尾格(同模型);wan-alpha-t2v 是文生透明影片
     video_models: [workflows['ltx23-i2v'] && d.ltx_ckpt, workflows['wan22-i2v-14b'] && d.wan14b_high_unet, workflows['wan22-i2v'] && d.wan_ti2v_unet, workflows['wan-alpha-t2v'] && d.wan_alpha_unet].filter(Boolean),
     workflows_available: workflows,
     defaults: d,

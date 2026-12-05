@@ -52,7 +52,7 @@
 - 音訊骨架輸出只用 `PreviewAudio`;`run` 拒絕 `SaveAudio` 系列(比照 `SaveImage`),並支援下載音訊輸出。
 - 圖類素材需要 `art/STYLE.md`;有角色的素材需要該角色已定裝。
 
-- **以既有 symbol 為第一格的循環**(symbol 中獎循環;使用者 2026-12-04):一律 `sprite.mjs anim-ref`(色鍵底)→ 影片骨架(`wan22-i2v-14b` 優先,不可用時 `wan22-i2v` / `ltx23-i2v`,回報寫明)→ pingpong 8 格 → `sprite.mjs hybrid`(靜止區用原圖像素、第 1 格 = 原圖)→ `sprite.mjs check --ref <symbol> --density <d> --record <過程目錄>/quality.json`(糊、紫紅 / 綠雜邊、方塊 / 點陣感不通過)→ `sprite.mjs compare` 對照圖(原圖 vs 每格、顯示大小、深色底)Read 過、寫出清楚 / 邊緣 / 方塊 / 首尾四項才交付;不用白底 + `clean`,總覽圖不能代替對照圖(和成功標準 9 一致)。
+- **以既有 symbol 為第一格的循環**(symbol 中獎循環;使用者 2026-12-04):一律 `sprite.mjs anim-ref`(色鍵底)→ 影片骨架(`wan22-i2v-14b` 優先,不可用時 `wan22-i2v` / `ltx23-i2v`,回報寫明;單向演出例如掃光用頭尾格 `wan22-flf2v-14b`(首尾都是 anim-ref,不可用時 `ltx23-flf2v`),單向挑 8 格、不取等於第 1 格的最後一格;使用者 2026-12-05)→ pingpong 8 格(頭尾格為單向)→ `sprite.mjs hybrid`(靜止區用原圖像素、第 1 格 = 原圖)→ `sprite.mjs check --ref <symbol> --density <d> --record <過程目錄>/quality.json`(糊、紫紅 / 綠雜邊、方塊 / 點陣感不通過)→ `sprite.mjs compare` 對照圖(原圖 vs 每格、顯示大小、深色底)Read 過、寫出清楚 / 邊緣 / 方塊 / 首尾四項才交付;不用白底 + `clean`,總覽圖不能代替對照圖(和成功標準 9 一致)。
 
 ## 角色動作與角色語音(付費服務,使用者 2026-11-27)
 來源:一個遊戲專案素材庫的 art-gen(`openai_gen.py` 用 Codex 出動作圖、`import_art.py` 清理)與 voice-gen(ElevenLabs);遊戲專用的(牌面、牌桌)不轉。使用者先試過全 ComfyUI 版(PR #44,已關閉、分支保留),決定:「先用付費的」——**角色圖用 Codex、語音用 ElevenLabs**,和該專案現有角色一致。這兩個模式(與 2026-12-01 加的素材改風格,見該節)是本 agent「只用區網 ComfyUI、不用雲端服務」的例外,只在簡報有同意旗標時使用;它們**不需要 ComfyUI**(第 0 步不跑 `comfy.mjs check`)。其他模式照舊。
