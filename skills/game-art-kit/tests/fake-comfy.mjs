@@ -25,6 +25,7 @@ const NODES = ['UNETLoader', 'CLIPLoader', 'DualCLIPLoader', 'VAELoader', 'LoraL
   'LTXVAudioVAELoader', 'LTXVEmptyLatentAudio', 'LTXVConcatAVLatent', 'CFGGuider', 'KSamplerSelect', 'ManualSigmas', 'RandomNoise', 'SamplerCustomAdvanced', 'LTXVSeparateAVLatent', 'VAEDecodeTiled',
   // 影片(Wan 2.2 I2V A14B、Wan-Alpha)
   'WanImageToVideo', 'KSamplerAdvanced', 'EmptyHunyuanLatentVideo', ...(process.env.FAKE_NO_FLF === '1' ? [] : ['WanFirstLastFrameToVideo', 'LTXVAddGuide', 'LTXVCropGuides']), ...(process.env.FAKE_NO_IMAGETOMASK === '1' ? [] : ['ImageToMask']),
+  ...(process.env.FAKE_NO_VACE_NODES === '1' ? [] : ['WanVaceToVideo', 'TrimVideoLatent', 'LoadVideo', 'GetVideoComponents']),
   // 旁白(TTS Audio Suite 的 Qwen3-TTS)
   'Qwen3TTSEngineNode', 'UnifiedTTSTextNode', 'UnifiedVoiceDesignerNode'];
 const OUTPUT_NODES = new Set(['PreviewImage', 'PreviewAudio', 'SaveImage', 'SaveAudio', 'CheckpointSave']);
@@ -39,10 +40,13 @@ const cb = (opts) => COMBO ? ['COMBO', { options: opts }] : [opts];
 const QWEN3_INPUT = { required: { model_variant: cb(['TTS - Base 1.7B (Voice Clone)', 'TTS - CustomVoice 1.7B (Presets + Instruction)', ...(NO_TTS ? [] : ['local:Qwen3-TTS-12Hz-1.7B-Base', 'local:Qwen3-TTS-12Hz-1.7B-CustomVoice', 'local:Qwen3-TTS-12Hz-1.7B-VoiceDesign'])]) },
   optional: { runtime_mode: cb(['Main Environment', ...(TTS_MAIN_ONLY ? [] : ['⚠️ Shared Runtime'])]) } };
 // 環境變數 FAKE_NO_RMBG=1:沒有去背模型檔;FAKE_NO_AUDIO=1:沒有音訊模型;FAKE_NO_VIDEO=1:沒有影片模型;
-// FAKE_WAN14B_NOLORA=1:只有 high noise 的 lightx2v LoRA(缺 low noise → 兩個都 none);FAKE_NO_IMAGETOMASK=1:沒有 ImageToMask 節點(wan-alpha-t2v 不可用)
+// FAKE_NO_VACE_NODES=1:沒有 VACE / LoadVideo 節點;FAKE_WAN14B_NOLORA=1:只有 high noise 的 lightx2v LoRA(缺 low noise → 兩個都 none);FAKE_NO_IMAGETOMASK=1:沒有 ImageToMask 節點(wan-alpha-t2v 不可用)
 const NO_RMBG = process.env.FAKE_NO_RMBG === '1', NO_AUDIO = process.env.FAKE_NO_AUDIO === '1', NO_VIDEO = process.env.FAKE_NO_VIDEO === '1', LTX_NOLORA = process.env.FAKE_LTX_NOLORA === '1', SEP = process.env.FAKE_WIN_PATHS === '1' ? '\\' : '/';
 const WAN14B_NOLORA = process.env.FAKE_WAN14B_NOLORA === '1';
-const WAN14B_DM = ['wan2.2_i2v_high_noise_14B_fp16.safetensors', 'wan2.2_i2v_low_noise_14B_fp16.safetensors', 'wan2.1_t2v_14B_fp16.safetensors'];
+const WAN14B_DM = ['wan2.2_i2v_high_noise_14B_fp16.safetensors', 'wan2.2_i2v_low_noise_14B_fp16.safetensors', 'wan2.1_t2v_14B_fp16.safetensors',
+  // Kijai 的 VACE 模組檔排在前面:check 不可選它(UNETLoader 不能單獨載入)
+  'Wan2_2_Fun_VACE_module_A14B_HIGH_fp8_e5m2_scaled_KJ.safetensors', 'Wan2_2_Fun_VACE_module_A14B_LOW_fp8_e5m2_scaled_KJ.safetensors',
+  'wan2.2_fun_vace_high_noise_14B_bf16.safetensors', 'wan2.2_fun_vace_low_noise_14B_bf16.safetensors'];
 const WAN14B_VAE = ['Wan2_1_VAE_bf16.safetensors', 'wan_2.1_vae.safetensors', 'wan_alpha_2.1_vae_alpha_channel.safetensors', 'wan_alpha_2.1_vae_rgb_channel.safetensors'];
 const LIGHTNING = process.env.FAKE_WAN22_LIGHTNING === '1', NO_T2V_LORA = process.env.FAKE_NO_T2V_LORA === '1';
 const WAN14B_LORA = [LIGHTNING ? 'Wan2.2-Lightning_I2V-A14B-4steps-lora_HIGH_fp16.safetensors' : 'wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors',
@@ -125,10 +129,12 @@ createServer(async (req, res) => {
     const bad = Object.entries(g).filter(([, v]) => !NODES.includes(v.class_type));
     if (bad.length) return send(res, 400, { error: { type: 'invalid_prompt' }, node_errors: Object.fromEntries(bad.map(([k, v]) => [k, { class_type: v.class_type, errors: [{ message: 'unknown node' }] }])) });
     const id = `fake-${++n}`;
-    const VIDEO_LATENTS = ['EmptyLTXVLatentVideo', 'Wan22ImageToVideoLatent', 'WanImageToVideo', 'WanFirstLastFrameToVideo', 'EmptyHunyuanLatentVideo'];
+    const VIDEO_LATENTS = ['EmptyLTXVLatentVideo', 'Wan22ImageToVideoLatent', 'WanImageToVideo', 'WanFirstLastFrameToVideo', 'EmptyHunyuanLatentVideo', 'WanVaceToVideo'];
     const lat = Object.values(g).find(v => ['EmptySD3LatentImage', ...VIDEO_LATENTS].includes(v.class_type))?.inputs ?? {};
     const isVideo = Object.values(g).some(v => VIDEO_LATENTS.includes(v.class_type));
-    const upName = String(Object.values(g).find(v => v.class_type === 'LoadImage')?.inputs?.image ?? '').replace(/ \[temp\]$/, '');
+    // VACE 沒有 LoadImage(第一格在草稿影片裡,假伺服器解不了 mp4):用最後上傳的 PNG 當影片格的來源
+    const lastPng = [...uploads.keys()].filter(k => /\.png$/i.test(k)).pop() ?? '';
+    const upName = String(Object.values(g).find(v => v.class_type === 'LoadImage')?.inputs?.image ?? (Object.values(g).some(v => v.class_type === 'WanVaceToVideo') ? lastPng : '')).replace(/ \[temp\]$/, '');
     const src = isVideo && uploads.has(upName) ? (() => { try { return decodePng(uploads.get(upName)); } catch { return null; } })() : null;
     const frames = isVideo ? (src && Number(lat.length) > 0 ? Number(lat.length) : 3) : 1; // 影片:有上傳圖時依 length,否則 3 張
     const text = JSON.stringify(g);
