@@ -44,6 +44,8 @@ const QWEN3_INPUT = { required: { model_variant: cb(['TTS - Base 1.7B (Voice Clo
 const NO_RMBG = process.env.FAKE_NO_RMBG === '1', NO_AUDIO = process.env.FAKE_NO_AUDIO === '1', NO_VIDEO = process.env.FAKE_NO_VIDEO === '1', LTX_NOLORA = process.env.FAKE_LTX_NOLORA === '1', SEP = process.env.FAKE_WIN_PATHS === '1' ? '\\' : '/';
 const WAN14B_NOLORA = process.env.FAKE_WAN14B_NOLORA === '1';
 const WAN14B_DM = ['wan2.2_i2v_high_noise_14B_fp16.safetensors', 'wan2.2_i2v_low_noise_14B_fp16.safetensors', 'wan2.1_t2v_14B_fp16.safetensors',
+  // Kijai 的 VACE 模組檔排在前面:check 不可選它(UNETLoader 不能單獨載入)
+  'Wan2_2_Fun_VACE_module_A14B_HIGH_fp8_e5m2_scaled_KJ.safetensors', 'Wan2_2_Fun_VACE_module_A14B_LOW_fp8_e5m2_scaled_KJ.safetensors',
   'wan2.2_fun_vace_high_noise_14B_bf16.safetensors', 'wan2.2_fun_vace_low_noise_14B_bf16.safetensors'];
 const WAN14B_VAE = ['Wan2_1_VAE_bf16.safetensors', 'wan_2.1_vae.safetensors', 'wan_alpha_2.1_vae_alpha_channel.safetensors', 'wan_alpha_2.1_vae_rgb_channel.safetensors'];
 const LIGHTNING = process.env.FAKE_WAN22_LIGHTNING === '1', NO_T2V_LORA = process.env.FAKE_NO_T2V_LORA === '1';

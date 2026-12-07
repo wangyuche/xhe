@@ -179,7 +179,8 @@ async function check() {
     wan14b_vae: pick(vae, /^wan_2\.1_vae/) ?? pick(vae, /(^|[\\/])wan_?2[._]1_vae/i),
     wan14b_lightx2v_high: null, wan14b_lightx2v_low: null,
     // Wan 2.2 Fun VACE A14B(遮罩重畫 + 動作草稿):high / low noise 兩個,配 Wan 2.1 VAE 與 umt5
-    wan14b_vace_high: pick(dm, /^(?=.*wan2[._-]?2)(?=.*vace)(?=.*high)/), wan14b_vace_low: pick(dm, /^(?=.*wan2[._-]?2)(?=.*vace)(?=.*low)/),
+    // 排除 Kijai 的 VACE 模組檔(…VACE_module…:只有 VACE 區塊,UNETLoader 不能單獨載入)
+    wan14b_vace_high: pick(dm, /^(?!.*module)(?=.*wan2[._-]?2)(?=.*vace)(?=.*high)/), wan14b_vace_low: pick(dm, /^(?!.*module)(?=.*wan2[._-]?2)(?=.*vace)(?=.*low)/),
     // Wan-Alpha(文生透明影片):Wan 2.1 T2V 14B + RGBA LoRA + RGB / alpha 兩個 VAE;lightx2v T2V LoRA 沒有時 none
     wan_alpha_unet: pick(dm, /wan_?2[._]?1.?t2v.?14b/), wan_alpha_lora: pick(lora, /wan.?alpha.*rgba/),
     wan_alpha_vae_rgb: pick(vae, /wan.?alpha.*rgb/), wan_alpha_vae_alpha: pick(vae, /wan.?alpha.*alpha.?channel/),
@@ -239,7 +240,7 @@ async function check() {
     'LoadImage', 'ImageScale', 'WanImageToVideo', 'KSamplerAdvanced', 'VAEDecode', 'PreviewImage', 'LoraLoaderModelOnly'].every(has));
   // 頭尾格(循環接得上):模型同 wan22-i2v-14b / ltx23-i2v,只多頭尾格節點
   workflows['wan22-flf2v-14b'] = workflows['wan22-i2v-14b'] && has('WanFirstLastFrameToVideo');
-  // VACE:動作草稿影片 + 遮罩影片(LoadVideo)→ 只重畫遮罩區;不用 LoRA(20 步內,49 格在時限內)
+  // VACE:動作草稿影片 + 遮罩影片(LoadVideo)→ 只重畫遮罩區;不用 LoRA(16 步;49 格約 4–5 分鐘,要 --timeout 380 --queue-timeout 40)
   workflows['wan22-vace-14b'] = !!(d.wan14b_vace_high && d.wan14b_vace_low && d.wan_clip && d.wan14b_vae && ['UNETLoader', 'CLIPLoader', 'VAELoader', 'ModelSamplingSD3', 'CLIPTextEncode',
     'LoadVideo', 'GetVideoComponents', 'ImageToMask', 'WanVaceToVideo', 'KSamplerAdvanced', 'TrimVideoLatent', 'VAEDecode', 'PreviewImage'].every(has));
   // Wan-Alpha 官方 ComfyUI 範例的 RGBA 存檔是自訂節點(會寫 output/);骨架改用核心節點 ImageToMask → InvertMask → JoinImageWithAlpha 合成,不需要自訂節點
@@ -292,7 +293,8 @@ async function check() {
       bgm: workflows['ace-step-bgm'] ? [d.bgm_ckpt] : [],
       tts: [workflows['qwen3-tts-design'] && 'qwen3-tts-design', workflows['qwen3-tts'] && 'qwen3-tts'].filter(Boolean),
     },
-    // 影片骨架:ltx23-i2v(快)、wan22-i2v-14b(大動作不變形)、wan22-i2v(備援)是圖生影片;wan22-flf2v-14b / ltx23-flf2v 是頭尾格(同模型);wan-alpha-t2v 是文生透明影片
+    // 影片骨架:ltx23-i2v(快)、wan22-i2v-14b(大動作不變形)、wan22-i2v(備援)是圖生影片;wan22-flf2v-14b / ltx23-flf2v 是頭尾格(同模型);wan-alpha-t2v 是文生透明影片;
+    // wan22-vace-14b 不是單張圖生影片:要動作草稿影片 + 遮罩影片(只重畫遮罩區)
     video_models: [workflows['ltx23-i2v'] && d.ltx_ckpt, workflows['wan22-i2v-14b'] && d.wan14b_high_unet, workflows['wan22-vace-14b'] && d.wan14b_vace_high, workflows['wan22-i2v'] && d.wan_ti2v_unet, workflows['wan-alpha-t2v'] && d.wan_alpha_unet].filter(Boolean),
     workflows_available: workflows,
     defaults: d,
@@ -337,11 +339,13 @@ function fill(skel, sets) {
     if (mx !== undefined && x > mx) die(`${k} = ${x} 超過這個骨架的上限 ${mx}(見骨架 _meta.params 的說明)`, 2);
   }
   // 骨架宣告的參數組合限制(值不合理時會靜默出壞圖,所以先擋):
-  // not_none:不可填 none(必填 LoRA);same_none:成組參數要嘛都 none、要嘛都有;
+  // not_none:不可填 none(必填 LoRA);not_empty:不可空值;same_none:成組參數要嘛都 none、要嘛都有;
   // between:{k: [下限參數或數字, 上限參數或數字]},下限 < 值 < 上限;max_if_none:{lora: {k: 上限}},該 LoRA 是 none 時 k 的上限
   const num = (x) => typeof x === 'number' ? x : Number(vals[x]);
   const isNone = (v) => String(v).toLowerCase() === 'none';   // 和下面拿掉 LoRA 節點的判斷一致(不分大小寫)
   for (const k of _meta?.not_none ?? []) if (k in vals && isNone(vals[k])) die(`${k} 不可為 none(這個骨架必須用它,見 _meta.params)`, 2);
+  // not_empty:不可是空字串(例如 VACE 的 control / mask 影片名稱;空值送出去只會在主機上驗證失敗)
+  for (const k of _meta?.not_empty ?? []) if (k in vals && !vals[k].trim()) die(`${k} 不可是空值(見 _meta.params)`, 2);
   for (const g of _meta?.same_none ?? []) {
     const n = g.filter(k => k in vals && isNone(vals[k])).length;
     if (n && n < g.filter(k => k in vals).length) die(`${g.join(' / ')} 要嘛都填 none、要嘛都填 LoRA`, 2);

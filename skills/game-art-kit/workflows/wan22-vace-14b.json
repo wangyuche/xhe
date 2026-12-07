@@ -247,7 +247,7 @@
    "mask": "遮罩影片(同上;紅色通道白 = 要重畫、黑 = 保留草稿像素;格數與尺寸同 control)",
    "width": "寬(16 的倍數;symbol 用 480×480)",
    "height": "高(16 的倍數)",
-   "length": "格數 = 4k+1(16 fps;33 ≈ 2 秒),上限 49(不用 LoRA 20 步,49 格約 4–5 分鐘)",
+   "length": "格數 = 4k+1(16 fps;33 ≈ 2 秒),上限 49(不用 LoRA、16 步:33 格約 3 分鐘、49 格約 4–5 分鐘;run 要給 --timeout 380 --queue-timeout 40 --download-timeout 60,預設 240 秒會逾時)",
    "strength": "VACE 強度(1)",
    "seed": "seed(兩段共用)",
    "steps": "總步數(16)",
@@ -273,6 +273,10 @@
     0,
     "steps"
    ]
-  }
+  },
+  "not_empty": [
+   "control",
+   "mask"
+  ]
  }
 }

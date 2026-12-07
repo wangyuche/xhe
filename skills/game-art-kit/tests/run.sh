@@ -242,8 +242,8 @@ e="$(C run "$K/workflows/ltx23-flf2v.json" --out "$W/flf" --name l3 "${LB[@]/end
 r="$(C run "$K/workflows/ltx23-flf2v.json" --out "$W/flf" --name l2 "${LB[@]}" --set lora=none)" \
   && ! grep -q LoraLoaderModelOnly "$W/flf/workflows/l2.json" && ok "ltx23-flf2v:lora=none 拿掉 LoRA 節點仍可送出" || bad "ltx23-flf2v lora none" "$r"
 # VACE(遮罩重畫 + 動作草稿影片):wan22-vace-14b
-echo "$c" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(j.workflows_available["wan22-vace-14b"]===true&&/vace.*high/.test(j.defaults.wan14b_vace_high)&&/vace.*low/.test(j.defaults.wan14b_vace_low)&&!/vace/.test(j.defaults.wan14b_high_unet)?0:1)' \
-  && ok "check:有 VACE high / low 模型與節點 → wan22-vace-14b 可用,defaults 填 VACE 模型(i2v 模型不會選到 VACE)" || bad "check VACE 可用" "$c"
+echo "$c" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(j.workflows_available["wan22-vace-14b"]===true&&j.defaults.wan14b_vace_high==="wan2.2_fun_vace_high_noise_14B_bf16.safetensors"&&j.defaults.wan14b_vace_low==="wan2.2_fun_vace_low_noise_14B_bf16.safetensors"&&!/vace/i.test(j.defaults.wan14b_high_unet)?0:1)' \
+  && ok "check:有 VACE high / low 模型與節點 → wan22-vace-14b 可用,defaults 填完整 VACE 模型(不選 Kijai 模組檔;i2v 模型不會選到 VACE)" || bad "check VACE 可用" "$c"
 echo "$c3" | node -e 'const w=JSON.parse(require("fs").readFileSync(0,"utf8")).workflows_available;process.exit(w["wan22-vace-14b"]===false?0:1)' \
   && ok "check:沒有影片模型 → wan22-vace-14b 不可用" || bad "check 無影片 VACE" "$c3"
 P11=$((PORT - 6800))
@@ -261,7 +261,8 @@ const m=g[f.inputs.control_masks[0]];const ks=Object.values(g).filter(v=>v&&v.cl
 process.exit(f&&vid(f.inputs.control_video)==="c.mp4 [temp]"&&m.class_type==="ImageToMask"&&m.inputs.channel==="red"&&vid(m.inputs.image)==="m.mp4 [temp]"&&f.inputs.length===33&&ks.length===2&&ks.every(k=>g[k.inputs.positive[0]]===f)&&tr&&g[tr.inputs.trim_amount[0]]===f&&tr.inputs.trim_amount[1]===3&&g[dec.inputs.samples[0]]===tr?0:1)' "$W/vace/workflows/v.json" \
   && ok "wan22-vace-14b:草稿影片 + 遮罩影片(紅色通道)接 WanVaceToVideo,兩段取樣 → TrimVideoLatent → 解碼、逐格下載" || bad "wan22-vace-14b 送出" "$r"
 e="$(C run "$K/workflows/wan22-vace-14b.json" --out "$W/vace" --name v2 "${VB[@]/length=33/length=81}" 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '上限 49' && ok "wan22-vace-14b:length 上限 49" || bad "vace length 上限" "$e"
-e="$(C run "$K/workflows/wan22-vace-14b.json" --out "$W/vace" --name v3 "${VB[@]/'mask=m.mp4 [temp]'/'mask='}" 2>&1)"; [ $? -eq 2 ] && ok "wan22-vace-14b:mask 空值 → 結束碼 2" || bad "vace 缺 mask" "$e"
+VB_EMPTY=(); for a in "${VB[@]}"; do [ "$a" = 'mask=m.mp4 [temp]' ] && a='mask='; VB_EMPTY+=("$a"); done
+e="$(C run "$K/workflows/wan22-vace-14b.json" --out "$W/vace" --name v3 "${VB_EMPTY[@]}" 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'mask 不可是空值' && ok "wan22-vace-14b:mask 空值 → 結束碼 2(本機擋下,不送出)" || bad "vace 空 mask" "$e"
 e="$(C run "$K/workflows/qwen-t2i.json" --out "$W/o" --name lim "${QS[@]}" --set width=64 --set height=64 --timeout 240 --queue-timeout 180 2>&1)"; [ $? -eq 0 ] && ok "run:預設時限(240 + 180 + 60 = 480)仍可執行" || bad "預設時限被擋" "$e"
 P4=$((PORT - 8000))
 FAKE_WIN_PATHS=1 node "$K/tests/fake-comfy.mjs" "$P4" "$W/req4.log" > "$W/fake4.out" 2>&1 & PID2=$!
