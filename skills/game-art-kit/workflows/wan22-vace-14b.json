@@ -1,0 +1,278 @@
+{
+ "1": {
+  "class_type": "UNETLoader",
+  "inputs": {
+   "unet_name": "{{unet_high}}",
+   "weight_dtype": "default"
+  }
+ },
+ "2": {
+  "class_type": "UNETLoader",
+  "inputs": {
+   "unet_name": "{{unet_low}}",
+   "weight_dtype": "default"
+  }
+ },
+ "3": {
+  "class_type": "CLIPLoader",
+  "inputs": {
+   "clip_name": "{{clip}}",
+   "type": "wan",
+   "device": "default"
+  }
+ },
+ "4": {
+  "class_type": "VAELoader",
+  "inputs": {
+   "vae_name": "{{vae}}"
+  }
+ },
+ "7": {
+  "class_type": "ModelSamplingSD3",
+  "inputs": {
+   "model": [
+    "1",
+    0
+   ],
+   "shift": "{{shift}}"
+  }
+ },
+ "8": {
+  "class_type": "ModelSamplingSD3",
+  "inputs": {
+   "model": [
+    "2",
+    0
+   ],
+   "shift": "{{shift}}"
+  }
+ },
+ "9": {
+  "class_type": "CLIPTextEncode",
+  "inputs": {
+   "clip": [
+    "3",
+    0
+   ],
+   "text": "{{prompt}}"
+  }
+ },
+ "10": {
+  "class_type": "CLIPTextEncode",
+  "inputs": {
+   "clip": [
+    "3",
+    0
+   ],
+   "text": "{{negative}}"
+  }
+ },
+ "11": {
+  "class_type": "LoadVideo",
+  "inputs": {
+   "file": "{{control}}"
+  }
+ },
+ "12": {
+  "class_type": "GetVideoComponents",
+  "inputs": {
+   "video": [
+    "11",
+    0
+   ]
+  }
+ },
+ "13": {
+  "class_type": "LoadVideo",
+  "inputs": {
+   "file": "{{mask}}"
+  }
+ },
+ "14": {
+  "class_type": "GetVideoComponents",
+  "inputs": {
+   "video": [
+    "13",
+    0
+   ]
+  }
+ },
+ "15": {
+  "class_type": "ImageToMask",
+  "inputs": {
+   "image": [
+    "14",
+    0
+   ],
+   "channel": "red"
+  }
+ },
+ "16": {
+  "class_type": "WanVaceToVideo",
+  "inputs": {
+   "positive": [
+    "9",
+    0
+   ],
+   "negative": [
+    "10",
+    0
+   ],
+   "vae": [
+    "4",
+    0
+   ],
+   "width": "{{width}}",
+   "height": "{{height}}",
+   "length": "{{length}}",
+   "batch_size": 1,
+   "strength": "{{strength}}",
+   "control_video": [
+    "12",
+    0
+   ],
+   "control_masks": [
+    "15",
+    0
+   ]
+  }
+ },
+ "17": {
+  "class_type": "KSamplerAdvanced",
+  "inputs": {
+   "model": [
+    "7",
+    0
+   ],
+   "add_noise": "enable",
+   "noise_seed": "{{seed}}",
+   "steps": "{{steps}}",
+   "cfg": "{{cfg}}",
+   "sampler_name": "euler",
+   "scheduler": "simple",
+   "positive": [
+    "16",
+    0
+   ],
+   "negative": [
+    "16",
+    1
+   ],
+   "latent_image": [
+    "16",
+    2
+   ],
+   "start_at_step": 0,
+   "end_at_step": "{{split}}",
+   "return_with_leftover_noise": "enable"
+  }
+ },
+ "18": {
+  "class_type": "KSamplerAdvanced",
+  "inputs": {
+   "model": [
+    "8",
+    0
+   ],
+   "add_noise": "disable",
+   "noise_seed": "{{seed}}",
+   "steps": "{{steps}}",
+   "cfg": "{{cfg}}",
+   "sampler_name": "euler",
+   "scheduler": "simple",
+   "positive": [
+    "16",
+    0
+   ],
+   "negative": [
+    "16",
+    1
+   ],
+   "latent_image": [
+    "17",
+    0
+   ],
+   "start_at_step": "{{split}}",
+   "end_at_step": 10000,
+   "return_with_leftover_noise": "disable"
+  }
+ },
+ "19": {
+  "class_type": "TrimVideoLatent",
+  "inputs": {
+   "samples": [
+    "18",
+    0
+   ],
+   "trim_amount": [
+    "16",
+    3
+   ]
+  }
+ },
+ "20": {
+  "class_type": "VAEDecode",
+  "inputs": {
+   "samples": [
+    "19",
+    0
+   ],
+   "vae": [
+    "4",
+    0
+   ]
+  }
+ },
+ "21": {
+  "class_type": "PreviewImage",
+  "inputs": {
+   "images": [
+    "20",
+    0
+   ]
+  }
+ },
+ "_meta": {
+  "title": "Wan 2.2 Fun VACE A14B 遮罩重畫影片(control_video + control_masks:遮罩白色的區域照動作草稿由模型重畫,黑色區域保留原像素;兩段 KSamplerAdvanced → TrimVideoLatent → 逐格 PreviewImage)",
+  "family": "wan2.2-vace-14b",
+  "params": {
+   "unet_high": "high noise VACE 14B diffusion model(check 的 defaults.wan14b_vace_high)",
+   "unet_low": "low noise VACE 14B diffusion model(defaults.wan14b_vace_low)",
+   "clip": "text encoder umt5(defaults.wan_clip)",
+   "vae": "Wan 2.1 VAE(defaults.wan14b_vae)",
+   "shift": "ModelSamplingSD3 shift(8)",
+   "prompt": "正向提示詞(英文;描述畫面與遮罩區要出現的動作,例如 the WILD lettering spins downward like a slot machine reel … the frame stays perfectly still)",
+   "negative": "負向提示詞",
+   "control": "動作草稿影片(comfy.mjs upload 上傳的 mp4,loadImage 名稱;格數 = length、尺寸 = width×height;第 1 格通常就是原圖)。建議無失真編碼:ffmpeg -c:v libx264rgb -crf 0 -pix_fmt rgb24",
+   "mask": "遮罩影片(同上;紅色通道白 = 要重畫、黑 = 保留草稿像素;格數與尺寸同 control)",
+   "width": "寬(16 的倍數;symbol 用 480×480)",
+   "height": "高(16 的倍數)",
+   "length": "格數 = 4k+1(16 fps;33 ≈ 2 秒),上限 49(不用 LoRA 20 步,49 格約 4–5 分鐘)",
+   "strength": "VACE 強度(1)",
+   "seed": "seed(兩段共用)",
+   "steps": "總步數(16)",
+   "cfg": "cfg(3.5)",
+   "split": "切換步:第 0..split 步用 high noise、split..steps 用 low noise(steps 的一半)"
+  },
+  "numeric": [
+   "width",
+   "height",
+   "length",
+   "strength",
+   "seed",
+   "steps",
+   "cfg",
+   "shift",
+   "split"
+  ],
+  "max": {
+   "length": 49
+  },
+  "between": {
+   "split": [
+    0,
+    "steps"
+   ]
+  }
+ }
+}
