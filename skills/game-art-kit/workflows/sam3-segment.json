@@ -1,0 +1,75 @@
+{
+ "_meta": {
+  "title": "SAM 3 文字描述分割(輸出黑白遮罩圖,白 = 描述的東西)",
+  "family": "sam3",
+  "params": {
+   "sam3_ckpt": "SAM 3 checkpoint(check 的 defaults.sam3_ckpt)",
+   "image": "要分割的圖(upload 印出的 loadImage 名稱)",
+   "text": "要切出的東西(英文名詞片語,例如 'WILD text'、'red ball lever')",
+   "threshold": "偵測門檻(0–1,預設 0.4;切不到東西時調低)"
+  },
+  "numeric": [
+   "threshold"
+  ]
+ },
+ "1": {
+  "class_type": "CheckpointLoaderSimple",
+  "inputs": {
+   "ckpt_name": "{{sam3_ckpt}}"
+  }
+ },
+ "2": {
+  "class_type": "CLIPTextEncode",
+  "inputs": {
+   "clip": [
+    "1",
+    1
+   ],
+   "text": "{{text}}"
+  }
+ },
+ "3": {
+  "class_type": "LoadImage",
+  "inputs": {
+   "image": "{{image}}"
+  }
+ },
+ "4": {
+  "class_type": "SAM3_Detect",
+  "inputs": {
+   "model": [
+    "1",
+    0
+   ],
+   "image": [
+    "3",
+    0
+   ],
+   "threshold": "{{threshold}}",
+   "refine_iterations": 2,
+   "individual_masks": false,
+   "conditioning": [
+    "2",
+    0
+   ]
+  }
+ },
+ "5": {
+  "class_type": "MaskToImage",
+  "inputs": {
+   "mask": [
+    "4",
+    0
+   ]
+  }
+ },
+ "6": {
+  "class_type": "PreviewImage",
+  "inputs": {
+   "images": [
+    "5",
+    0
+   ]
+  }
+ }
+}
