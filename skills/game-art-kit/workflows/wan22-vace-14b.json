@@ -134,6 +134,10 @@
    "control_masks": [
     "15",
     0
+   ],
+   "reference_image": [
+    "22",
+    0
    ]
   }
  },
@@ -233,7 +237,7 @@
   }
  },
  "_meta": {
-  "title": "Wan 2.2 Fun VACE A14B 遮罩重畫影片(control_video + control_masks:遮罩白色的區域照動作草稿由模型重畫,黑色區域保留原像素;兩段 KSamplerAdvanced → TrimVideoLatent → 逐格 PreviewImage)",
+  "title": "Wan 2.2 Fun VACE A14B 遮罩重畫影片(control_video + control_masks + reference_image:遮罩白色的區域照動作草稿由模型重畫,黑色區域保留原像素;兩段 KSamplerAdvanced → TrimVideoLatent → 逐格 PreviewImage)",
   "family": "wan2.2-vace-14b",
   "params": {
    "unet_high": "high noise VACE 14B diffusion model(check 的 defaults.wan14b_vace_high)",
@@ -245,6 +249,7 @@
    "negative": "負向提示詞",
    "control": "動作草稿影片(comfy.mjs upload 上傳的 mp4,loadImage 名稱;格數 = length、尺寸 = width×height;第 1 格通常就是原圖)。建議無失真編碼:ffmpeg -c:v libx264rgb -crf 0 -pix_fmt rgb24",
    "mask": "遮罩影片(同上;紅色通道白 = 要重畫、黑 = 保留草稿像素;格數與尺寸同 control)",
+   "ref": "參考圖(comfy.mjs upload 的 LoadImage 名稱;通常就是第 1 格原圖):VACE 用它鎖住主體的顏色與風格,遮罩區新畫的東西也照它的畫風。不給參考圖時模型常把主體整個改色(例如金色變橘)",
    "width": "寬(16 的倍數;symbol 用 480×480)",
    "height": "高(16 的倍數)",
    "length": "格數 = 4k+1(16 fps;33 ≈ 2 秒),上限 49(不用 LoRA、16 步:33 格約 3 分鐘、49 格約 4–5 分鐘;run 要給 --timeout 380 --queue-timeout 40 --download-timeout 60,預設 240 秒會逾時)",
@@ -276,7 +281,14 @@
   },
   "not_empty": [
    "control",
-   "mask"
+   "mask",
+   "ref"
   ]
+ },
+ "22": {
+  "class_type": "LoadImage",
+  "inputs": {
+   "image": "{{ref}}"
+  }
  }
 }

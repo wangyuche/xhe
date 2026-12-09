@@ -254,12 +254,12 @@ c11="$(C check --url "http://127.0.0.1:$P11" 2>&1)"; kill "$PID2" 2>/dev/null; w
 echo "$c11" | node -e 'const w=JSON.parse(require("fs").readFileSync(0,"utf8")).workflows_available;process.exit(w["wan22-vace-14b"]===false&&w["wan22-i2v-14b"]===true?0:1)' \
   && ok "check:有 VACE 模型但缺 WanVaceToVideo / LoadVideo 節點 → wan22-vace-14b 不可用" || bad "check 缺 VACE 節點" "$c11"
 fi
-VB=(--set unet_high=vh --set unet_low=vl --set clip=c --set vae=v --set shift=8 --set prompt=p --set negative=n --set 'control=c.mp4 [temp]' --set 'mask=m.mp4 [temp]' --set width=480 --set height=480 --set length=33 --set strength=1 --set seed=1 --set steps=16 --set cfg=3.5 --set split=8)
+VB=(--set unet_high=vh --set unet_low=vl --set clip=c --set vae=v --set shift=8 --set prompt=p --set negative=n --set 'control=c.mp4 [temp]' --set 'mask=m.mp4 [temp]' --set 'ref=r.png [temp]' --set width=480 --set height=480 --set length=33 --set strength=1 --set seed=1 --set steps=16 --set cfg=3.5 --set split=8)
 r="$(C run "$K/workflows/wan22-vace-14b.json" --out "$W/vace" --name v "${VB[@]}")" \
   && [ -s "$W/vace/v-3.png" ] && node -e 'const g=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const f=Object.values(g).find(v=>v&&v.class_type==="WanVaceToVideo");const vid=l=>g[g[l[0]].inputs.video[0]].inputs.file;
 const m=g[f.inputs.control_masks[0]];const ks=Object.values(g).filter(v=>v&&v.class_type==="KSamplerAdvanced");const tr=Object.values(g).find(v=>v&&v.class_type==="TrimVideoLatent");const dec=Object.values(g).find(v=>v&&v.class_type==="VAEDecode");
-process.exit(f&&vid(f.inputs.control_video)==="c.mp4 [temp]"&&m.class_type==="ImageToMask"&&m.inputs.channel==="red"&&vid(m.inputs.image)==="m.mp4 [temp]"&&f.inputs.length===33&&ks.length===2&&ks.every(k=>g[k.inputs.positive[0]]===f)&&tr&&g[tr.inputs.trim_amount[0]]===f&&tr.inputs.trim_amount[1]===3&&g[dec.inputs.samples[0]]===tr?0:1)' "$W/vace/workflows/v.json" \
-  && ok "wan22-vace-14b:草稿影片 + 遮罩影片(紅色通道)接 WanVaceToVideo,兩段取樣 → TrimVideoLatent → 解碼、逐格下載" || bad "wan22-vace-14b 送出" "$r"
+process.exit(f&&vid(f.inputs.control_video)==="c.mp4 [temp]"&&m.class_type==="ImageToMask"&&m.inputs.channel==="red"&&vid(m.inputs.image)==="m.mp4 [temp]"&&f.inputs.length===33&&ks.length===2&&ks.every(k=>g[k.inputs.positive[0]]===f)&&tr&&g[tr.inputs.trim_amount[0]]===f&&tr.inputs.trim_amount[1]===3&&g[dec.inputs.samples[0]]===tr&&g[f.inputs.reference_image[0]].inputs.image==="r.png [temp]"?0:1)' "$W/vace/workflows/v.json" \
+  && ok "wan22-vace-14b:草稿影片 + 遮罩影片(紅色通道)+ 參考圖接 WanVaceToVideo,兩段取樣 → TrimVideoLatent → 解碼、逐格下載" || bad "wan22-vace-14b 送出" "$r"
 e="$(C run "$K/workflows/wan22-vace-14b.json" --out "$W/vace" --name v2 "${VB[@]/length=33/length=81}" 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '上限 49' && ok "wan22-vace-14b:length 上限 49" || bad "vace length 上限" "$e"
 VB_EMPTY=(); for a in "${VB[@]}"; do [ "$a" = 'mask=m.mp4 [temp]' ] && a='mask='; VB_EMPTY+=("$a"); done
 e="$(C run "$K/workflows/wan22-vace-14b.json" --out "$W/vace" --name v3 "${VB_EMPTY[@]}" 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'mask 不可是空值' && ok "wan22-vace-14b:mask 空值 → 結束碼 2(本機擋下,不送出)" || bad "vace 空 mask" "$e"
