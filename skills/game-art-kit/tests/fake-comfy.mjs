@@ -25,7 +25,7 @@ const NODES = ['UNETLoader', 'CLIPLoader', 'DualCLIPLoader', 'VAELoader', 'LoraL
   'LTXVAudioVAELoader', 'LTXVEmptyLatentAudio', 'LTXVConcatAVLatent', 'CFGGuider', 'KSamplerSelect', 'ManualSigmas', 'RandomNoise', 'SamplerCustomAdvanced', 'LTXVSeparateAVLatent', 'VAEDecodeTiled',
   // 影片(Wan 2.2 I2V A14B、Wan-Alpha)
   'WanImageToVideo', 'KSamplerAdvanced', 'EmptyHunyuanLatentVideo', ...(process.env.FAKE_NO_FLF === '1' ? [] : ['WanFirstLastFrameToVideo', 'LTXVAddGuide', 'LTXVCropGuides']), ...(process.env.FAKE_NO_IMAGETOMASK === '1' ? [] : ['ImageToMask']),
-  ...(process.env.FAKE_NO_VACE_NODES === '1' ? [] : ['WanVaceToVideo', 'TrimVideoLatent', 'LoadVideo', 'GetVideoComponents']),
+  ...(process.env.FAKE_NO_VACE_NODES === '1' ? [] : ['WanVaceToVideo', 'TrimVideoLatent', 'LoadVideo', 'GetVideoComponents']), 'SAM3_Detect', 'MaskToImage',
   // 旁白(TTS Audio Suite 的 Qwen3-TTS)
   'Qwen3TTSEngineNode', 'UnifiedTTSTextNode', 'UnifiedVoiceDesignerNode'];
 const OUTPUT_NODES = new Set(['PreviewImage', 'PreviewAudio', 'SaveImage', 'SaveAudio', 'CheckpointSave']);
@@ -40,7 +40,7 @@ const cb = (opts) => COMBO ? ['COMBO', { options: opts }] : [opts];
 const QWEN3_INPUT = { required: { model_variant: cb(['TTS - Base 1.7B (Voice Clone)', 'TTS - CustomVoice 1.7B (Presets + Instruction)', ...(NO_TTS ? [] : ['local:Qwen3-TTS-12Hz-1.7B-Base', 'local:Qwen3-TTS-12Hz-1.7B-CustomVoice', 'local:Qwen3-TTS-12Hz-1.7B-VoiceDesign'])]) },
   optional: { runtime_mode: cb(['Main Environment', ...(TTS_MAIN_ONLY ? [] : ['⚠️ Shared Runtime'])]) } };
 // 環境變數 FAKE_NO_RMBG=1:沒有去背模型檔;FAKE_NO_AUDIO=1:沒有音訊模型;FAKE_NO_VIDEO=1:沒有影片模型;
-// FAKE_NO_VACE_NODES=1:沒有 VACE / LoadVideo 節點;FAKE_WAN14B_NOLORA=1:只有 high noise 的 lightx2v LoRA(缺 low noise → 兩個都 none);FAKE_NO_IMAGETOMASK=1:沒有 ImageToMask 節點(wan-alpha-t2v 不可用)
+// FAKE_NO_VACE_NODES=1:沒有 VACE / LoadVideo 節點;FAKE_SAM3D=1:checkpoints 只有 SAM 3D(沒有 SAM 3);FAKE_WAN14B_NOLORA=1:只有 high noise 的 lightx2v LoRA(缺 low noise → 兩個都 none);FAKE_NO_IMAGETOMASK=1:沒有 ImageToMask 節點(wan-alpha-t2v 不可用)
 const NO_RMBG = process.env.FAKE_NO_RMBG === '1', NO_AUDIO = process.env.FAKE_NO_AUDIO === '1', NO_VIDEO = process.env.FAKE_NO_VIDEO === '1', LTX_NOLORA = process.env.FAKE_LTX_NOLORA === '1', SEP = process.env.FAKE_WIN_PATHS === '1' ? '\\' : '/';
 const WAN14B_NOLORA = process.env.FAKE_WAN14B_NOLORA === '1';
 const WAN14B_DM = ['wan2.2_i2v_high_noise_14B_fp16.safetensors', 'wan2.2_i2v_low_noise_14B_fp16.safetensors', 'wan2.1_t2v_14B_fp16.safetensors',
@@ -56,7 +56,7 @@ let MODELS = {
   diffusion_models: ['qwen_image_fp8_e4m3fn.safetensors', 'qwen_image_edit_2511_fp8mixed.safetensors', 'flux1-dev-fp8.safetensors', ...(NO_VIDEO ? [] : ['wan2.2_ti2v_5B_fp16.safetensors', ...WAN14B_DM])],
   text_encoders: ['qwen_2.5_vl_7b_fp8_scaled.safetensors', 'clip_l.safetensors', 't5xxl_fp8_e4m3fn.safetensors', 't5gemma_b_b_ul2.safetensors', ...(NO_VIDEO ? [] : ['umt5_xxl_fp8_e4m3fn_scaled.safetensors', 'gemma_3_12B_it_fp4_mixed.safetensors'])],
   vae: ['qwen_image_vae.safetensors', 'ae.safetensors', ...(NO_VIDEO ? [] : ['wan2.2_vae.safetensors', ...WAN14B_VAE])], loras: ['Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors', ...(NO_VIDEO || LTX_NOLORA ? [] : ['ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors']), ...(NO_VIDEO ? [] : WAN14B_LORA)],
-  checkpoints: [...(NO_AUDIO ? [] : ['stable_audio_3_small_sfx.safetensors', 'ace_step_1.5_turbo_aio.safetensors', 'ace_step_v1_3.5b.safetensors']), ...(NO_VIDEO ? [] : ['ltx-2.3-22b-distilled-fp8.safetensors', 'ltx-2.3-22b-dev-fp8.safetensors'])], controlnet: [], clip_vision: [], style_models: [],
+  checkpoints: [...(NO_AUDIO ? [] : ['stable_audio_3_small_sfx.safetensors', 'ace_step_1.5_turbo_aio.safetensors', 'ace_step_v1_3.5b.safetensors']), ...(NO_VIDEO ? [] : ['ltx-2.3-22b-distilled-fp8.safetensors', 'ltx-2.3-22b-dev-fp8.safetensors']), 'sam-3d-objects.safetensors', ...(process.env.FAKE_SAM3D === '1' ? ['sam3d_body.safetensors'] : ['sam3.1_multiplex_fp16.safetensors'])], controlnet: [], clip_vision: [], style_models: [],
   // RMBG-2.0 檔案齊全;BEN 少權重檔、BEN2 少 BEN2.py → 不應列出
   rmbg: NO_RMBG ? [] : ['RMBG-2.0/model.safetensors', 'RMBG-2.0/config.json', 'RMBG-2.0/birefnet.py', 'RMBG-2.0/BiRefNet_config.py', 'RMBG-2.0/.cache/x.metadata', 'BEN/model.py', 'BEN2/BEN2_Base.pth'].map(f => f.replace(/\//g, SEP)), background_removal: [],
 };
