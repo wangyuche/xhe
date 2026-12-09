@@ -187,7 +187,8 @@ async function check() {
     // 檔名詞序不固定(lightx2v_T2V_14B…、Wan21_T2V_14B_lightx2v…):只要同時含 lightx2v、t2v、14b
     wan_alpha_lightx2v: pick(lora, /^(?!.*(wan2[._-]?2|a14b))(?=.*lightx2v)(?=.*t2v)(?=.*14b)/) ?? 'none',   // 要 Wan 2.1 的;排除 Wan 2.2 A14B 的 T2V LoRA
     // SAM 3(文字描述分割,例如 "WILD text"):ComfyUI 內建 SAM3_Detect,checkpoint 放 models/checkpoints
-    sam3_ckpt: pick(models.checkpoints, /sam.?3/),
+    // 排除 SAM 3D(sam-3d-objects、sam3d_body):不同模型,SAM3_Detect 不能用
+    sam3_ckpt: pick(models.checkpoints, /sam.?3(?![_-]?d)/),
   };
   {
     // 詞序不固定(wan2.2_i2v_lightx2v_…_high_noise、Wan2.2-Lightning_I2V-A14B-…_HIGH)

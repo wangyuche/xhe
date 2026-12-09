@@ -247,13 +247,22 @@ echo "$c" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));pr
 echo "$c3" | node -e 'const w=JSON.parse(require("fs").readFileSync(0,"utf8")).workflows_available;process.exit(w["wan22-vace-14b"]===false?0:1)' \
   && ok "check:沒有影片模型 → wan22-vace-14b 不可用" || bad "check 無影片 VACE" "$c3"
 P11=$((PORT - 6800))
-FAKE_NO_VACE_NODES=1 node "$K/tests/fake-comfy.mjs" "$P11" "$W/req11.log" > "$W/fake11.out" 2>&1 & PID2=$!
+FAKE_NO_VACE_NODES=1 FAKE_SAM3D=1 node "$K/tests/fake-comfy.mjs" "$P11" "$W/req11.log" > "$W/fake11.out" 2>&1 & PID2=$!
 for i in $(seq 1 50); do grep -q listening "$W/fake11.out" 2>/dev/null && break; sleep 0.1; done
 if ! grep -q listening "$W/fake11.out"; then bad "第 11 個假 ComfyUI 沒有啟動(埠 $P11)" "$(cat "$W/fake11.out")"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""; else
 c11="$(C check --url "http://127.0.0.1:$P11" 2>&1)"; kill "$PID2" 2>/dev/null; wait "$PID2" 2>/dev/null; PID2=""
 echo "$c11" | node -e 'const w=JSON.parse(require("fs").readFileSync(0,"utf8")).workflows_available;process.exit(w["wan22-vace-14b"]===false&&w["wan22-i2v-14b"]===true?0:1)' \
   && ok "check:有 VACE 模型但缺 WanVaceToVideo / LoadVideo 節點 → wan22-vace-14b 不可用" || bad "check 缺 VACE 節點" "$c11"
+echo "$c11" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.defaults.sam3_ckpt===null&&d.workflows_available["sam3-segment"]===false?0:1)' \
+  && ok "check:只有 SAM 3D 的 checkpoint(sam-3d-objects、sam3d_body)→ 不當成 SAM 3,sam3-segment 不可用" || bad "check SAM 3D 誤判" "$c11"
 fi
+echo "$c" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.defaults.sam3_ckpt==="sam3.1_multiplex_fp16.safetensors"&&d.workflows_available["sam3-segment"]===true?0:1)' \
+  && ok "check:SAM 3 checkpoint(排在 SAM 3D 後面也選對)+ SAM3_Detect → sam3-segment 可用" || bad "check sam3" "$c"
+r="$(C run "$K/workflows/sam3-segment.json" --out "$W/sam" --name s --set sam3_ckpt=k --set 'image=x.png [temp]' --set 'text=WILD text' --set threshold=0.4)" \
+  && [ -s "$W/sam/s.png" ] && node -e 'const g=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const id=t=>Object.keys(g).find(k=>g[k]&&g[k].class_type===t);const d=g[id("SAM3_Detect")],t=g[id("CLIPTextEncode")];
+process.exit(d.inputs.threshold===0.4&&d.inputs.conditioning[0]===id("CLIPTextEncode")&&t.inputs.clip[0]===id("CheckpointLoaderSimple")&&t.inputs.clip[1]===1&&t.inputs.text==="WILD text"&&d.inputs.model[0]===id("CheckpointLoaderSimple")&&g[id("MaskToImage")].inputs.mask[0]===id("SAM3_Detect")?0:1)' "$W/sam/workflows/s.json" \
+  && ok "sam3-segment:checkpoint 的 MODEL / CLIP 接 SAM3_Detect 與文字條件,threshold 轉數字,遮罩轉圖輸出" || bad "sam3-segment 送出" "$r"
+e="$(C run "$K/workflows/sam3-segment.json" --out "$W/sam" --name s2 --set sam3_ckpt=k --set 'image=x.png [temp]' --set 'text=WILD text' 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'threshold' && ok "sam3-segment:threshold 必填,沒給 → 結束碼 2" || bad "sam3 缺 threshold" "$e"
 VB=(--set unet_high=vh --set unet_low=vl --set clip=c --set vae=v --set shift=8 --set prompt=p --set negative=n --set 'control=c.mp4 [temp]' --set 'mask=m.mp4 [temp]' --set 'ref=r.png [temp]' --set width=480 --set height=480 --set length=33 --set strength=1 --set seed=1 --set steps=16 --set cfg=3.5 --set split=8)
 r="$(C run "$K/workflows/wan22-vace-14b.json" --out "$W/vace" --name v "${VB[@]}")" \
   && [ -s "$W/vace/v-3.png" ] && node -e 'const g=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const f=Object.values(g).find(v=>v&&v.class_type==="WanVaceToVideo");const vid=l=>g[g[l[0]].inputs.video[0]].inputs.file;
