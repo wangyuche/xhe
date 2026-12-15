@@ -7,9 +7,9 @@
 //   node zh-reply.mjs stop      Stop:檢查最後一則回覆;英文 → 擋下,要求用繁體中文重寫(stop_hook_active 時不再擋,避免迴圈)
 //   node zh-reply.mjs compact   SessionStart(compact):對話剛被摘要,提醒語言規則(摘要是英文時最容易跟著變英文)
 //   node zh-reply.mjs test <文字>   印出判斷結果(除錯用)
-//   node zh-reply.mjs want <使用者輸入>   印出 english(要英文成品,不檢查)或 check(除錯用)
+//   node zh-reply.mjs want <使用者輸入>   印出 english(提到英文,Stop 不擋)或 check(除錯用)
 // 只看主對話(isSidechain / agent_id 的 subagent 不檢查,那些不直接給使用者看);`claude -p` 與 SDK(entrypoint 是 sdk-*)不擋;
-// 使用者這一輪明確要英文成品(翻成英文、寫英文信)時不檢查;有抱怨、疑問或否定字眼時照樣檢查。任何讀取錯誤都放行(結束碼 0、不輸出),不擋使用者的工作。
+// 最近的使用者訊息提到英文 / 翻譯、或找不到使用者訊息時,Stop 不擋(post 的提醒照常)。任何讀取錯誤都放行(結束碼 0、不輸出),不擋使用者的工作。
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, openSync, readSync, closeSync, realpathSync, renameSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -58,8 +58,8 @@ function withTail(path, found) {
 }
 const texts = (e) => (Array.isArray(e?.message?.content) ? e.message.content : []).filter(c => c?.type === 'text' && c.text?.trim()).map(c => c.text);
 const isPrompt = (e) => e.type === 'user' && !e.isSidechain && !e.isMeta && !e.isCompactSummary && (typeof e.message?.content === 'string' || (Array.isArray(e.message?.content) && e.message.content.some(c => c?.type === 'text')));
-const isToolResult = (e) => e.type === 'user' && Array.isArray(e.message?.content) && e.message.content.some(c => c?.type === 'tool_result');
 const promptText = (e) => typeof e.message.content === 'string' ? e.message.content : texts(e).join('\n');
+const isToolResult = (e) => e.type === 'user' && Array.isArray(e.message?.content) && e.message.content.some(c => c?.type === 'tool_result');
 
 // post:這次工具呼叫所在那則助手訊息的文字(同一個 message.id 會被拆成多行紀錄)
 export function textBeforeTool(entries, toolUseId) {
@@ -87,12 +87,19 @@ export function lastPrompt(entries) {
   for (let i = entries.length - 1; i >= 0; i--) if (isPrompt(entries[i])) return entries[i];
   return null;
 }
-// 使用者這一輪明確要英文成品(翻成英文、寫英文信、用英文寫)→ 不檢查。
-// 寧可多檢查:句子裡有抱怨、疑問或否定的字(為什麼、怎麼、又、還在、不要、不用、別、看不懂…)一律照樣檢查,
-// 因為「為什麼又用英文回我」「不用翻成英文」正是這個 hook 要處理的情況。
-const POS_EN = /(翻譯?成|譯成|翻譯為|轉成|改寫成)英(文|語)|寫(一封|一段|一篇|成)?英文|用英(文|語)(寫|回|回覆|回答|說|講)|英文版|\btranslate\b[^.]{0,40}\b(into|to) english\b|\b(reply|answer|respond|write)\b[^.]{0,30}\bin english\b/i;
-const NOT_REQUEST = /為什麼|為何|怎麼|看不懂|不要|不用|別|不是|不准|禁止|又|還在|\bwhy\b|don't|do not|\bstop\b/i;
-export const wantsEnglish = (t) => { t = t ?? ''; return POS_EN.test(t) && !NOT_REQUEST.test(t); };
+// 最近的使用者訊息提到英文(英文、英語、English、翻譯、translate)→ Stop 不擋(可能是要英文成品;抱怨英文的那一輪也放過,
+// 同一輪的步驟短句仍由 post 提醒)。不猜「是要還是抱怨」:猜錯會把使用者要的英文成品改寫成中文,代價比漏擋一輪大。
+export const mentionsEnglish = (t) => /英文|英語|english|翻譯|translat/i.test(t ?? '');
+// 往回找真正的需求:跳過背景通知(<task-notification> 這類 < 開頭的系統訊息)與「繼續」「好」這類短句,最多看 3 則
+export function recentRequests(entries, n = 3) {
+  const out = [];
+  for (let i = entries.length - 1; i >= 0 && out.length < n; i--) {
+    const e = entries[i]; if (!isPrompt(e)) continue;
+    const t = promptText(e).trim(); if (!t || t.startsWith('<')) continue;
+    out.push(t); if (t.length > 8) break;   // 找到一則像樣的需求就停
+  }
+  return out;
+}
 
 // ── 提醒過的不重複提醒(記在使用者自己的目錄,0700;先寫暫存檔再 rename,不跟著連結寫)──
 function seen(session, id) {
@@ -122,7 +129,7 @@ if (direct) main();
 function main() {
   const mode = process.argv[2];
   if (mode === 'test') { console.log(JSON.stringify(judge(process.argv.slice(3).join(' ')))); process.exit(0); }
-  if (mode === 'want') { console.log(wantsEnglish(process.argv.slice(3).join(' ')) ? 'english' : 'check'); process.exit(0); }
+  if (mode === 'want') { console.log(mentionsEnglish(process.argv.slice(3).join(' ')) ? 'english' : 'check'); process.exit(0); }
   if (!['post', 'stop', 'compact'].includes(mode)) { console.error('用法:node zh-reply.mjs post|stop|compact|test <文字>'); process.exit(2); }
 
   let input = {};
@@ -135,20 +142,21 @@ function main() {
   if (input.agent_id) process.exit(0);   // subagent 的工具呼叫:文字不直接給使用者看
 
   const path = input.transcript_path;
-  let text = '', id = null, prompt = null;
+  let text = '', id = null, prompt = null, asks = [];
   try {
     if (!path || !existsSync(path)) {
       if (mode === 'stop' && typeof input.last_assistant_message === 'string') text = input.last_assistant_message;
     } else {
       const entries = withTail(path, (es) => !!lastPrompt(es) && (mode !== 'post' || !!textBeforeTool(es, input.tool_use_id).id));
-      prompt = lastPrompt(entries);
+      prompt = lastPrompt(entries); asks = recentRequests(entries);
       if (mode === 'post') ({ id, text } = textBeforeTool(entries, input.tool_use_id));
       else text = typeof input.last_assistant_message === 'string' ? input.last_assistant_message : finalReply(entries);
     }
   } catch { process.exit(0); }
   // `claude -p` 與 SDK(entrypoint 是 sdk-*)的輸出常是給程式讀的,不擋;其他入口(終端機、桌面 app、編輯器)都檢查
   if (/^sdk/i.test(prompt?.entrypoint ?? '')) process.exit(0);
-  if (prompt && wantsEnglish(promptText(prompt))) process.exit(0);
+  // Stop 會要求整則重寫,只在確定是一般互動回覆時才擋:找不到使用者訊息、或最近的需求提到英文 → 放行
+  if (mode === 'stop' && (!prompt || asks.some(mentionsEnglish))) process.exit(0);
   if (!text || !judge(text).english) process.exit(0);
 
   if (mode === 'post') {

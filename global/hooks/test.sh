@@ -67,17 +67,35 @@ line '{"type":"assistant","message":{"id":"k1","content":[{"type":"text","text":
 T="$T3"
 o="$(J "{\"transcript_path\":\"$W/en.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:使用者這一輪要英文成品 → 不擋" || bad "stop 要英文" "$o"
 o="$(J "{\"transcript_path\":\"$W/sdk.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:claude -p / SDK(entrypoint 不是 cli)→ 不擋" || bad "stop sdk" "$o"
-# 抱怨「不要用英文」、桌面 app 等其他互動入口、摘要訊息 → 照樣檢查
-: > "$W/neg.jsonl"; T="$W/neg.jsonl"
-line '{"type":"user","entrypoint":"claude-desktop","message":{"content":"不要再用英文回我"}}'
+# 桌面 app 等其他互動入口、摘要訊息裡提到 English 不算需求 → 照樣擋
+: > "$W/desk.jsonl"; T="$W/desk.jsonl"
+line '{"type":"user","entrypoint":"claude-desktop","message":{"content":"幫我整理碎裂特效的參數"}}'
 line '{"type":"user","isCompactSummary":true,"message":{"content":"This session is being continued. The user asked to translate the docs into English."}}'
-line '{"type":"assistant","message":{"id":"n1","content":[{"type":"text","text":"Sorry about that, I will keep everything in the right language from now on."}]}}'
+line '{"type":"assistant","message":{"id":"d1","content":[{"type":"text","text":"Here is the summary of all shatter parameters and their default values."}]}}'
 T="$T3"
-o="$(J "{\"transcript_path\":\"$W/neg.jsonl\"}" | Z stop)"; echo "$o" | grep -q '"decision":"block"' \
-  && ok "stop:「不要再用英文」、桌面 app 入口、摘要裡提到 English → 照樣擋" || bad "stop 抱怨" "$o"
-for t in "把這段翻成英文給我=english" "幫我寫一封英文信=english" "Translate this into English=english" "強制一定要用中文回我,不要英文=check" "你還是沒用中文啊=check" "不要再用英文回我=check" "還是用英文寫好了=english" "沒問題用英文回=english" "為什麼又用英文回我=check" "怎麼還在用英文=check" "你剛剛的英文回覆看不懂=check" "不用翻成英文=check" "不要寫成英文=check" "reply in English please=english" "Why are you replying in English=check"; do
+o="$(J "{\"transcript_path\":\"$W/desk.jsonl\"}" | Z stop)"; echo "$o" | grep -q '"decision":"block"' \
+  && ok "stop:桌面 app 入口照樣擋;摘要訊息裡的 English 不算使用者需求" || bad "stop 桌面" "$o"
+# 翻譯需求後面接「繼續」與背景通知:往回找到真正的需求 → 不擋
+: > "$W/cont.jsonl"; T="$W/cont.jsonl"
+line '{"type":"user","entrypoint":"cli","message":{"content":"把這份說明翻成英文,特別是第二段要精確"}}'
+line '{"type":"assistant","message":{"id":"c1","content":[{"type":"text","text":"開始翻譯。"}]}}'
+line '{"type":"user","entrypoint":"cli","message":{"content":"<task-notification>done</task-notification>"}}'
+line '{"type":"user","entrypoint":"cli","message":{"content":"繼續"}}'
+line '{"type":"assistant","message":{"id":"c2","content":[{"type":"text","text":"Section two describes how the shatter effect splits each symbol into shards."}]}}'
+T="$T3"
+o="$(J "{\"transcript_path\":\"$W/cont.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:翻譯需求後接「繼續」與背景通知 → 往回找到需求,不擋" || bad "stop 繼續" "$o"
+# 抱怨英文的那一輪:最後回覆不擋,但步驟短句照樣提醒
+: > "$W/neg.jsonl"; T="$W/neg.jsonl"
+line '{"type":"user","entrypoint":"cli","message":{"content":"為什麼又用英文回我"}}'
+line '{"type":"assistant","message":{"id":"g1","content":[{"type":"text","text":"Let me check which part of the output was written in English just now."}]}}'
+line '{"type":"assistant","message":{"id":"g1","content":[{"type":"tool_use","id":"tg1","name":"Bash","input":{}}]}}'
+T="$T3"
+o="$(J "{\"transcript_path\":\"$W/neg.jsonl\",\"session_id\":\"s-n\",\"tool_use_id\":\"tg1\"}" | Z post)"; echo "$o" | grep -q PostToolUse \
+  && ok "post:提到英文的那一輪,步驟短句照樣提醒" || bad "post 抱怨" "$o"
+o="$(J '{"last_assistant_message":"Here is the full report in English as requested by the script."}' | Z stop)"; [ -z "$o" ] && ok "stop:找不到紀錄(只有 last_assistant_message)→ 不擋" || bad "stop 無紀錄" "$o"
+for t in "把這段翻成英文給我=english" "幫我寫一封英文信=english" "Translate this into English=english" "把這份說明翻成英文,特別是第二段要精確=english" "為什麼又用英文回我=english" "你還是沒用中文啊=check" "幫我整理參數=check"; do
   q="${t%%=*}"; want="${t##*=}"; got="$(Z want "$q")"
-  [ "$got" = "$want" ] && ok "要不要英文:「${q}」→ ${want}" || bad "要不要英文:${q}" "got=$got"
+  [ "$got" = "$want" ] && ok "提到英文:「${q}」→ ${want}" || bad "提到英文:${q}" "got=$got"
 done
 o="$(J "{\"transcript_path\":\"$W/none.jsonl\"}" | Z stop)"; rc=$?; [ $rc -eq 0 ] && [ -z "$o" ] && ok "stop:讀不到紀錄 → 放行" || bad "stop 讀不到" "rc=$rc $o"
 o="$(echo 'not json' | Z stop)"; rc=$?; [ $rc -eq 0 ] && [ -z "$o" ] && ok "輸入不是 JSON → 放行" || bad "壞輸入" "rc=$rc $o"
