@@ -88,19 +88,33 @@ export function lastPrompt(entries) {
   for (let i = entries.length - 1; i >= 0; i--) if (isPrompt(entries[i])) return entries[i];
   return null;
 }
-// 最近的使用者訊息提到英文(英文、英語、English、翻譯、translate)→ Stop 不擋(可能是要英文成品;抱怨英文的那一輪也放過,
-// 同一輪的步驟短句仍由 post 提醒)。不猜「是要還是抱怨」:猜錯會把使用者要的英文成品改寫成中文,代價比漏擋一輪大。
-export const mentionsEnglish = (t) => /英文|英語|english|翻譯|translat/i.test(t ?? '');
-// 往回找真正的需求:跳過背景通知(<task-notification> 這類 < 開頭的系統訊息)與「繼續」「好」這類短句,最多看 3 則
+// 最近的使用者訊息提到英文(英文、英語、English、翻譯、translate)→ Stop 不擋(可能是要英文成品)。
+// 不猜「要還是不要」:猜錯會把使用者要的英文成品改寫成中文。只有兩種情況照樣檢查:
+//   - 緊貼著英文的否定或抱怨(不要再用英文、別回英文、為什麼又用英文、又用英文)
+//   - 只出現在路徑、檔名、識別字、行內程式碼裡(translations.json、i18n/translate.ts)
+const EN_WORD = /英文|英語|english|翻譯|translat/i;
+const EN_COMPLAINT = /(不要|不用|別|不准|禁止|不想)再?(用|回|寫|講|說|給我)?(英文|英語|english)|(為什麼|為何|怎麼)[^。,,!!??\n]{0,8}(英文|英語|english)|又(用|回|是|在)?(英文|英語|english)/i;
+export const mentionsEnglish = (t) => { const s = stripTechnical(t ?? ''); return EN_WORD.test(s) && !EN_COMPLAINT.test(s); };
+// 使用者訊息裡真正的文字:系統通知(task-notification、local-command 輸出、system-reminder)不算;
+// 斜線指令只看參數(<command-args>);貼上的內容(<pasted_content>)連同使用者自己打的字一起算
+const SYSTEM_WRAP = /^<(task-notification|local-command-stdout|local-command-stderr|system-reminder|bash-stdout|bash-stderr)\b/;
+export function requestText(raw) {
+  const t = (raw ?? '').trim();
+  if (SYSTEM_WRAP.test(t)) return '';
+  if (/^<command-(name|message)>/.test(t)) { const m = t.match(/<command-args>([\s\S]*?)<\/command-args>/); return (m?.[1] ?? '').trim(); }
+  return t;
+}
+// 往回找真正的需求:跳過系統通知與「繼續」「好」這類短句(最多看 3 則,找到一則超過 8 個字的就停)
 export function recentRequests(entries, n = 3) {
   const out = [];
   for (let i = entries.length - 1; i >= 0 && out.length < n; i--) {
     const e = entries[i]; if (!isPrompt(e)) continue;
-    const t = promptText(e).trim(); if (!t || t.startsWith('<')) continue;
-    out.push(t); if (t.length > 8) break;   // 找到一則像樣的需求就停
+    const t = requestText(promptText(e)); if (!t) continue;
+    out.push(t); if (t.length > 8) break;
   }
   return out;
 }
+const hasRealRequest = (es) => recentRequests(es).some(t => t.length > 8);
 
 // ── 提醒過的不重複提醒(記在使用者自己的目錄,0700;先寫暫存檔再 rename,不跟著連結寫)──
 function seen(session, id) {
@@ -150,7 +164,7 @@ function main() {
     } else {
       const entries = mode === 'post'
         ? withTail(path, (es) => !!textBeforeTool(es, input.tool_use_id).id, [512 * 1024, 4 * 1024 * 1024])
-        : withTail(path, (es) => !!lastPrompt(es), [512 * 1024, 4 * 1024 * 1024, 32 * 1024 * 1024, Infinity]);
+        : withTail(path, hasRealRequest, [512 * 1024, 4 * 1024 * 1024, 32 * 1024 * 1024, Infinity]);   // 讀到真正的需求為止(「繼續」與通知不算)
       prompt = lastPrompt(entries); asks = recentRequests(entries);
       for (let i = entries.length - 1; i >= 0; i--) if (typeof entries[i].entrypoint === 'string') { entry = entries[i].entrypoint; break; }
       if (mode === 'post') ({ id, text } = textBeforeTool(entries, input.tool_use_id));

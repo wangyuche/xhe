@@ -84,14 +84,14 @@ line '{"type":"user","entrypoint":"cli","message":{"content":"繼續"}}'
 line '{"type":"assistant","message":{"id":"c2","content":[{"type":"text","text":"Section two describes how the shatter effect splits each symbol into shards."}]}}'
 T="$T3"
 o="$(J "{\"transcript_path\":\"$W/cont.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:翻譯需求後接「繼續」與背景通知 → 往回找到需求,不擋" || bad "stop 繼續" "$o"
-# 抱怨英文的那一輪:最後回覆不擋,但步驟短句照樣提醒
+# 步驟短句的提醒不看使用者訊息
 : > "$W/neg.jsonl"; T="$W/neg.jsonl"
 line '{"type":"user","entrypoint":"cli","message":{"content":"為什麼又用英文回我"}}'
 line '{"type":"assistant","message":{"id":"g1","content":[{"type":"text","text":"Let me check which part of the output was written in English just now."}]}}'
 line '{"type":"assistant","message":{"id":"g1","content":[{"type":"tool_use","id":"tg1","name":"Bash","input":{}}]}}'
 T="$T3"
 o="$(J "{\"transcript_path\":\"$W/neg.jsonl\",\"session_id\":\"s-n\",\"tool_use_id\":\"tg1\"}" | Z post)"; echo "$o" | grep -q PostToolUse \
-  && ok "post:提到英文的那一輪,步驟短句照樣提醒" || bad "post 抱怨" "$o"
+  && ok "post:步驟短句的提醒不看使用者訊息內容" || bad "post 抱怨" "$o"
 o="$(J '{"last_assistant_message":"Here is the full report in English as requested by the script."}' | Z stop)"; [ -z "$o" ] && ok "stop:找不到紀錄(只有 last_assistant_message)→ 不擋" || bad "stop 無紀錄" "$o"
 # 長時間自動工作:使用者輸入在 4 MB 之外,最後是英文 → 照樣擋;只有助手紀錄帶 sdk 入口 → 不擋
 : > "$W/long.jsonl"; T="$W/long.jsonl"
@@ -104,10 +104,33 @@ T="$T3"
 [ "$(wc -c < "$W/long.jsonl")" -gt 5000000 ] && o="$(J "{\"transcript_path\":\"$W/long.jsonl\"}" | Z stop)" && echo "$o" | grep -q '"decision":"block"' \
   && ok "stop:使用者輸入在 4 MB 之外 → 往前讀到它,照樣擋英文" || bad "stop 長紀錄" "$o"
 o="$(J "{\"transcript_path\":\"$W/sdk2.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:助手紀錄的入口是 sdk → 不擋(不必找到使用者輸入)" || bad "stop sdk 助手" "$o"
-for t in "把這段翻成英文給我=english" "幫我寫一封英文信=english" "Translate this into English=english" "把這份說明翻成英文,特別是第二段要精確=english" "為什麼又用英文回我=english" "你還是沒用中文啊=check" "幫我整理參數=check"; do
+for t in "把這段翻成英文給我=english" "幫我寫一封英文信=english" "Translate this into English=english" "把這份說明翻成英文,特別是第二段要精確=english" "翻成英文,不要漏掉段落=english" "還是用英文寫好了=english" \
+  "為什麼又用英文回我=check" "不要再用英文回我=check" "你又用英文回我了=check" "你還是沒用中文啊=check" "改一下 translations.json 的格式=check" "看一下 src/i18n/translate.ts=check" "幫我整理參數=check"; do
   q="${t%%=*}"; want="${t##*=}"; got="$(Z want "$q")"
   [ "$got" = "$want" ] && ok "提到英文:「${q}」→ ${want}" || bad "提到英文:${q}" "got=$got"
 done
+# 翻譯需求在 512 KB 之外,後面只有通知與「繼續」→ 一路往前讀到需求,不擋
+: > "$W/far.jsonl"; T="$W/far.jsonl"
+line '{"type":"user","entrypoint":"cli","message":{"content":"把這份說明全部翻成英文"}}'
+node -e 'const big="x".repeat(350*1024);for(let i=0;i<2;i++)console.log(JSON.stringify({type:"user",entrypoint:"cli",message:{content:[{type:"tool_result",tool_use_id:"f"+i,content:big}]}}))' >> "$T"
+line '{"type":"user","entrypoint":"cli","message":{"content":"<task-notification>done</task-notification>"}}'
+line '{"type":"user","entrypoint":"cli","message":{"content":"繼續"}}'
+line '{"type":"assistant","entrypoint":"cli","message":{"id":"f1","content":[{"type":"text","text":"Section three explains how the shards fly outward and fade over time."}]}}'
+# 斜線指令的參數、貼上的內容後面接翻譯需求 → 不擋
+: > "$W/cmd.jsonl"; T="$W/cmd.jsonl"
+line '{"type":"user","entrypoint":"cli","message":{"content":"<command-message>doc</command-message>\n<command-name>/doc</command-name>\n<command-args>把 README 翻成英文</command-args>"}}'
+line '{"type":"assistant","entrypoint":"cli","message":{"id":"m9","content":[{"type":"text","text":"This tool generates slot machine assets and assembles them into a playable preview."}]}}'
+: > "$W/paste.jsonl"; T="$W/paste.jsonl"
+line '{"type":"user","entrypoint":"cli","message":{"content":"<pasted_content id=\"p1\">碎裂特效說明……</pasted_content> 這段翻成英文"}}'
+line '{"type":"assistant","entrypoint":"cli","message":{"id":"p9","content":[{"type":"text","text":"The shatter effect splits each symbol into shards that fly outward."}]}}'
+T="$T3"
+for f in far cmd paste; do o="$(J "{\"transcript_path\":\"$W/$f.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:$f(翻譯需求在遠處 / 斜線指令參數 / 貼上內容)→ 不擋" || bad "stop $f" "$o"; done
+# 抱怨英文的那一輪照樣擋
+: > "$W/comp.jsonl"; T="$W/comp.jsonl"
+line '{"type":"user","entrypoint":"cli","message":{"content":"你又用英文回我了,不要再用英文"}}'
+line '{"type":"assistant","entrypoint":"cli","message":{"id":"q1","content":[{"type":"text","text":"Understood, I will make sure everything is written properly from now on."}]}}'
+T="$T3"
+o="$(J "{\"transcript_path\":\"$W/comp.jsonl\"}" | Z stop)"; echo "$o" | grep -q '"decision":"block"' && ok "stop:抱怨「又用英文、不要再用英文」→ 照樣擋" || bad "stop 抱怨" "$o"
 o="$(J "{\"transcript_path\":\"$W/none.jsonl\"}" | Z stop)"; rc=$?; [ $rc -eq 0 ] && [ -z "$o" ] && ok "stop:讀不到紀錄 → 放行" || bad "stop 讀不到" "rc=$rc $o"
 o="$(echo 'not json' | Z stop)"; rc=$?; [ $rc -eq 0 ] && [ -z "$o" ] && ok "輸入不是 JSON → 放行" || bad "壞輸入" "rc=$rc $o"
 
