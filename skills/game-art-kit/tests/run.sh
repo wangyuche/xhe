@@ -1387,6 +1387,8 @@ o="$(FX diff "$W/fx/alpha.png" "$W/fx/ref.png" --ref-cell 50,50,100,100 --ours-c
   && ok "fx.mjs diff:兩邊各自判斷模式(透明參考對黑底成品),輸出只記檔名" || bad "fx 模式" "$o"
 o="$(FX diff "$W/fx/refalpha.png" "$W/fx/ref.png" --ref-cell 100,100,100,100 --ours-cell 100,100,100,100)"; [ $? -eq 0 ] \
   && ok "fx.mjs diff:同一個光暈的透明版和黑底版 → 顏色以黑底上看到的為準,通過" || bad "fx alpha vs add" "$o"
+o="$(FX diff "$W/fx/refalpha.png" "$W/fx/ref.png" --ref-cell 100,100,100,100 --ours-cell 100,100,100,100 --mode add)"; [ $? -eq 0 ] \
+  && ok "fx.mjs diff --mode add:強制用黑底模式量透明圖,顏色也乘上透明度" || bad "fx 強制 add" "$o"
 o="$(FX diff "$W/fx/greyalpha.png" "$W/fx/greyadd.png" --ref-cell 100,100,100,100 --ours-cell 100,100,100,100)"; [ $? -eq 0 ] \
   && ok "fx.mjs diff:沒有通道到 255 的灰色光暈,透明版和黑底版亮度、大小一致" || bad "fx 灰色 alpha vs add" "$o"
 o="$(FX diff "$W/fx/shotadd.png" "$W/fx/glowadd.png" --ref-cell 150,100,100,100 --ref-base "$W/fx/base.png" --ours-cell 100,100,100,100)"; [ $? -eq 0 ] \
