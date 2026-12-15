@@ -107,7 +107,7 @@ grep -q zh-reply "$C/settings.json" && bad "settings --check 改了檔"
 o="$(node "$H/settings.mjs" "$C")" && node -e '
 const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 const c=(e)=>s.hooks[e].flatMap(g=>g.hooks.map(h=>h.command));
-const ok=s.theme==="dark"&&c("Stop").includes("echo mine")&&c("Stop").some(x=>x.endsWith("zh-reply.mjs\" stop"))&&c("PostToolUse").length===1&&s.hooks.SessionStart[0].matcher==="compact";
+const ok=s.theme==="dark"&&c("Stop").includes("echo mine")&&c("Stop").some(x=>x.endsWith("zh-reply.mjs\" stop")&&x.startsWith(JSON.stringify(process.execPath)+" "))&&c("PostToolUse").length===1&&s.hooks.SessionStart[0].matcher==="compact";
 process.exit(ok?0:1)' "$C/settings.json" && [ "$(node -e 'console.log((require("fs").statSync(process.argv[1]).mode & 0o777).toString(8))' "$C/settings.json")" = 600 ] \
   && ok "settings:補上 3 個 hook,保留原本設定、自己的 Stop hook 與檔案權限" || bad "settings 寫入" "$o"
 cp "$C/settings.json" "$W/before.json"; o="$(node "$H/settings.mjs" "$C")" && cmp -s "$C/settings.json" "$W/before.json" && echo "$o" | grep -q '已設定 3' && ok "settings:再跑一次不重複加" || bad "settings 冪等" "$o"

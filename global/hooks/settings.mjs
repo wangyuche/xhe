@@ -14,7 +14,9 @@ let isLink = false; try { isLink = lstatSync(link).isSymbolicLink(); } catch { /
 if (isLink && !existsSync(link)) { console.error(`settings.json 是斷掉的連結,不動:${link}`); process.exit(1); }
 const file = isLink ? realpathSync(link) : link;   // settings.json 是連結時改寫它指到的檔,不把連結換成實體檔
 const script = join(dest, 'hooks', 'zh-reply.mjs');
-const cmd = (mode) => `node "${script}" ${mode}`;
+// node 寫絕對路徑(執行 link-all.sh 的那個 node):從 GUI 開的桌面 app 常沒有 nvm / Homebrew 的 PATH,裸的 node 會找不到。
+// 換了 node 版本、舊路徑失效時,刪掉 settings.json 裡這三個 hook 再跑一次 link-all.sh。
+const cmd = (mode) => `"${process.execPath}" "${script}" ${mode}`;
 const WANT = [
   { event: 'PostToolUse', mode: 'post', entry: { matcher: '*', hooks: [{ type: 'command', command: cmd('post'), timeout: 10 }] } },
   { event: 'Stop', mode: 'stop', entry: { hooks: [{ type: 'command', command: cmd('stop'), timeout: 10 }] } },
