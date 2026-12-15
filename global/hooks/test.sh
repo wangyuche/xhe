@@ -26,6 +26,8 @@ j() { Z test "$1" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0
 [ "$(j '已更新 README 與 Dockerfile 的 build stage,PostToolUse hook 也設定好了')" = false ] && ok "中文夾多個英文術語 → 中文" || bad "中文夾術語 2"
 [ "$(j 'The 碎裂 effect now works for all symbols on the reel.')" = true ] && ok "英文夾一個中文詞 → 英文" || bad "英文夾中文"
 [ "$(j 'Error: the module could not be resolved, so I reinstalled the dependencies and every test passes now.')" = true ] && ok "以 Error: 開頭的英文回覆 → 英文" || bad "英文以 Error 開頭"
+[ "$(j '已 merge PR,branch 也 delete 了')" = false ] && ok "短句中英夾雜(merge PR、branch)→ 中文" || bad "中英夾雜 1"
+[ "$(j 'PR #60 的 review comment 已處理,fix commit 已 push')" = false ] && ok "短句中英夾雜(review comment、push)→ 中文" || bad "中英夾雜 2"
 [ "$(j 'OK')" = false ] && ok "太短不判斷" || bad "太短"
 
 # 對話紀錄:一行一筆 JSON
