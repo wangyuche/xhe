@@ -16,8 +16,8 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 
 // ── 判斷 ──
-// 扣掉程式碼區塊、行內程式碼、網址、路徑、檔名、識別字、引號裡的文字、引用的錯誤訊息與 log 行之後,拉丁字母比中文字多兩倍以上(且至少 12 個字母)就算英文。
-// 中文句子夾幾個專有名詞(API、PR、ComfyUI)不會被當成英文。
+// 扣掉程式碼區塊、行內程式碼、網址、路徑、檔名、識別字、引號裡的文字、引用的錯誤訊息與 log 行之後,英文單字數比中文字數多(且至少 4 個英文字、12 個字母)就算英文。
+// 用「字數 vs 字數」而不是字母數:一個英文字五六個字母,中文夾幾個術語(Stop hook、README、PostToolUse)不會被當成英文。
 export function stripTechnical(text) {
   return text
     .replace(/```[\s\S]*?(```|$)/g, ' ')
@@ -37,7 +37,8 @@ export function judge(text) {
   const t = stripTechnical(text ?? '');
   const cjk = (t.match(/[㐀-鿿豈-﫿]/g) ?? []).length;
   const latin = (t.match(/[A-Za-z]/g) ?? []).length;
-  return { english: latin >= 12 && latin > cjk * 2, cjk, latin };
+  const words = (t.match(/[A-Za-z]+(['’][A-Za-z]+)?/g) ?? []).length;
+  return { english: words >= 4 && latin >= 12 && words > cjk, cjk, latin, words };
 }
 const head = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
 

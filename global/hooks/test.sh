@@ -22,6 +22,9 @@ j() { Z test "$1" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0
 [ "$(j $'測試結果如下:\nnpm ERR! code ERESOLVE unable to resolve dependency tree for the project\n    at Object.run (internal/main.js:1:1)')" = false ] && ok "log 行、堆疊不算" || bad "log 行"
 [ "$(j 'The build failed with error: missing module. I fixed it by reinstalling and the tests now pass.')" = true ] && ok "英文回覆裡有 error: 照樣算英文" || bad "英文含 error"
 [ "$(j 'I fixed the error in the parser and every test passes now, the preview page is ready.')" = true ] && ok "英文句子裡的 error(沒有冒號)不算引用 → 英文" || bad "英文含 error 字"
+[ "$(j '改好了,Stop hook 和 SessionStart hook 都會跑')" = false ] && ok "中文夾英文術語(Stop hook、SessionStart)→ 中文" || bad "中文夾術語 1"
+[ "$(j '已更新 README 與 Dockerfile 的 build stage,PostToolUse hook 也設定好了')" = false ] && ok "中文夾多個英文術語 → 中文" || bad "中文夾術語 2"
+[ "$(j 'The 碎裂 effect now works for all symbols on the reel.')" = true ] && ok "英文夾一個中文詞 → 英文" || bad "英文夾中文"
 [ "$(j 'OK')" = false ] && ok "太短不判斷" || bad "太短"
 
 # 對話紀錄:一行一筆 JSON
