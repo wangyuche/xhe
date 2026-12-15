@@ -90,7 +90,8 @@ function measure(file, cellS, baseF, modeIn, label) {
   const d = img.data, n = img.width * img.height;
   let mode = modeIn;
   if (mode && !['add', 'alpha'].includes(mode)) die(`--mode 只能是 add 或 alpha:${mode}`);
-  if (!mode) { mode = 'add'; if (!base) for (let i = 3; i < d.length; i += 4) if (d[i] < 255) { mode = 'alpha'; break; } }
+  // 自動判斷只看量測範圍內的像素(範圍外的半透明邊不影響)
+  if (!mode) { mode = 'add'; if (!base) for (let p = 0; p < n; p++) if (inRoi(p) && d[p * 4 + 3] < 255) { mode = 'alpha'; break; } }
   // 透明圖疊到黑底的 add 圖比較時,透明處 RGB 可能不是黑:add 模式下把 alpha 乘進亮度
   const aMul = (i) => d[i + 3] / 255;
   if (base && mode === 'alpha') die('--base 只能配 add 模式(畫面截圖沒有透明度)');
@@ -104,7 +105,9 @@ function measure(file, cellS, baseF, modeIn, label) {
       C[p * 3] = d[i]; C[p * 3 + 1] = d[i + 1]; C[p * 3 + 2] = d[i + 2];
     } else {
       I[p] = mode === 'alpha' ? d[i + 3] / 255 : Math.max(d[i], d[i + 1], d[i + 2]) / 255 * aMul(i);
-      C[p * 3] = d[i]; C[p * 3 + 1] = d[i + 1]; C[p * 3 + 2] = d[i + 2];
+      // 顏色一律記「疊在黑底上看到的顏色」:alpha 模式乘上透明度,和 add 模式(本來就是黑底)可以直接比
+      const k = mode === 'alpha' ? d[i + 3] / 255 : 1;
+      C[p * 3] = d[i] * k; C[p * 3 + 1] = d[i + 1] * k; C[p * 3 + 2] = d[i + 2] * k;
     }
   }
   const T = 0.1;

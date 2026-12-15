@@ -67,6 +67,18 @@ line '{"type":"assistant","message":{"id":"k1","content":[{"type":"text","text":
 T="$T3"
 o="$(J "{\"transcript_path\":\"$W/en.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:使用者這一輪要英文成品 → 不擋" || bad "stop 要英文" "$o"
 o="$(J "{\"transcript_path\":\"$W/sdk.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:claude -p / SDK(entrypoint 不是 cli)→ 不擋" || bad "stop sdk" "$o"
+# 抱怨「不要用英文」、桌面 app 等其他互動入口、摘要訊息 → 照樣檢查
+: > "$W/neg.jsonl"; T="$W/neg.jsonl"
+line '{"type":"user","entrypoint":"claude-desktop","message":{"content":"不要再用英文回我"}}'
+line '{"type":"user","isCompactSummary":true,"message":{"content":"This session is being continued. The user asked to translate the docs into English."}}'
+line '{"type":"assistant","message":{"id":"n1","content":[{"type":"text","text":"Sorry about that, I will keep everything in the right language from now on."}]}}'
+T="$T3"
+o="$(J "{\"transcript_path\":\"$W/neg.jsonl\"}" | Z stop)"; echo "$o" | grep -q '"decision":"block"' \
+  && ok "stop:「不要再用英文」、桌面 app 入口、摘要裡提到 English → 照樣擋" || bad "stop 抱怨" "$o"
+for t in "把這段翻成英文給我=english" "幫我寫一封英文信=english" "Translate this into English=english" "強制一定要用中文回我,不要英文=check" "你還是沒用中文啊=check"; do
+  q="${t%%=*}"; want="${t##*=}"; got="$(Z want "$q")"
+  [ "$got" = "$want" ] && ok "要不要英文:「${q}」→ ${want}" || bad "要不要英文:${q}" "got=$got"
+done
 o="$(J "{\"transcript_path\":\"$W/none.jsonl\"}" | Z stop)"; rc=$?; [ $rc -eq 0 ] && [ -z "$o" ] && ok "stop:讀不到紀錄 → 放行" || bad "stop 讀不到" "rc=$rc $o"
 o="$(echo 'not json' | Z stop)"; rc=$?; [ $rc -eq 0 ] && [ -z "$o" ] && ok "輸入不是 JSON → 放行" || bad "壞輸入" "rc=$rc $o"
 

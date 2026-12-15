@@ -7,8 +7,9 @@
 //   node zh-reply.mjs stop      Stop:檢查最後一則回覆;英文 → 擋下,要求用繁體中文重寫(stop_hook_active 時不再擋,避免迴圈)
 //   node zh-reply.mjs compact   SessionStart(compact):對話剛被摘要,提醒語言規則(摘要是英文時最容易跟著變英文)
 //   node zh-reply.mjs test <文字>   印出判斷結果(除錯用)
-// 只看主對話(isSidechain / agent_id 的 subagent 不檢查,那些不直接給使用者看);只管互動對話(entrypoint = cli,`claude -p` 與 SDK 不擋);
-// 使用者這一輪明確要英文成品(提到英文、English、翻譯)時不檢查。任何讀取錯誤都放行(結束碼 0、不輸出),不擋使用者的工作。
+//   node zh-reply.mjs want <使用者輸入>   印出 english(要英文成品,不檢查)或 check(除錯用)
+// 只看主對話(isSidechain / agent_id 的 subagent 不檢查,那些不直接給使用者看);`claude -p` 與 SDK(entrypoint 是 sdk-*)不擋;
+// 使用者這一輪明確要英文成品(翻成英文、寫英文信)時不檢查,「不要用英文」這類抱怨照樣檢查。任何讀取錯誤都放行(結束碼 0、不輸出),不擋使用者的工作。
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, openSync, readSync, closeSync, realpathSync, renameSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -56,7 +57,7 @@ function withTail(path, found) {
   return last.entries;
 }
 const texts = (e) => (Array.isArray(e?.message?.content) ? e.message.content : []).filter(c => c?.type === 'text' && c.text?.trim()).map(c => c.text);
-const isPrompt = (e) => e.type === 'user' && !e.isSidechain && !e.isMeta && (typeof e.message?.content === 'string' || (Array.isArray(e.message?.content) && e.message.content.some(c => c?.type === 'text')));
+const isPrompt = (e) => e.type === 'user' && !e.isSidechain && !e.isMeta && !e.isCompactSummary && (typeof e.message?.content === 'string' || (Array.isArray(e.message?.content) && e.message.content.some(c => c?.type === 'text')));
 const isToolResult = (e) => e.type === 'user' && Array.isArray(e.message?.content) && e.message.content.some(c => c?.type === 'tool_result');
 const promptText = (e) => typeof e.message.content === 'string' ? e.message.content : texts(e).join('\n');
 
@@ -86,8 +87,11 @@ export function lastPrompt(entries) {
   for (let i = entries.length - 1; i >= 0; i--) if (isPrompt(entries[i])) return entries[i];
   return null;
 }
-// 使用者這一輪明確要英文成品(翻譯、英文信、英文訊息)→ 不檢查
-export const wantsEnglish = (t) => /英文|英語|English|翻譯成|翻成|translate|in english/i.test(t ?? '');
+// 使用者這一輪明確要英文成品(翻譯、英文信、英文訊息)→ 不檢查。
+// 只認「要英文」的說法;「不要用英文」「別回英文」這類抱怨不算(那正是要檢查的時候)。
+const NEG_EN = /(不要|不用|別|勿|禁止|不准|不可以|不能|不想|沒有?|還是|又)[^。,,!!??\n]{0,6}(英文|英語|english)/i;
+const POS_EN = /(翻(譯)?成|譯成|翻譯為|轉成|改成|改寫成|寫成?|用|以)[^。,,!!??\n]{0,4}(英文|英語)|英文(版|信|稿|翻譯|文案|email|郵件|訊息|回覆)|(translate|translation)\b.{0,20}\b(english)|\b(in|into|to) english\b/i;
+export const wantsEnglish = (t) => { t = t ?? ''; return !NEG_EN.test(t) && POS_EN.test(t); };
 
 // ── 提醒過的不重複提醒(記在使用者自己的目錄,0700;先寫暫存檔再 rename,不跟著連結寫)──
 function seen(session, id) {
@@ -117,6 +121,7 @@ if (direct) main();
 function main() {
   const mode = process.argv[2];
   if (mode === 'test') { console.log(JSON.stringify(judge(process.argv.slice(3).join(' ')))); process.exit(0); }
+  if (mode === 'want') { console.log(wantsEnglish(process.argv.slice(3).join(' ')) ? 'english' : 'check'); process.exit(0); }
   if (!['post', 'stop', 'compact'].includes(mode)) { console.error('用法:node zh-reply.mjs post|stop|compact|test <文字>'); process.exit(2); }
 
   let input = {};
@@ -140,8 +145,8 @@ function main() {
       else text = typeof input.last_assistant_message === 'string' ? input.last_assistant_message : finalReply(entries);
     }
   } catch { process.exit(0); }
-  // 只管互動對話:`claude -p` 與 SDK(entrypoint 不是 cli)的輸出常是給程式讀的,不擋
-  if (prompt?.entrypoint && prompt.entrypoint !== 'cli') process.exit(0);
+  // `claude -p` 與 SDK(entrypoint 是 sdk-*)的輸出常是給程式讀的,不擋;其他入口(終端機、桌面 app、編輯器)都檢查
+  if (/^sdk/i.test(prompt?.entrypoint ?? '')) process.exit(0);
   if (prompt && wantsEnglish(promptText(prompt))) process.exit(0);
   if (!text || !judge(text).english) process.exit(0);
 
