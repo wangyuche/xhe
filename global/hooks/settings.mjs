@@ -16,7 +16,18 @@ const file = isLink ? realpathSync(link) : link;   // settings.json 是連結時
 const script = join(dest, 'hooks', 'zh-reply.mjs');
 // node 寫絕對路徑(執行 link-all.sh 的那個 node):從 GUI 開的桌面 app 常沒有 nvm / Homebrew 的 PATH,裸的 node 會找不到。
 // 換了 node 版本、舊路徑失效時,--check 會報「失效」,重跑 link-all.sh 會改成目前的 node。
-const cmd = (mode) => `"${process.execPath}" "${script}" ${mode}`;
+// 優先用 PATH 上第一個 node 的路徑(不追連結,例如 /opt/homebrew/bin/node):Homebrew 的 process.execPath 是帶版本號的 Cellar 路徑,
+// brew upgrade 之後就不存在;PATH 上找不到才用 process.execPath
+function stableNode() {
+  for (const d of (process.env.PATH ?? '').split(':')) {
+    if (!d.startsWith('/')) continue;
+    const p = join(d, 'node');
+    try { if (existsSync(p) && realpathSync(p) && (statSync(p).mode & 0o111)) return p; } catch { /* 下一個 */ }
+  }
+  return process.execPath;
+}
+const NODE = stableNode();
+const cmd = (mode) => `"${NODE}" "${script}" ${mode}`;
 const WANT = [
   { event: 'PostToolUse', mode: 'post', entry: { matcher: '*', hooks: [{ type: 'command', command: cmd('post'), timeout: 10 }] } },
   { event: 'Stop', mode: 'stop', entry: { hooks: [{ type: 'command', command: cmd('stop'), timeout: 10 }] } },
@@ -54,4 +65,4 @@ writeFileSync(tmp, JSON.stringify(s, null, 2) + '\n', { mode: 0o600 });
 if (existsSync(file)) chmodSync(tmp, statSync(file).mode & 0o777);   // 保留原本的權限
 renameSync(tmp, file);
 for (const w of missing) console.log(`已加入 hook:hooks.${w.event}(zh-reply.mjs ${w.mode})`);
-for (const w of broken) console.log(`已更新 hook:hooks.${w.event} 改用目前的 node(${process.execPath})`);
+for (const w of broken) console.log(`已更新 hook:hooks.${w.event} 改用目前的 node(${NODE})`);

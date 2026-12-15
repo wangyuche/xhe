@@ -18,11 +18,14 @@ import { homedir } from 'node:os';
 // ── 判斷 ──
 // 扣掉程式碼區塊、行內程式碼、網址、路徑、檔名、識別字、引號裡的文字、引用的錯誤訊息與 log 行之後,英文單字數比中文字數多(且至少 4 個英文字、12 個字母)就算英文。
 // 用「字數 vs 字數」而不是字母數:一個英文字五六個字母,中文夾幾個術語(Stop hook、README、PostToolUse)不會被當成英文。
+// 中文回覆裡引用的錯誤訊息:Error: / warning: / ERR! 開頭(要有冒號或驚嘆號),到中文或換行為止。
+// 只在含中文(至少 4 個中文字)的文字裡剝除:純英文回覆以 Error: 開頭時,後面的英文照樣計數
+const ERR_QUOTE = /\b(\w*(Error|Exception)|error|warning|fatal|panic|FAIL(ED)?|ERR)(:|!)[^\n\u3002\uff0c\uff1b\uff01\uff1f\uff1a\u3001\u3400-\u9fff]*/g;
 export function stripTechnical(text) {
+  if ((text.match(/[\u3400-\u9fff]/g) ?? []).length >= 4) text = text.replace(ERR_QUOTE, ' ');
   return text
     .replace(/```[\s\S]*?(```|$)/g, ' ')
     .replace(/^\s*(at |npm (ERR|WARN)|\[[\w -]+\]|\d{4}-\d\d-\d\d|>\s|E\d{4}|Traceback).*$/gm, ' ')   // log、堆疊、引用行
-    .replace(/\b(\w*(Error|Exception)|error|warning|fatal|panic|FAIL(ED)?|ERR)(:|!)[^\n\u3002\uff0c\uff1b\uff01\uff1f\uff1a\u3001\u3400-\u9fff]*/g, ' ')   // 引用的錯誤訊息:Error: / warning: / ERR! 開頭(要有冒號或驚嘆號),到中文或換行為止
     .replace(/「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*"/g, ' ')   // 引號裡引用的原文
     .replace(/`[^`\n]*`/g, ' ')
     .replace(/<[^>\n]+>/g, ' ')
