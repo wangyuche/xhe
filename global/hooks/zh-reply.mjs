@@ -22,7 +22,7 @@ export function stripTechnical(text) {
   return text
     .replace(/```[\s\S]*?(```|$)/g, ' ')
     .replace(/^\s*(at |npm (ERR|WARN)|\[[\w -]+\]|\d{4}-\d\d-\d\d|>\s|E\d{4}|Traceback).*$/gm, ' ')   // log、堆疊、引用行
-    .replace(/\b(\w*(Error|Exception)|error|warning|fatal|panic|FAIL(ED)?|ERR!?)\b:?[^\n\u3002\uff0c\uff1b\uff01\uff1f\uff1a\u3001\u3400-\u9fff]*/g, ' ')   // 引用的錯誤訊息(到中文或換行為止)
+    .replace(/\b(\w*(Error|Exception)|error|warning|fatal|panic|FAIL(ED)?|ERR)(:|!)[^\n\u3002\uff0c\uff1b\uff01\uff1f\uff1a\u3001\u3400-\u9fff]*/g, ' ')   // 引用的錯誤訊息:Error: / warning: / ERR! 開頭(要有冒號或驚嘆號),到中文或換行為止
     .replace(/「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*"/g, ' ')   // 引號裡引用的原文
     .replace(/`[^`\n]*`/g, ' ')
     .replace(/<[^>\n]+>/g, ' ')

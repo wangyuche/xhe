@@ -21,6 +21,7 @@ j() { Z test "$1" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0
 [ "$(j '畫面顯示「Connection refused by the remote server while uploading assets」,我重試一次')" = false ] && ok "引號裡的英文原文不算" || bad "引號"
 [ "$(j $'測試結果如下:\nnpm ERR! code ERESOLVE unable to resolve dependency tree for the project\n    at Object.run (internal/main.js:1:1)')" = false ] && ok "log 行、堆疊不算" || bad "log 行"
 [ "$(j 'The build failed with error: missing module. I fixed it by reinstalling and the tests now pass.')" = true ] && ok "英文回覆裡有 error: 照樣算英文" || bad "英文含 error"
+[ "$(j 'I fixed the error in the parser and every test passes now, the preview page is ready.')" = true ] && ok "英文句子裡的 error(沒有冒號)不算引用 → 英文" || bad "英文含 error 字"
 [ "$(j 'OK')" = false ] && ok "太短不判斷" || bad "太短"
 
 # 對話紀錄:一行一筆 JSON
