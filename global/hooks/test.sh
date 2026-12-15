@@ -125,6 +125,17 @@ line '{"type":"user","entrypoint":"cli","message":{"content":"<pasted_content id
 line '{"type":"assistant","entrypoint":"cli","message":{"id":"p9","content":[{"type":"text","text":"The shatter effect splits each symbol into shards that fly outward."}]}}'
 T="$T3"
 for f in far cmd paste; do o="$(J "{\"transcript_path\":\"$W/$f.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:$f(翻譯需求在遠處 / 斜線指令參數 / 貼上內容)→ 不擋" || bad "stop $f" "$o"; done
+# 最近三則都是短句、前面有很大的紀錄 → 讀到三則就停(不讀整個檔),照樣檢查
+: > "$W/short.jsonl"; T="$W/short.jsonl"
+line '{"type":"user","entrypoint":"cli","message":{"content":"把這份說明全部翻成英文"}}'
+node -e 'const big="x".repeat(1024*1024);for(let i=0;i<40;i++)console.log(JSON.stringify({type:"user",entrypoint:"cli",message:{content:[{type:"tool_result",tool_use_id:"s"+i,content:big}]}}))' >> "$T"
+line '{"type":"user","entrypoint":"cli","message":{"content":"好"}}'
+line '{"type":"user","entrypoint":"cli","message":{"content":"繼續"}}'
+line '{"type":"user","entrypoint":"cli","message":{"content":"push"}}'
+line '{"type":"assistant","entrypoint":"cli","message":{"id":"s9","content":[{"type":"text","text":"Pushed the branch and opened the pull request for review just now."}]}}'
+T="$T3"
+t0=$(date +%s); o="$(J "{\"transcript_path\":\"$W/short.jsonl\"}" | Z stop)"; t1=$(date +%s)
+echo "$o" | grep -q '"decision":"block"' && [ $((t1 - t0)) -le 3 ] && ok "stop:最近三則都是短句 → 讀到三則就停(不讀整個 40 MB)、照樣擋" || bad "stop 短句" "$((t1 - t0))s $o"
 # 抱怨英文的那一輪照樣擋
 : > "$W/comp.jsonl"; T="$W/comp.jsonl"
 line '{"type":"user","entrypoint":"cli","message":{"content":"你又用英文回我了,不要再用英文"}}'

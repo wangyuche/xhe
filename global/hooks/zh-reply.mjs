@@ -51,7 +51,7 @@ function tailLines(path, bytes) {
   return { entries: out, whole: start === 0 };
 }
 // 先讀 512 KB,要找的東西不在裡面才逐步擴大。post 每次工具呼叫都跑,最多 4 MB(工具呼叫一定在檔尾);
-// stop 每輪只跑一次,找不到使用者輸入就一路讀到整個檔(長時間自動工作後,使用者輸入可能在很前面)
+// stop 每輪只跑一次,找不到使用者輸入就逐步讀到 64 MB(長時間自動工作後,使用者輸入可能在很前面)
 function withTail(path, found, sizes) {
   let last;
   for (const n of sizes) { last = tailLines(path, n); if (last.whole || found(last.entries)) break; }
@@ -114,7 +114,8 @@ export function recentRequests(entries, n = 3) {
   }
   return out;
 }
-const hasRealRequest = (es) => recentRequests(es).some(t => t.length > 8);
+// 讀到「夠判斷」就停:找到一則像樣的需求,或已經有 3 則(都是短句也停,不再往前讀)
+const enoughRequests = (es) => { const r = recentRequests(es); return r.length >= 3 || r.some(t => t.length > 8); };
 
 // ── 提醒過的不重複提醒(記在使用者自己的目錄,0700;先寫暫存檔再 rename,不跟著連結寫)──
 function seen(session, id) {
@@ -164,7 +165,7 @@ function main() {
     } else {
       const entries = mode === 'post'
         ? withTail(path, (es) => !!textBeforeTool(es, input.tool_use_id).id, [512 * 1024, 4 * 1024 * 1024])
-        : withTail(path, hasRealRequest, [512 * 1024, 4 * 1024 * 1024, 32 * 1024 * 1024, Infinity]);   // 讀到真正的需求為止(「繼續」與通知不算)
+        : withTail(path, enoughRequests, [512 * 1024, 4 * 1024 * 1024, 32 * 1024 * 1024, 64 * 1024 * 1024]);   // 讀到夠判斷為止,最多 64 MB(10 秒逾時內)
       prompt = lastPrompt(entries); asks = recentRequests(entries);
       for (let i = entries.length - 1; i >= 0; i--) if (typeof entries[i].entrypoint === 'string') { entry = entries[i].entrypoint; break; }
       if (mode === 'post') ({ id, text } = textBeforeTool(entries, input.tool_use_id));
