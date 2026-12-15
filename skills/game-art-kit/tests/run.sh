@@ -1341,6 +1341,42 @@ if [ -x "${CHROME_PATH:-/Applications/Google Chrome.app/Contents/MacOS/Google Ch
   o="$(node "$K/scripts/sheet.mjs" "$W/o/nope.json" "$W/o/x.png" 2>&1)"; [ $? -eq 2 ] && ok "sheet.mjs:spec 不存在 → 結束碼 2" || bad "sheet.mjs 錯誤處理" "$o"
 else skip "sheet.mjs(沒有 Google Chrome)"; fi
 
+# fx.mjs:特效圖量測與對照(純 Node)
+FX() { node "$K/scripts/fx.mjs" "$@"; }
+mkdir -p "$W/fx"
+GAK_SPRITE="$K/scripts/sprite.mjs" GAK_OUT="$W/fx" node --input-type=module -e '
+const { encodePng, blank } = await import(process.env.GAK_SPRITE);
+const { writeFileSync } = await import("node:fs");
+// 高斯光暈:add = 黑底亮度、alpha = 透明度;base = 同大小的灰底畫面(模擬特效出現前那一格)
+function glow(W, H, cx, cy, s, c, { alpha = false, base = 0 } = {}) { const im = blank(W, H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = s ? Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * s * s)) : 0; const o = (y * W + x) * 4;
+  if (alpha) { im.data.set([c[0], c[1], c[2], Math.round(v * 255)], o); } else { for (let k = 0; k < 3; k++) im.data[o + k] = Math.min(255, Math.round(base + (c[k] - base) * v)); im.data[o + 3] = 255; } } return im; }
+const w = (f, im) => writeFileSync(process.env.GAK_OUT + "/" + f, encodePng(im));
+w("ref.png", glow(300, 300, 150, 150, 30, [128, 255, 192]));
+w("same2x.png", glow(600, 600, 300, 300, 60, [128, 255, 192]));
+w("big.png", glow(300, 300, 150, 150, 45, [255, 255, 255]));
+w("alpha.png", glow(200, 200, 100, 100, 20, [255, 128, 0], { alpha: true }));
+w("black.png", glow(100, 100, 0, 0, 0, [0, 0, 0]));
+w("base.png", glow(300, 300, 0, 0, 0, [60, 60, 60], { base: 60 }));
+w("shot.png", glow(300, 300, 200, 150, 30, [128, 255, 192], { base: 60 }));
+'
+o="$(FX measure "$W/fx/ref.png" --cell 100,100,100,100)" && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.mode==="add"&&d.center[0]===0.5&&d.center[1]===0.5&&d.r90>0.4&&d.r90<0.7&&d.core.startsWith("#")?0:1)' \
+  && ok "fx.mjs measure:黑底光暈的重心在格子中心、r90 以格寬為單位" || bad "fx measure" "$o"
+o="$(FX measure "$W/fx/alpha.png")" && echo "$o" | grep -q '"mode":"alpha"' && echo "$o" | grep -q '"core":"#ff8000"' && ok "fx.mjs measure:透明圖自動用 alpha、顏色取 RGB" || bad "fx measure alpha" "$o"
+o="$(FX diff "$W/fx/ref.png" "$W/fx/same2x.png" --ref-cell 100,100,100,100 --ours-cell 200,200,200,200)"; [ $? -eq 0 ] && echo "$o" | grep -q '"pass":true' \
+  && ok "fx.mjs diff:解析度不同、以各自格子為單位 → 一樣大一樣色就通過" || bad "fx diff 同" "$o"
+o="$(FX diff "$W/fx/ref.png" "$W/fx/big.png" --ref-cell 100,100,100,100 --ours-cell 100,100,100,100)"; rc=$?
+[ $rc -eq 1 ] && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(["r90","core","body"].every(k=>d.failed.includes(k))?0:1)' \
+  && ok "fx.mjs diff:光暈太大、顏色偏白 → 結束碼 1,列出 r90 / core / body" || bad "fx diff 異" "rc=$rc $o"
+o="$(FX measure "$W/fx/shot.png" --base "$W/fx/base.png" --cell 100,100,100,100)" && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(Math.abs(d.center[0]-1)<0.02&&Math.abs(d.center[1]-0.5)<0.02?0:1)' \
+  && ok "fx.mjs measure --base:扣掉特效前的畫面,只量特效(重心在格子右緣)" || bad "fx base" "$o"
+o="$(FX measure "$W/fx/black.png" 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '"empty":true' && ok "fx.mjs measure:全黑 → empty、結束碼 1" || bad "fx empty" "$o"
+o="$(FX crop "$W/fx/ref.png" --cell 100,100,100,100 --pad 2 --size 128 --out "$W/fx/c.png")" && [ "$(C pngsize "$W/fx/c.png")" = '{"width":128,"height":128}' ] \
+  && FX diff "$W/fx/ref.png" "$W/fx/c.png" --ref-cell 100,100,100,100 --ours-cell 51.2,51.2,25.6,25.6 > /dev/null \
+  && ok "fx.mjs crop:超出原圖補底色、縮放後量測和原圖一致" || bad "fx crop" "$o"
+o="$(FX crop "$W/fx/ref.png" --cell 1,2 --out "$W/fx/x.png" 2>&1)"; [ $? -eq 2 ] && ok "fx.mjs:格位格式錯 → 結束碼 2" || bad "fx 用法" "$o"
+o="$(FX diff "$W/fx/ref.png" "$W/fx/ref.png" --ref-base "$W/fx/alpha.png" 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '尺寸' && ok "fx.mjs:base 尺寸不同 → 結束碼 2" || bad "fx base 尺寸" "$o"
+o="$(FX measure "$W/fx/ref.png" --bogus 1 2>&1)"; [ $? -eq 2 ] && ok "fx.mjs:不認得的參數 → 結束碼 2" || bad "fx 參數" "$o"
+
 echo "---"
 echo "pass=$PASS fail=$FAIL skip=$SKIP"
 [ "$FAIL" -eq 0 ]

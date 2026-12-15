@@ -1,0 +1,92 @@
+#!/bin/bash
+# 全域 hook 自我測試(離線):zh-reply.mjs 的判斷與三種模式、settings.mjs 寫入 settings.json、link-all.sh 的連結與 --check。
+# 只用暫存目錄(CLAUDE_HOME、TMPDIR 都指到暫存),不碰使用者的 ~/.claude。測完刪除。
+set -uo pipefail
+R="$(cd "$(dirname "$0")/../.." && pwd)"
+H="$R/global/hooks"
+PASS=0; FAIL=0
+ok()  { echo "PASS  $1"; PASS=$((PASS + 1)); }
+bad() { echo "FAIL  $1"; [ -n "${2:-}" ] && echo "$2" | sed 's/^/      /' | tail -10; FAIL=$((FAIL + 1)); }
+W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR"
+Z() { node "$H/zh-reply.mjs" "$@"; }
+
+# 1. 判斷
+j() { Z test "$1" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0,"utf8")).english)'; }
+[ "$(j 'Next, the program side: render particles in the effects module.')" = true ] && ok "英文句子 → 英文" || bad "英文句子"
+[ "$(j '型別檢查通過,API 也正常。接著實測三條路:ComfyUI 產生、上傳 PNG、Codex 產生。')" = false ] && ok "中文夾專有名詞 → 中文" || bad "中文夾專有名詞"
+[ "$(j '改好了:`node scripts/run.mjs --out /tmp/a/b.png --width 512` 和 https://example.com/a/b?c=d 都在 src/effects/drop.ts')" = false ] && ok "程式碼、網址、路徑不算英文" || bad "技術字串"
+[ "$(j 'OK')" = false ] && ok "太短不判斷" || bad "太短"
+
+# 對話紀錄:一行一筆 JSON
+T="$W/t.jsonl"
+line() { node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1])))' "$1" >> "$T"; }
+: > "$T"
+line '{"type":"user","message":{"role":"user","content":"幫我做碎裂特效"}}'
+line '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Now launch the symbol-generation batch in the background while I write the code."}]}}'
+line '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{}}]}}'
+line '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"}]}}'
+line '{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"符號都產好了,接著寫主程式。"}]}}'
+line '{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"tu2","name":"Bash","input":{}}]}}'
+line '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu2","content":"ok"}]}}'
+line '{"type":"assistant","isSidechain":true,"message":{"id":"s1","content":[{"type":"text","text":"Subagent progress in English that the user never sees directly."}]}}'
+line '{"type":"assistant","message":{"id":"m3","content":[{"type":"text","text":"All five effects play correctly and the preview page is ready for you to refresh now."}]}}'
+J() { node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1])))' "$1"; }
+
+# 2. post
+o="$(J "{\"transcript_path\":\"$T\",\"session_id\":\"s-a\",\"tool_use_id\":\"tu1\"}" | Z post)"
+echo "$o" | grep -q '"hookEventName":"PostToolUse"' && echo "$o" | grep -q 'Now launch the symbol' && ok "post:工具前那句是英文 → 提醒(附開頭)" || bad "post 英文" "$o"
+o="$(J "{\"transcript_path\":\"$T\",\"session_id\":\"s-a\",\"tool_use_id\":\"tu1\"}" | Z post)"; [ -z "$o" ] && ok "post:同一段只提醒一次" || bad "post 去重" "$o"
+o="$(J "{\"transcript_path\":\"$T\",\"session_id\":\"s-b\",\"tool_use_id\":\"tu1\"}" | Z post)"; [ -n "$o" ] && ok "post:不同對話各自提醒" || bad "post 不同對話" "$o"
+o="$(J "{\"transcript_path\":\"$T\",\"session_id\":\"s-a\",\"tool_use_id\":\"tu2\"}" | Z post)"; [ -z "$o" ] && ok "post:中文 → 不輸出" || bad "post 中文" "$o"
+o="$(J "{\"transcript_path\":\"$T\",\"session_id\":\"s-a\",\"tool_use_id\":\"nope\"}" | Z post)"; [ -z "$o" ] && ok "post:找不到那次工具呼叫 → 放行" || bad "post 找不到" "$o"
+
+# 3. stop
+o="$(J "{\"transcript_path\":\"$T\"}" | Z stop)"
+echo "$o" | grep -q '"decision":"block"' && echo "$o" | grep -q 'All five effects' && ok "stop:最後回覆是英文 → 擋下要求重寫" || bad "stop 英文" "$o"
+o="$(J "{\"transcript_path\":\"$T\",\"stop_hook_active\":true}" | Z stop)"; [ -z "$o" ] && ok "stop:已經擋過一次 → 不再擋(避免迴圈)" || bad "stop 迴圈" "$o"
+o="$(J '{"last_assistant_message":"好了,五個特效都能播放,重新整理預覽頁就能看到。"}' | Z stop)"; [ -z "$o" ] && ok "stop:有 last_assistant_message 時直接用它(中文 → 放行)" || bad "stop last" "$o"
+line '{"type":"user","message":{"content":"好"}}'
+line '{"type":"assistant","message":{"id":"m4","content":[{"type":"text","text":"收到,先這樣。"}]}}'
+o="$(J "{\"transcript_path\":\"$T\"}" | Z stop)"; [ -z "$o" ] && ok "stop:只看這一輪最後的回覆(前一輪的英文不算)" || bad "stop 範圍" "$o"
+: > "$W/side.jsonl"; T2="$T"; T="$W/side.jsonl"
+line '{"type":"user","message":{"content":"開始"}}'
+line '{"type":"assistant","isSidechain":true,"message":{"id":"x","content":[{"type":"text","text":"This is a subagent final report written fully in English words."}]}}'
+T="$T2"
+o="$(J "{\"transcript_path\":\"$W/side.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:subagent 的文字不檢查" || bad "stop sidechain" "$o"
+o="$(J "{\"transcript_path\":\"$W/none.jsonl\"}" | Z stop)"; rc=$?; [ $rc -eq 0 ] && [ -z "$o" ] && ok "stop:讀不到紀錄 → 放行" || bad "stop 讀不到" "rc=$rc $o"
+o="$(echo 'not json' | Z stop)"; rc=$?; [ $rc -eq 0 ] && [ -z "$o" ] && ok "輸入不是 JSON → 放行" || bad "壞輸入" "rc=$rc $o"
+
+# 4. compact
+o="$(echo '{"source":"compact"}' | Z compact)"; echo "$o" | grep -q '"hookEventName":"SessionStart"' && echo "$o" | grep -q '繁體中文' && ok "compact:摘要後提醒語言規則" || bad "compact" "$o"
+o="$(Z bogus < /dev/null 2>&1)"; [ $? -eq 2 ] && ok "不認得的模式 → 結束碼 2" || bad "模式" "$o"
+
+# 5. settings.mjs
+C="$W/claude"; mkdir -p "$C"
+printf '{\n  "theme": "dark",\n  "hooks": {\n    "Stop": [{"hooks": [{"type": "command", "command": "echo mine"}]}]\n  }\n}\n' > "$C/settings.json"; chmod 600 "$C/settings.json"
+o="$(node "$H/settings.mjs" "$C" --check)"; [ $? -eq 1 ] && [ "$(echo "$o" | grep -c 缺少)" = 3 ] && ok "settings --check:缺 3 個 → 結束碼 1、不改檔" || bad "settings check" "$o"
+grep -q zh-reply "$C/settings.json" && bad "settings --check 改了檔"
+o="$(node "$H/settings.mjs" "$C")" && node -e '
+const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
+const c=(e)=>s.hooks[e].flatMap(g=>g.hooks.map(h=>h.command));
+const ok=s.theme==="dark"&&c("Stop").includes("echo mine")&&c("Stop").some(x=>x.endsWith("zh-reply.mjs\" stop"))&&c("PostToolUse").length===1&&s.hooks.SessionStart[0].matcher==="compact";
+process.exit(ok?0:1)' "$C/settings.json" && [ "$(stat -f %Lp "$C/settings.json" 2>/dev/null || stat -c %a "$C/settings.json")" = 600 ] \
+  && ok "settings:補上 3 個 hook,保留原本設定、自己的 Stop hook 與檔案權限" || bad "settings 寫入" "$o"
+cp "$C/settings.json" "$W/before.json"; o="$(node "$H/settings.mjs" "$C")" && cmp -s "$C/settings.json" "$W/before.json" && echo "$o" | grep -q '已設定 3' && ok "settings:再跑一次不重複加" || bad "settings 冪等" "$o"
+echo '{ broken' > "$W/bad.json"; mkdir -p "$W/c2"; cp "$W/bad.json" "$W/c2/settings.json"
+o="$(node "$H/settings.mjs" "$W/c2" 2>&1)"; [ $? -eq 1 ] && cmp -s "$W/c2/settings.json" "$W/bad.json" && ok "settings:不是合法 JSON → 不動、結束碼 1" || bad "settings 壞檔" "$o"
+mkdir -p "$W/c3" && echo '{"a":1}' > "$W/real.json" && ln -s "$W/real.json" "$W/c3/settings.json" && node "$H/settings.mjs" "$W/c3" > /dev/null && [ -L "$W/c3/settings.json" ] && grep -q zh-reply "$W/real.json" \
+  && ok "settings:settings.json 是連結 → 改它指到的檔、連結保留" || bad "settings 連結"
+
+# 6. link-all.sh
+L="$W/home"; mkdir -p "$L"
+o="$(CLAUDE_HOME="$L" bash "$R/scripts/link-all.sh" 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ -L "$L/hooks/zh-reply.mjs" ] && [ ! -e "$L/hooks/settings.mjs" ] && grep -q "$L/hooks/zh-reply.mjs" "$L/settings.json" \
+  && ok "link-all:連結 hook、不連 settings.mjs、寫進 settings.json" || bad "link-all" "rc=$rc $o"
+o="$(CLAUDE_HOME="$L" bash "$R/scripts/link-all.sh" --check 2>&1)"; [ $? -eq 0 ] && ok "link-all --check:全部到位 → 結束碼 0" || bad "link-all check" "$o"
+echo '{}' > "$L/settings.json"
+o="$(CLAUDE_HOME="$L" bash "$R/scripts/link-all.sh" --check 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '缺少:.*PostToolUse' && ok "link-all --check:settings 缺 hook → 結束碼 1" || bad "link-all check 缺" "$o"
+
+echo "---"
+echo "pass=$PASS fail=$FAIL"
+[ "$FAIL" -eq 0 ]
