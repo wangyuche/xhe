@@ -9,7 +9,7 @@
 //   node zh-reply.mjs test <文字>   印出判斷結果(除錯用)
 //   node zh-reply.mjs want <使用者輸入>   印出 english(要英文成品,不檢查)或 check(除錯用)
 // 只看主對話(isSidechain / agent_id 的 subagent 不檢查,那些不直接給使用者看);`claude -p` 與 SDK(entrypoint 是 sdk-*)不擋;
-// 使用者這一輪明確要英文成品(翻成英文、寫英文信)時不檢查,「不要用英文」這類抱怨照樣檢查。任何讀取錯誤都放行(結束碼 0、不輸出),不擋使用者的工作。
+// 使用者這一輪明確要英文成品(翻成英文、寫英文信)時不檢查;有抱怨、疑問或否定字眼時照樣檢查。任何讀取錯誤都放行(結束碼 0、不輸出),不擋使用者的工作。
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, openSync, readSync, closeSync, realpathSync, renameSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -87,12 +87,12 @@ export function lastPrompt(entries) {
   for (let i = entries.length - 1; i >= 0; i--) if (isPrompt(entries[i])) return entries[i];
   return null;
 }
-// 使用者這一輪明確要英文成品(翻譯、英文信、英文訊息)→ 不檢查。
-// 只認「要英文」的說法;「不要用英文」「別回英文」這類抱怨不算(那正是要檢查的時候)。
-// 否定詞要緊接在動詞或「英文」前面(「還是用英文寫好了」「沒問題用英文回」是要英文,不算抱怨)
-const NEG_EN = /(不要|不用|別|勿|禁止|不准|不可以|不能|不想)再?(用|回|寫|講|說|給)?(我)?(英文|英語|english)/i;
-const POS_EN = /(翻(譯)?成|譯成|翻譯為|轉成|改成|改寫成|寫成?|用|以)[^。,,!!??\n]{0,4}(英文|英語)|英文(版|信|稿|翻譯|文案|email|郵件|訊息|回覆)|(translate|translation)\b.{0,20}\b(english)|\b(in|into|to) english\b/i;
-export const wantsEnglish = (t) => { t = t ?? ''; return !NEG_EN.test(t) && POS_EN.test(t); };
+// 使用者這一輪明確要英文成品(翻成英文、寫英文信、用英文寫)→ 不檢查。
+// 寧可多檢查:句子裡有抱怨、疑問或否定的字(為什麼、怎麼、又、還在、不要、不用、別、看不懂…)一律照樣檢查,
+// 因為「為什麼又用英文回我」「不用翻成英文」正是這個 hook 要處理的情況。
+const POS_EN = /(翻譯?成|譯成|翻譯為|轉成|改寫成)英(文|語)|寫(一封|一段|一篇|成)?英文|用英(文|語)(寫|回|回覆|回答|說|講)|英文版|\btranslate\b[^.]{0,40}\b(into|to) english\b|\b(reply|answer|respond|write)\b[^.]{0,30}\bin english\b/i;
+const NOT_REQUEST = /為什麼|為何|怎麼|看不懂|不要|不用|別|不是|不准|禁止|又|還在|\bwhy\b|don't|do not|\bstop\b/i;
+export const wantsEnglish = (t) => { t = t ?? ''; return POS_EN.test(t) && !NOT_REQUEST.test(t); };
 
 // ── 提醒過的不重複提醒(記在使用者自己的目錄,0700;先寫暫存檔再 rename,不跟著連結寫)──
 function seen(session, id) {
