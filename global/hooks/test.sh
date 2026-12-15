@@ -148,6 +148,10 @@ L2="$W/home2"; mkdir -p "$L2/hooks"; echo 'echo mine' > "$L2/hooks/zh-reply.mjs"
 o="$(CLAUDE_HOME="$L2" bash "$R/scripts/link-all.sh" 2>&1)"; rc=$?
 [ $rc -ne 0 ] && echo "$o" | grep -q '略過 settings.json' && ! grep -qs zh-reply "$L2/settings.json" && ok "link-all:hooks/zh-reply.mjs 衝突 → 不寫 settings.json" || bad "link-all 衝突" "rc=$rc $o"
 
+L3="$W/home3"; mkdir -p "$L3/hooks"; ( cd "$L3/hooks" && ln -s "$(python3 -c 'import os,sys;print(os.path.relpath(os.path.realpath(sys.argv[1]),os.path.realpath(sys.argv[2])))' "$R/global/hooks/zh-reply.mjs" "$L3/hooks")" zh-reply.mjs )
+o="$(cd / && CLAUDE_HOME="$L3" bash "$R/scripts/link-all.sh" 2>&1)"; rc=$?
+[ $rc -eq 0 ] && grep -q zh-reply "$L3/settings.json" && ok "link-all:hooks/zh-reply.mjs 是相對連結 → 照樣寫進 settings.json" || bad "link-all 相對連結" "rc=$rc $o"
+
 echo "---"
 echo "pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

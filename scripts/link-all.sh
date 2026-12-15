@@ -115,7 +115,7 @@ done
 # zh-reply.mjs 的連結不是指向 xhe(衝突、還沒建立)時不寫 settings.json,免得每次工具呼叫都跑到別的腳本
 hook_ok=0
 if [[ -L $DEST/hooks/zh-reply.mjs && -e $DEST/hooks/zh-reply.mjs ]] \
-  && [[ $(cd "$(dirname "$(readlink "$DEST/hooks/zh-reply.mjs")")" 2>/dev/null && pwd -P)/zh-reply.mjs == $(cd "$REPO/global/hooks" && pwd -P)/zh-reply.mjs ]]; then hook_ok=1; fi
+  && [[ $(rp "$DEST/hooks/zh-reply.mjs") == "$(rp "$REPO/global/hooks/zh-reply.mjs")" ]]; then hook_ok=1; fi   # 和 link() 同一套解析(相對連結也算)
 if [[ -f $REPO/global/hooks/settings.mjs && $hook_ok -eq 0 ]]; then
   echo "略過 settings.json:$DEST/hooks/zh-reply.mjs 沒有連到 xhe,不寫 hook" >&2; bad=$((bad + 1))
 elif [[ -f $REPO/global/hooks/settings.mjs ]]; then
