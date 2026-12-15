@@ -7,11 +7,12 @@
 //   node zh-reply.mjs stop      Stop:檢查最後一則回覆;英文 → 擋下,要求用繁體中文重寫(stop_hook_active 時不再擋,避免迴圈)
 //   node zh-reply.mjs compact   SessionStart(compact):對話剛被摘要,提醒語言規則(摘要是英文時最容易跟著變英文)
 //   node zh-reply.mjs test <文字>   印出判斷結果(除錯用)
-// 只看主對話(isSidechain 的 subagent 文字不檢查,那些不直接給使用者看)。任何讀取錯誤都放行(結束碼 0、不輸出),不擋使用者的工作。
-import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, openSync, readSync, closeSync, realpathSync } from 'node:fs';
+// 只看主對話(isSidechain / agent_id 的 subagent 不檢查,那些不直接給使用者看);只管互動對話(entrypoint = cli,`claude -p` 與 SDK 不擋);
+// 使用者這一輪明確要英文成品(提到英文、English、翻譯)時不檢查。任何讀取錯誤都放行(結束碼 0、不輸出),不擋使用者的工作。
+import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, openSync, readSync, closeSync, realpathSync, renameSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 
 // ── 判斷 ──
 // 扣掉程式碼區塊、行內程式碼、網址、路徑、檔名、識別字之後,拉丁字母比中文字多兩倍以上(且至少 12 個字母)就算英文。
@@ -38,7 +39,7 @@ const head = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
 
 // ── 讀對話紀錄 ──
 // 只讀檔尾(長對話的紀錄可能好幾百 MB);一則訊息被切斷時丟掉那一行
-function tailLines(path, bytes = 4 * 1024 * 1024) {
+function tailLines(path, bytes) {
   const size = statSync(path).size, start = Math.max(0, size - bytes);
   const fd = openSync(path, 'r'), buf = Buffer.alloc(size - start);
   try { readSync(fd, buf, 0, buf.length, start); } finally { closeSync(fd); }
@@ -46,11 +47,18 @@ function tailLines(path, bytes = 4 * 1024 * 1024) {
   if (start > 0) lines.shift();
   const out = [];
   for (const l of lines) { if (!l.trim()) continue; try { out.push(JSON.parse(l)); } catch { /* 不完整的行 */ } }
-  return out;
+  return { entries: out, whole: start === 0 };
+}
+// 先讀 512 KB,要找的東西(這次的工具呼叫、這一輪的使用者輸入)不在裡面才擴大到 4 MB
+function withTail(path, found) {
+  let last;
+  for (const n of [512 * 1024, 4 * 1024 * 1024]) { last = tailLines(path, n); if (last.whole || found(last.entries)) break; }
+  return last.entries;
 }
 const texts = (e) => (Array.isArray(e?.message?.content) ? e.message.content : []).filter(c => c?.type === 'text' && c.text?.trim()).map(c => c.text);
 const isPrompt = (e) => e.type === 'user' && !e.isSidechain && !e.isMeta && (typeof e.message?.content === 'string' || (Array.isArray(e.message?.content) && e.message.content.some(c => c?.type === 'text')));
 const isToolResult = (e) => e.type === 'user' && Array.isArray(e.message?.content) && e.message.content.some(c => c?.type === 'tool_result');
+const promptText = (e) => typeof e.message.content === 'string' ? e.message.content : texts(e).join('\n');
 
 // post:這次工具呼叫所在那則助手訊息的文字(同一個 message.id 會被拆成多行紀錄)
 export function textBeforeTool(entries, toolUseId) {
@@ -73,16 +81,28 @@ export function finalReply(entries) {
   }
   return out.join('\n');
 }
+// 這一輪的使用者輸入(主對話最後一個)
+export function lastPrompt(entries) {
+  for (let i = entries.length - 1; i >= 0; i--) if (isPrompt(entries[i])) return entries[i];
+  return null;
+}
+// 使用者這一輪明確要英文成品(翻譯、英文信、英文訊息)→ 不檢查
+export const wantsEnglish = (t) => /英文|英語|English|翻譯成|翻成|translate|in english/i.test(t ?? '');
 
-// ── 提醒過的不重複提醒 ──
+// ── 提醒過的不重複提醒(記在使用者自己的目錄,0700;先寫暫存檔再 rename,不跟著連結寫)──
 function seen(session, id) {
   if (!session || !id) return false;
-  const dir = join(tmpdir(), 'zh-reply-guard');
+  const dir = join(homedir(), '.cache', 'zh-reply-guard');
   const f = join(dir, String(session).replace(/[^\w-]/g, '_'));
   let list = [];
   try { list = readFileSync(f, 'utf8').split('\n').filter(Boolean); } catch { /* 第一次 */ }
   if (list.includes(id)) return true;
-  try { mkdirSync(dir, { recursive: true }); writeFileSync(f, [...list.slice(-50), id].join('\n') + '\n'); } catch { /* 寫不了就照樣提醒 */ }
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${f}.${process.pid}.tmp`;
+    writeFileSync(tmp, [...list.slice(-50), id].join('\n') + '\n', { mode: 0o600, flag: 'wx' });
+    renameSync(tmp, f);
+  } catch { /* 寫不了就照樣提醒 */ }
   return false;
 }
 
@@ -105,20 +125,24 @@ function main() {
   if (mode === 'compact') {
     emit({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `對話剛被摘要。摘要是英文,但${RULE}接下來第一句就用繁體中文。` } });
   }
+  if (mode === 'stop' && input.stop_hook_active) process.exit(0);
+  if (input.agent_id) process.exit(0);   // subagent 的工具呼叫:文字不直接給使用者看
 
   const path = input.transcript_path;
-  if (mode === 'stop' && input.stop_hook_active) process.exit(0);
-  // 有些版本在 Stop 直接帶最後一則回覆;沒有才讀紀錄
-  let text = '', id = null;
+  let text = '', id = null, prompt = null;
   try {
-    if (mode === 'stop' && typeof input.last_assistant_message === 'string') text = input.last_assistant_message;
-    else {
-      if (!path || !existsSync(path)) process.exit(0);
-      const entries = tailLines(path);
+    if (!path || !existsSync(path)) {
+      if (mode === 'stop' && typeof input.last_assistant_message === 'string') text = input.last_assistant_message;
+    } else {
+      const entries = withTail(path, (es) => !!lastPrompt(es) && (mode !== 'post' || !!textBeforeTool(es, input.tool_use_id).id));
+      prompt = lastPrompt(entries);
       if (mode === 'post') ({ id, text } = textBeforeTool(entries, input.tool_use_id));
-      else text = finalReply(entries);
+      else text = typeof input.last_assistant_message === 'string' ? input.last_assistant_message : finalReply(entries);
     }
   } catch { process.exit(0); }
+  // 只管互動對話:`claude -p` 與 SDK(entrypoint 不是 cli)的輸出常是給程式讀的,不擋
+  if (prompt?.entrypoint && prompt.entrypoint !== 'cli') process.exit(0);
+  if (prompt && wantsEnglish(promptText(prompt))) process.exit(0);
   if (!text || !judge(text).english) process.exit(0);
 
   if (mode === 'post') {

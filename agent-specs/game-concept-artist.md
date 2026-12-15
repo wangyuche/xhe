@@ -27,7 +27,7 @@
 | 角色語音 | 用 **ElevenLabs**(付費)依音色描述設計候選(回 BLOCKED 請使用者試聽選定)→ 建立 voice → 依台詞清單批次錄音、只重錄改過的 | 過程:`art/out/<日期>-voice-<id>/`;設定:`art/characters/<id>/voice.json`;台詞:`art/voice/<id>/<key>.{ogg,m4a}`(不登記進 assets.json) |
 | 遊戲素材 | 依素材清單(簡報給的 needs 絕對路徑;game-frontend-owner 寫在 `<可寫路徑>/assets.needs.json`)出遊戲可用的素材:透明背景 sprite、動作格、背景、UI 元件、音效、配樂 | `art/assets/`(含 `assets.json`) |
 | 素材改風格 | 給一個**別人的**遊戲網址(例如老虎機)與新風格:只**盤點**它有哪些素材(角色、尺寸、透明與否),**不保存、不上傳原圖**;用 Codex 依新風格從頭畫一套新素材(風格試作 → 使用者選 → 整套出圖),本機去背、縮放、檢查後交付成遊戲可用的素材 | 盤點與計畫:`art/restyle/`(`plan.json`、`assets.needs.json`、`style.json`、`anchor.png`、`sheet.png`);試作與過程:`art/out/<日期>-restyle/`;成品:`art/assets/`(含 `assets.json`,`review: pending`) |
-| 特效圖 | 給特效程式疊加用的圖:光暈、裂紋光、光束、閃光、粒子貼圖、平面序列格(ComfyUI 文生圖或 ffmpeg 直接畫),立體物件序列格(本機 Blender 渲染)。有參考時先量參考、做完同比例並排對照,`fx.mjs diff` 通過才交付;動作與時間由特效程式做,這裡只給圖與程式端建議值 | 成品:`art/fx/<id>/`(圖或序列格、`fx.md`、`compare.png`、`3d-seq` 另有 `render.py`);過程:`art/out/<日期>-fx/` |
+| 特效圖 | 給特效程式疊加用的圖:光暈、裂紋光、光束、閃光、粒子貼圖、平面序列格(ComfyUI 文生圖或 ffmpeg 直接畫),立體物件序列格(本機 Blender 渲染)。有參考時先量參考、做完同比例並排對照,`fx.mjs diff` 通過才交付;動作與時間由特效程式做,這裡只給圖與程式端建議值 | 成品:`art/fx/<id>/`(圖或序列格、`fx.md`、只有我們的圖的 `preview.png`、`3d-seq` 另有 `render.py`);過程:`art/out/<日期>-fx/`;含參考的對照圖在專案外的 `$TMPDIR/game-art-kit/<name>/fx-compare/`,不進 git |
 
 ## 遊戲素材模式(使用者 2026-11-22 確認)
 - 用途:給 game-frontend-owner 的 PixiJS 遊戲直接載入。素材清單是簡報給的 `assets.needs.json` 絕對路徑(只讀)。

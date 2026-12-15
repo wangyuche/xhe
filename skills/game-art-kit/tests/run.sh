@@ -1358,6 +1358,9 @@ w("alpha.png", glow(200, 200, 100, 100, 20, [255, 128, 0], { alpha: true }));
 w("black.png", glow(100, 100, 0, 0, 0, [0, 0, 0]));
 w("base.png", glow(300, 300, 0, 0, 0, [60, 60, 60], { base: 60 }));
 w("shot.png", glow(300, 300, 200, 150, 30, [128, 255, 192], { base: 60 }));
+// 同一張畫面在格子很遠的地方(右下角)另有一塊變亮(例如得分數字):只量格位四周時不能算進來
+{ const im = glow(600, 600, 150, 150, 30, [128, 255, 192], { base: 60 }); for (let y = 520; y < 600; y++) for (let x = 520; x < 600; x++) im.data.set([255, 255, 255, 255], (y * 600 + x) * 4); w("far.png", im); }
+w("farbase.png", glow(600, 600, 0, 0, 0, [60, 60, 60], { base: 60 }));
 '
 o="$(FX measure "$W/fx/ref.png" --cell 100,100,100,100)" && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.mode==="add"&&d.center[0]===0.5&&d.center[1]===0.5&&d.r90>0.4&&d.r90<0.7&&d.core.startsWith("#")?0:1)' \
   && ok "fx.mjs measure:黑底光暈的重心在格子中心、r90 以格寬為單位" || bad "fx measure" "$o"
@@ -1369,6 +1372,10 @@ o="$(FX diff "$W/fx/ref.png" "$W/fx/big.png" --ref-cell 100,100,100,100 --ours-c
   && ok "fx.mjs diff:光暈太大、顏色偏白 → 結束碼 1,列出 r90 / core / body" || bad "fx diff 異" "rc=$rc $o"
 o="$(FX measure "$W/fx/shot.png" --base "$W/fx/base.png" --cell 100,100,100,100)" && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(Math.abs(d.center[0]-1)<0.02&&Math.abs(d.center[1]-0.5)<0.02?0:1)' \
   && ok "fx.mjs measure --base:扣掉特效前的畫面,只量特效(重心在格子右緣)" || bad "fx base" "$o"
+o="$(FX diff "$W/fx/far.png" "$W/fx/shot.png" --ref-cell 100,100,100,100 --ours-cell 150,100,100,100 --ref-base "$W/fx/farbase.png" --ours-base "$W/fx/base.png")"; [ $? -eq 0 ] \
+  && ok "fx.mjs diff --base:只量格位四周,畫面遠處的變化不算進來" || bad "fx roi" "$o"
+o="$(FX diff "$W/fx/alpha.png" "$W/fx/ref.png" --ref-cell 50,50,100,100 --ours-cell 100,100,100,100)"; echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.ref.mode==="alpha"&&d.ours.mode==="add"&&d.ref.file==="alpha.png"?0:1)' \
+  && ok "fx.mjs diff:兩邊各自判斷模式(透明參考對黑底成品),輸出只記檔名" || bad "fx 模式" "$o"
 o="$(FX measure "$W/fx/black.png" 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '"empty":true' && ok "fx.mjs measure:全黑 → empty、結束碼 1" || bad "fx empty" "$o"
 o="$(FX crop "$W/fx/ref.png" --cell 100,100,100,100 --pad 2 --size 128 --out "$W/fx/c.png")" && [ "$(C pngsize "$W/fx/c.png")" = '{"width":128,"height":128}' ] \
   && FX diff "$W/fx/ref.png" "$W/fx/c.png" --ref-cell 100,100,100,100 --ours-cell 51.2,51.2,25.6,25.6 > /dev/null \

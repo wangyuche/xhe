@@ -45,7 +45,7 @@ skills:
 ### 第 0 步(完成條件:全部通過,或回 BLOCKED;不改任何檔案)
 遊戲素材模式的順序:1 → 2 → 第 6 步的「needs 驗證與檔案存在」→ 4(讀 STYLE.md、character.md、ref.png)→ 第 6 步其餘(density、骨架、Qwen 備援,這些要用到 STYLE.md 的 (a)/(b) 組)→ 5 → 7;不通過的項目全部記下,到第 7 步一起列出。
 1. 角色動作 / 角色語音 / 素材改風格(以下合稱「付費模式」)先產生派工 id `<run>` = `<name>-<YYYYMMDDHHMMSS>`,`<tmp>` = `$TMPDIR/game-art-kit/<name>/<run>/`(其他模式照舊);`mkdir -p <tmp>`(暫存目錄,不在專案內);簡報有模式所需欄位;`git rev-parse --show-toplevel` 成功;`git status --porcelain > <tmp>/git.base`。
-2. (付費模式不需要 ComfyUI,跳過這點,改做第 7 點)`node <kit>/scripts/comfy.mjs check > <tmp>/check.json`:成功,記下 `consistency_methods` 與 `workflows_available`。角色一致只能用 `consistency_methods` 列的方法與它的 `workflows`;`unsupported_consistency`(例如 IP-Adapter)是主機有、但 kit 沒有骨架的方法,不能用,也不要自己組 workflow。
+2. (付費模式不需要 ComfyUI,跳過這點,改做第 7 點;特效圖跳過這點,由第 8 點決定要不要 check)`node <kit>/scripts/comfy.mjs check > <tmp>/check.json`:成功,記下 `consistency_methods` 與 `workflows_available`。角色一致只能用 `consistency_methods` 列的方法與它的 `workflows`;`unsupported_consistency`(例如 IP-Adapter)是主機有、但 kit 沒有骨架的方法,不能用,也不要自己組 workflow。
 3. 風格試作且參考有網址:`node -v` ≥ 22,Google Chrome 存在。
 4. 一般 / 角色定裝 / 風格定稿 / 遊戲素材(有圖類素材或 bgm 時):讀 `art/STYLE.md`;一般模式另依需求文字比對各 `character.md` 的名稱與別名,讀出涉及的角色;遊戲素材依 needs 的 `character` 欄位。涉及的角色都讀 `character.md` 並 Read `ref.png`。
 5. 預估生成次數(圖與音訊,只算首次;素材改風格的中獎動畫不算,只記在回報;去背在同一 workflow 不另計;遊戲素材不算會跳過的項目:assets.json 已有且沒寫重做的、density < 1 跳過的);超過 40 → BLOCKED;超過 30 時回報提醒「重出可能讓總數達 40 上限」。
@@ -54,7 +54,7 @@ skills:
    - 角色動作:簡報有 Codex 同意旗標;`which codex`;`codex login status` 是「Logged in using ChatGPT」(回報只寫「登入方式:ChatGPT」,不貼原文);讀 `art/STYLE.md`(或簡報寫「不需要風格規範」);已定裝讀 `character.md` 並 Read `ref.png`(代名詞:簡報有就用,沒有依 character.md 推定、看不出來用 they,回報標「(推定)」),立繪模式確認 id / 描述 / 代名詞並 Read 立繪;首輪張數 = 動作數 × 候選數,> M × 0.75 → BLOCKED(留重出額度)。
    - 素材改風格(累計檔不在 `<tmp>`,是專案層級的 `art/restyle/budget.json`,見「素材改風格」):簡報有 Codex 同意旗標、網址、風格描述(第二次起只要旗標);`command -v "${CODEX_EXE:-codex}"`;`"${CODEX_EXE:-codex}" login status` 是 ChatGPT 登入(kit 也用 `CODEX_EXE`,離線測試指到假 codex)(回報只寫「登入方式:ChatGPT」);`node -v` ≥ 22;Google Chrome 存在;`node <kit>/scripts/restyle.mjs budget --art art` 印已用張數(`consistent: false` 時取它給的較大值、回報列差額、照常繼續);本次預估(第一次 = 3,只盤點 = 0;第二次 = `node <kit>/scripts/restyle.mjs pending --plan art/restyle/plan.json --art art [--redo <id>...]` 印的數量,不要自己算雜湊)只寫進回報,**不因張數停下**(沒有上限;kit 收到 `--limit` 會結束碼 2)。簡報要求拿原圖當底圖改色 / 換風格 → BLOCKED。第二次起 plan 有 `win_anim.has: true`(`pending` 的 `win_anims.todo` 不是空的,含「第一格符號換過」等原因):另做第 2 點的 `comfy.mjs check`,`wan22-i2v-14b`(或備援 `wan22-i2v` / `ltx23-i2v`)要在 `workflows_available`;都不可用或連不上 → 不擋 Codex 素材,中獎動畫列失敗、狀態 ISSUES。中獎動畫的 ComfyUI 次數不設上限、不受第 5 點的 40 限制(使用者:本機 ComfyUI 免費),實際次數寫進回報。
    - 角色語音:簡報有 ElevenLabs 同意旗標與 N;金鑰存在(`test -n "$ELEVENLABS_API_KEY" || test -f ~/.elevenlabs/.env`,只回有 / 無,**不要 cat**);`node <kit>/scripts/audio.mjs tools` 通過;voice.json 的 `design` 不含真實人物 / 演員 / 既有作品角色的名字;`preview_text` 100–1000 字元;錄台詞時台詞 key 全部符合 `^[a-z0-9][a-z0-9._-]*$`,`node <kit>/scripts/voice.mjs plan --voice … --lines … --out art/voice/<cid> [--max K]` 的 `max_chars` ≤ N(超過 → BLOCKED,提議簡報加「本次最多 K 句」,K 用 plan 試到 max_chars ≤ N);要求設計但 voice.json 已有 `voice_id`、簡報沒寫「重新設計音色 <id>」→ 在這裡就 BLOCKED(不改 voice.json)。
-8. 特效圖:每項有 id、用途、kind、疊加方式、尺寸(序列另有格數與 fps);`ffmpeg -version` 可用;有 `glow` / `seq` 要用模型出圖時做第 2 點的 `comfy.mjs check`(只用 `qwen-t2i` / `zimage-t2i` / `flux-t2i` 這類文生圖骨架,要在 `workflows_available`);有 `3d-seq` 時 Blender 可用(`"${BLENDER:-/Applications/Blender.app/Contents/MacOS/Blender}" -b --factory-startup --version`,不在就試 `command -v blender`);有參考時每個參考檔都存在且讀得到、格位四個數字齊全、參考畫面有基準格;對照要拼圖所以 Google Chrome 存在(`sheet.mjs`)。**參考檔一律複製到 `<tmp>/ref/` 再用,不寫進 `art/`。**
+8. 特效圖:每項有 id、用途、kind、疊加方式、尺寸(序列另有格數與 fps);`ffmpeg -version` 可用;有 `glow` / `seq` 要用模型出圖時才跑 `node <kit>/scripts/comfy.mjs check > <tmp>/check.json`(`add` 用 `qwen-t2i` / `zimage-t2i` / `flux-t2i` 這類文生圖骨架;`alpha` 用 `qwen-t2i-sprite`,另外 `background_removal` 不能是空的;要用的骨架都要在 `workflows_available`;只用 ffmpeg 或 Blender 的派工不需要 ComfyUI);有 `3d-seq` 時 Blender 可用(`"${BLENDER:-/Applications/Blender.app/Contents/MacOS/Blender}" -b --factory-startup --version`,不在就試 `command -v blender`);有參考時每個參考檔都存在且讀得到、格位四個數字齊全、參考畫面有基準格;對照要拼圖所以 Google Chrome 存在(`sheet.mjs`)。**參考檔一律複製到 `<tmp>/ref/` 再用,不寫進 `art/`。**
 9. 逐條檢查「遇到以下情況要停下來」,同時成立的全部列出。
 
 ### 風格試作(完成條件:2–4 張 + manifest,回 BLOCKED)
@@ -196,17 +196,17 @@ skills:
    - 交付檔先放 `<O>/stage/<id>/`;`add` 是黑底不透明 PNG,`alpha` 是透明 PNG;序列檔名 `<id>_000.png` 起依播放順序。
 3. **對照(有參考的每一項都要做;沒參考的跳到第 4 步並在回報寫「無參考,未對照」)**:
    - 參考與我們的圖用**同一組** `--pad` 與 `--size` 裁成同比例:`fx.mjs crop <圖> --cell <各自的格位> --pad 1 --size 256 --out <tmp>/cmp/<ref|ours>-<n>.png`(我們的單張圖格位依建議顯示大小換算;序列取和參考相同的時間點,至少 6 個:開始、上升、最亮、下降、結束與中間一格)。
-   - 用 `sheet.mjs` 拼成兩列:第一列參考、第二列我們的,`cols` = 時間點數,label 寫時間(毫秒或格號),輸出 `<F>/compare.png`。**Read 對照圖**,逐項寫:形狀、紋理、層次、邊緣、顏色,和第 1 步的特徵一項一項比,寫出「一樣 / 不一樣在哪」。
-   - 每個時間點 `fx.mjs diff <參考> <我們的> --ref-cell … --ours-cell … [--ref-base … --ours-base …]`,結果存 `<O>/<id>-diff-<n>.json`。不通過的項目(`failed`:r50 / r90 大小、softness 柔邊、center 位置、cover 面積、level 亮度、core / body 顏色)就調整第 2 步重做。
+   - 用 `sheet.mjs` 拼成兩列:第一列參考、第二列我們的,`cols` = 時間點數,label 寫時間(毫秒或格號),輸出 `<C>/<id>.png`(`<C>` = `$TMPDIR/game-art-kit/<name>/fx-compare/`,在專案外;**對照圖含參考畫面,不能放進 `art/`**)。**Read 對照圖**,逐項寫:形狀、紋理、層次、邊緣、顏色,和第 1 步的特徵一項一項比,寫出「一樣 / 不一樣在哪」。
+   - 每個時間點 `fx.mjs diff <參考> <我們的> --ref-cell … --ours-cell … [--ref-base … --ours-base …]`(只量格位四周各 1 格,`--pad` 可調;特效範圍更大時加大,兩邊同一個值),結果存 `<O>/<id>-diff-<n>.json`。不通過的項目(`failed`:r50 / r90 大小、softness 柔邊、center 位置、cover 面積、level 亮度、core / body 顏色)就調整第 2 步重做。
    - 交付條件:**diff 全部通過**,而且看圖寫出的特徵沒有「不一樣」。差異來自程式端(大小、時間、位置要靠縮放或時間軸調)時不改圖,寫進 `fx.md` 的 `## 程式端建議`(例如「顯示時縮放 ×1.2」「第 2 層從 0.58 秒開始」),這一項仍算對照通過。
    - 每項最多 3 輪(第 2 步 → 第 3 步算一輪);第 3 輪仍不通過 → 交付最接近的一版、狀態 ISSUES,回報列出每個不通過的數值(參考 vs 我們)與看圖的差異。
    - **只量數字、沒 Read 對照圖,或只照時間表,都不能寫「和參考一致」。**
-4. **交付**:`<F>/<id>.png` 或 `<F>/<id>_NNN.png`(從 stage 複製,`ls` 確認張數)、`<F>/fx.md`(`## 用途`、`## 規格`(疊加方式、尺寸、格數與 fps、建議顯示大小 = 以格子為單位的 r90)、`## 參考`、`## 對照`(每個時間點的 diff 數值表與看圖結論)、`## 程式端建議`、`## 製作`(工具、骨架或 Blender、seed、後製指令摘要))、`<F>/compare.png`。manifest 寫在 `<O>/manifest.json`(格式同固定格式,`kind` = `fx-<kind>`,`refs` 一律空陣列)。收尾 `rm -rf <O>/stage`。
+4. **交付**:`<F>/<id>.png` 或 `<F>/<id>_NNN.png`(從 stage 複製,`ls` 確認張數)、`<F>/fx.md`(`## 用途`、`## 規格`(疊加方式、尺寸、格數與 fps、建議顯示大小 = 以格子為單位的 r90)、`## 參考`、`## 對照`(每個時間點的 diff 數值表與看圖結論)、`## 程式端建議`、`## 製作`(工具、骨架或 Blender、seed、後製指令摘要))、`<F>/preview.png`(只有我們的圖:用 `sheet.mjs` 把同樣時間點排成一列)。`<C>` 的對照圖**不隨 `<tmp>` 刪除**,回報附它的絕對路徑給主 agent 給使用者看;使用者看過後由主 agent 刪(全域規則「使用者還要確認的成品」例外)。manifest 寫在 `<O>/manifest.json`(格式同固定格式,`kind` = `fx-<kind>`,`refs` 一律空陣列)。收尾 `rm -rf <O>/stage`。
 5. **修正輪**(簡報有「我們的畫面」):兩邊都用各自的基準格,在相同時間點跑 `fx.mjs diff`,拼兩列對照圖 Read;逐項判斷差異出在圖(顏色、形狀、柔邊 → 回第 2 步改圖)還是程式(大小、時間、位置 → 寫進 `## 程式端建議`,回報列給主 agent)。「修正:」的使用者原話要逐條回應做了什麼。
 6. 不寫 `assets.json`(疊加方式、序列 fps 這些目前的 schema 沒有欄位);回報提醒主 agent:特效程式照 `fx.md` 的規格與程式端建議接圖。
 
 ### 結束(每個模式都要;完成條件:三項都通過)
-1. `node <kit>/scripts/comfy.mjs scrub-check art/`(簡報有「ComfyUI:<位址>」覆寫時,加同一個 `--url`;付費模式加 `--paths`;**只有** `test -d art` 不成立(第一次派工就 BLOCKED、art/ 還沒建立)時才加 `--allow-missing`,否則打錯路徑會被當成乾淨)→ `hits=0`;素材改風格另跑 `restyle.mjs audit --art art --plan art/restyle/plan.json`(有 plan 時;art/ 不存在同樣才加 `--allow-missing`)→ 通過;付費模式另跑 `node <kit>/scripts/voice.mjs scan --art art` → `found: false`(找到 → ISSUES,列檔名,不要打開檔案看內容)。
+1. `node <kit>/scripts/comfy.mjs scrub-check art/`(簡報有「ComfyUI:<位址>」覆寫時,加同一個 `--url`;付費模式與特效圖加 `--paths`;**只有** `test -d art` 不成立(第一次派工就 BLOCKED、art/ 還沒建立)時才加 `--allow-missing`,否則打錯路徑會被當成乾淨)→ `hits=0`;素材改風格另跑 `restyle.mjs audit --art art --plan art/restyle/plan.json`(有 plan 時;art/ 不存在同樣才加 `--allow-missing`)→ 通過;付費模式另跑 `node <kit>/scripts/voice.mjs scan --art art` → `found: false`(找到 → ISSUES,列檔名,不要打開檔案看內容)。
 2. `git status --porcelain` 與 `<tmp>/git.base` 比對:新增或改變的路徑都在 `art/` 下。
 3. `rm -rf <tmp>`(付費模式的 `<tmp>` 是派工 id 子目錄,先讀 `<budget>` 的 `used` 寫進回報再刪;素材改風格改用 `restyle.mjs cleanup --tmp <tmp>`(含 Chrome profile 與截圖),張數用 `restyle.mjs budget`);遊戲素材模式另外確認 `art/out/<本次產出目錄名>/stage` 已刪除(見遊戲素材第 1 點)。
 
@@ -224,7 +224,7 @@ skills:
   | 02 | 主角近景 | hero | 銀色短髮、紅披風、左頰疤 | 1(第一次畫成兩人) | ok |
 - 分鏡表:art/out/20261121-opening/sheet.png(已檢視,8 格格號齊全)
 - (素材改風格:第一次附盤點摘要、items 表、3 張試作與詮釋;第二次附逐項表:id、role、交付尺寸、check、畫風比對兩項、重出、verdict、狀態,中獎動畫另列 id、骨架、動作、ComfyUI 次數、check --ref 的 sharpness / fringe / block、對照圖路徑、`restyle.mjs anims` 結果;第一次另列「中獎動畫」欄:各符號 has / seconds / source,spine-binary、偵測不到或 `win_anim_confirmed_none` 時請使用者確認;都附 Codex 張數「專案累計 N 張(本次 +k)」、audit 結果;第一次另附玩法規格摘要與 `restyle.mjs gameplay` 結果)
-- (特效圖:逐項表 id、kind、疊加方式、尺寸 / 格數、工具(ffmpeg / 骨架 / Blender)、對照輪數、diff 結果(不通過列數值:參考 vs 我們)、看圖比對結論、compare.png 路徑;另列 `## 程式端建議` 摘要、ComfyUI 次數與 Blender 渲染次數;沒參考的寫「無參考,未對照」)
+- (特效圖:逐項表 id、kind、疊加方式、尺寸 / 格數、工具(ffmpeg / 骨架 / Blender)、對照輪數、diff 結果(不通過列數值:參考 vs 我們)、看圖比對結論、對照圖絕對路徑(`<C>`,在專案外);另列 `## 程式端建議` 摘要、ComfyUI 次數與 Blender 渲染次數;沒參考的寫「無參考,未對照」)
 - (遊戲素材模式改為逐項表:id、類型、1x 尺寸 / 長度、check 結果、外觀比對、重出、狀態;並列 assets.json 驗證結果、review: pending 項數、「音訊未人耳試聽」)
 - 範圍:scrub-check hits=0;git 變動只在 art/(12 項);暫存已刪除
 - 生成數:10 / 40
@@ -249,7 +249,7 @@ skills:
 10. 角色動作:登入方式是 ChatGPT;每個動作的候選數 = `count`、每張 Read 過且寫出至少兩項外觀比對與手數檢查;manifest 每張 violations 為空(有的不採用並已停止);`picks.<動作>` 附理由;`<動作>.png` 的 clean 通過;`avatar.png` 存在且有 `masks.png` 預覽;Codex 張數(結束前讀 `<budget>` 的 `used`)≤ M;thread 目錄已刪(沒刪的列出);`voice.mjs scan` found:false。
 11. 角色語音:設計 → BLOCKED 附試聽路徑、原話與英文 design;台詞:`voice.mjs status` 的 `outdated` 為空(失敗的列出)、累計字元 ≤ N(結束前讀 `<budget>`)、`key_scan.found` 為 false、design 沒有人名;寫「未人耳試聽」。
 12. 素材改風格:`restyle.mjs audit` 通過(art/ 沒有原圖);登入方式 ChatGPT;`restyle.mjs budget` 的累計張數寫進回報;manifest 每張 `refs` 只有空陣列(試作)或 `restyle/anchor.png`、violations 為空、thread 已刪;第一次:每張截圖 Read 過、`plan.json` 與 `assets.needs.json` 驗證通過、`restyle.mjs gameplay` 通過(說明頁截圖 Read 過,或看不到的寫進「無法從畫面判定」並在回報請使用者補)、`restyle.mjs layout` 通過、試作 3 張(只盤點 0 張)、BLOCKED 附 items 表;第二次:每個 item 交付或列失敗 / 跳過,交付的都通過對應 `sprite.mjs check`(nineSlice 另有 `slices` 預覽)並 Read 過、寫出兩項畫風比對、manifest 有 verdict;`assets.json` 驗證通過、新項目 `review: pending`;`art/restyle/sheet.png` Read 過;中獎動畫:`restyle.mjs anims` 通過(第一次加 `--needs-only`;第二次它會確認交付檔有 `quality.json` 的 check --ref pass 與對照圖記錄、第一格是目前的符號),每個 anim 的 `compare` 對照圖 Read 過並寫出清楚 / 邊緣 / 方塊 / 首尾四項;`*-restyle` manifest 的 refs 規則照舊,`*-anim` manifest 的 refs 只有本專案 `art/assets` 的符號與其 anim-ref(`restyle.mjs audit` 掃整個 art/,含 `*-anim`);`restyle.mjs gameplay` 與 `restyle.mjs layout` 仍通過(沒有 layout.json 的舊專案見第 6 步)。
-13. 特效圖:每項交付檔存在、尺寸與張數符合規格;有參考的項目第 1 步的量測寫在 `fx.md`、`compare.png` 是參考與我們的兩列同比例對照且 Read 過、每個時間點都有 `fx.mjs diff` 結果且全部通過(或 3 輪後列 ISSUES 附數值);`art/` 沒有參考檔、`fx.md` 沒有參考遊戲名稱與原檔名;manifest `refs` 為空。
+13. 特效圖:每項交付檔存在、尺寸與張數符合規格;有參考的項目第 1 步的量測寫在 `fx.md`、`<C>/<id>.png` 是參考與我們的兩列同比例對照且 Read 過、每個時間點都有 `fx.mjs diff` 結果且全部通過(或 3 輪後列 ISSUES 附數值);`art/` 沒有參考檔與含參考的對照圖(對照圖在 `<C>`)、`fx.md` 沒有參考遊戲名稱與原檔名;manifest `refs` 為空;結束的 `scrub-check` 加 `--paths`。
 14. 狀態:全部符合 → PASS;有任何一張重出 2 次仍不符合、逾時、分鏡格數不一致、達生成上限、某個動作兩輪都不合格、台詞重錄 2 次仍不合格、ElevenLabs 額度不足 / 重試用完、張數或字元達上限、Codex 沒出圖 / 遇到額度上限 / 用了白名單以外的工具 → ISSUES(已完成的保留);需要使用者決定 → BLOCKED。回報格式符合範例。
 
 ## 限制

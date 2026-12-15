@@ -9,6 +9,7 @@ ok()  { echo "PASS  $1"; PASS=$((PASS + 1)); }
 bad() { echo "FAIL  $1"; [ -n "${2:-}" ] && echo "$2" | sed 's/^/      /' | tail -10; FAIL=$((FAIL + 1)); }
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR"
+export HOME="$W/userhome"; mkdir -p "$HOME"   # 去重記錄寫在 ~/.cache,不碰使用者的家目錄
 Z() { node "$H/zh-reply.mjs" "$@"; }
 
 # 1. 判斷
@@ -22,7 +23,7 @@ j() { Z test "$1" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0
 T="$W/t.jsonl"
 line() { node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1])))' "$1" >> "$T"; }
 : > "$T"
-line '{"type":"user","message":{"role":"user","content":"幫我做碎裂特效"}}'
+line '{"type":"user","entrypoint":"cli","message":{"role":"user","content":"幫我做碎裂特效"}}'
 line '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"Now launch the symbol-generation batch in the background while I write the code."}]}}'
 line '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{}}]}}'
 line '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"}]}}'
@@ -54,6 +55,18 @@ line '{"type":"user","message":{"content":"開始"}}'
 line '{"type":"assistant","isSidechain":true,"message":{"id":"x","content":[{"type":"text","text":"This is a subagent final report written fully in English words."}]}}'
 T="$T2"
 o="$(J "{\"transcript_path\":\"$W/side.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:subagent 的文字不檢查" || bad "stop sidechain" "$o"
+o="$(J "{\"transcript_path\":\"$T\",\"session_id\":\"s-c\",\"tool_use_id\":\"tu1\",\"agent_id\":\"a1\"}" | Z post)"; [ -z "$o" ] && ok "post:subagent(agent_id)的工具呼叫不檢查" || bad "post agent_id" "$o"
+[ -d "$HOME/.cache/zh-reply-guard" ] && [ "$(node -e 'console.log((require("fs").statSync(process.argv[1]).mode & 0o777).toString(8))' "$HOME/.cache/zh-reply-guard")" = 700 ] && ok "去重記錄在 ~/.cache/zh-reply-guard(0700)" || bad "去重位置"
+# 使用者要英文成品、非互動(claude -p / SDK)→ 不擋
+: > "$W/en.jsonl"; T3="$T"; T="$W/en.jsonl"
+line '{"type":"user","entrypoint":"cli","message":{"content":"把這段翻成英文給我"}}'
+line '{"type":"assistant","message":{"id":"e1","content":[{"type":"text","text":"Thank you for your patience. The new release is now available for everyone."}]}}'
+: > "$W/sdk.jsonl"; T="$W/sdk.jsonl"
+line '{"type":"user","entrypoint":"sdk-cli","message":{"content":"列出檔案"}}'
+line '{"type":"assistant","message":{"id":"k1","content":[{"type":"text","text":"Here are the files in the project directory with their sizes listed below."}]}}'
+T="$T3"
+o="$(J "{\"transcript_path\":\"$W/en.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:使用者這一輪要英文成品 → 不擋" || bad "stop 要英文" "$o"
+o="$(J "{\"transcript_path\":\"$W/sdk.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:claude -p / SDK(entrypoint 不是 cli)→ 不擋" || bad "stop sdk" "$o"
 o="$(J "{\"transcript_path\":\"$W/none.jsonl\"}" | Z stop)"; rc=$?; [ $rc -eq 0 ] && [ -z "$o" ] && ok "stop:讀不到紀錄 → 放行" || bad "stop 讀不到" "rc=$rc $o"
 o="$(echo 'not json' | Z stop)"; rc=$?; [ $rc -eq 0 ] && [ -z "$o" ] && ok "輸入不是 JSON → 放行" || bad "壞輸入" "rc=$rc $o"
 
@@ -70,13 +83,15 @@ o="$(node "$H/settings.mjs" "$C")" && node -e '
 const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 const c=(e)=>s.hooks[e].flatMap(g=>g.hooks.map(h=>h.command));
 const ok=s.theme==="dark"&&c("Stop").includes("echo mine")&&c("Stop").some(x=>x.endsWith("zh-reply.mjs\" stop"))&&c("PostToolUse").length===1&&s.hooks.SessionStart[0].matcher==="compact";
-process.exit(ok?0:1)' "$C/settings.json" && [ "$(stat -f %Lp "$C/settings.json" 2>/dev/null || stat -c %a "$C/settings.json")" = 600 ] \
+process.exit(ok?0:1)' "$C/settings.json" && [ "$(node -e 'console.log((require("fs").statSync(process.argv[1]).mode & 0o777).toString(8))' "$C/settings.json")" = 600 ] \
   && ok "settings:補上 3 個 hook,保留原本設定、自己的 Stop hook 與檔案權限" || bad "settings 寫入" "$o"
 cp "$C/settings.json" "$W/before.json"; o="$(node "$H/settings.mjs" "$C")" && cmp -s "$C/settings.json" "$W/before.json" && echo "$o" | grep -q '已設定 3' && ok "settings:再跑一次不重複加" || bad "settings 冪等" "$o"
 echo '{ broken' > "$W/bad.json"; mkdir -p "$W/c2"; cp "$W/bad.json" "$W/c2/settings.json"
 o="$(node "$H/settings.mjs" "$W/c2" 2>&1)"; [ $? -eq 1 ] && cmp -s "$W/c2/settings.json" "$W/bad.json" && ok "settings:不是合法 JSON → 不動、結束碼 1" || bad "settings 壞檔" "$o"
 mkdir -p "$W/c3" && echo '{"a":1}' > "$W/real.json" && ln -s "$W/real.json" "$W/c3/settings.json" && node "$H/settings.mjs" "$W/c3" > /dev/null && [ -L "$W/c3/settings.json" ] && grep -q zh-reply "$W/real.json" \
   && ok "settings:settings.json 是連結 → 改它指到的檔、連結保留" || bad "settings 連結"
+mkdir -p "$W/c4" && ln -s "$W/gone.json" "$W/c4/settings.json" && o="$(node "$H/settings.mjs" "$W/c4" 2>&1)"; rc=$?
+[ $rc -eq 1 ] && [ -L "$W/c4/settings.json" ] && [ ! -e "$W/gone.json" ] && ok "settings:斷掉的連結 → 不動、結束碼 1" || bad "settings 斷連結" "rc=$rc $o"
 
 # 6. link-all.sh
 L="$W/home"; mkdir -p "$L"

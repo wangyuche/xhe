@@ -9,7 +9,7 @@
 #               global/hooks/*.mjs → ~/.claude/hooks/<名稱>.mjs(settings.mjs 除外),
 #               並在 ~/.claude/settings.json 補上缺少的 hooks(global/hooks/settings.mjs,不改其他設定)
 #   --check    只檢查、不修改;有任何缺少、指錯或斷掉的連結時結束碼 1
-#   --prune    另外刪除 ~/.claude/agents、~/.claude/skills 與 ~/.claude/CLAUDE.md 中「指向這個 repo 但目標已不存在」的斷掉連結,
+#   --prune    另外刪除 ~/.claude/agents、~/.claude/skills、~/.claude/hooks 與 ~/.claude/CLAUDE.md 中「指向這個 repo 但目標已不存在」的斷掉連結,
 #              刪掉後重新建立正確的連結
 #              (指向別處的連結與實體檔案一律不動)
 #

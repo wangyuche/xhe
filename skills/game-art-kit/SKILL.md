@@ -36,12 +36,12 @@ node <kit>/scripts/comfy.mjs scrub-check <目錄> [--paths] [--allow-missing]   
 node <kit>/scripts/sheet.mjs <spec.json> <輸出.png>    # 拼分鏡表 / 標註表(格式見檔頭)
 node <kit>/scripts/fx.mjs crop <png> --cell x,y,w,h --out <png> [--pad 1] [--size 256] [--bg 000000]
 #   特效圖對照用:以符號格為中心、四周各加 pad 格裁切並縮成 size×size;參考和我們的圖用同一組 pad / size,比例才一樣(再用 sheet.mjs 拼兩列)
-node <kit>/scripts/fx.mjs measure <png> [--cell x,y,w,h] [--base <特效出現前那一格>] [--mode add|alpha]
+node <kit>/scripts/fx.mjs measure <png> [--cell x,y,w,h] [--pad 1] [--base <特效出現前那一格>] [--mode add|alpha]
 #   量特效:center(重心,格子中心 = 0.5,0.5)、r50 / r90(累積 50% / 90% 亮度的半徑,以格子邊長為 1)、softness(r50 ÷ r90,越小外圍拖越長)、
 #   cover(亮起面積 ÷ 一格)、level / peak(亮度)、core(最亮 10% 的顏色)、body(中間亮度的顏色)。add = 黑底疊加圖(亮度 = RGB 最大值),alpha = 透明圖;
-#   --base 用在錄下來的畫面:扣掉符號與背景只量特效。JPG / AVIF 先用 ffmpeg 轉 PNG。量不到任何亮起像素 → empty、結束碼 1
-node <kit>/scripts/fx.mjs diff <ref.png> <ours.png> [--ref-cell …] [--ours-cell …] [--ref-base …] [--ours-base …] [--tol-size 0.15] [--tol-center 0.05] [--tol-color 40] [--tol-cover 0.25] [--tol-level 0.1]
-#   兩邊各以自己的格子為單位量測再逐項比較(解析度不同也能比);印 {pass, failed:[…], items:{r50,r90,softness,center,cover,level,core,body:{ref,ours,diff,tol,pass}}};有項目不通過 → 結束碼 1
+#   --base 用在錄下來的畫面:扣掉符號與背景只量特效。有 --cell 時只量格位四周各 pad 格(畫面別處的變化不算)。輸出只記檔名。JPG / AVIF 先用 ffmpeg 轉 PNG。量不到任何亮起像素 → empty、結束碼 1
+node <kit>/scripts/fx.mjs diff <ref.png> <ours.png> [--ref-cell …] [--ours-cell …] [--pad 1] [--ref-base …] [--ours-base …] [--mode add|alpha] [--tol-size 0.15] [--tol-center 0.05] [--tol-color 40] [--tol-cover 0.25] [--tol-level 0.1]
+#   兩邊各以自己的格子為單位量測再逐項比較(解析度不同也能比;--mode 沒給時兩邊各自判斷,透明參考對黑底成品也能比);印 {pass, failed:[…], items:{r50,r90,softness,center,cover,level,core,body:{ref,ours,diff,tol,pass}}};有項目不通過 → 結束碼 1
 node <kit>/scripts/sprite.mjs density --width <顯示寬> --height <顯示高> [--frames N] [--density d]   # 單張圖(sprite / ui / 背景)不要給 --frames;給了(含 --frames 1)就當 frames sheet 算(偶數寬高、加 gutter 打包); 整數 1x 尺寸 + 實際 density(單格與 sheet 都 ≤ 2048;frames 另外保證 stack-pixi 加 gutter 打包後 ≤ 2048(輸出 packed)且格寬高為偶數;needs 指定的 density 由 validate.mjs 用同一套打包檢查)
 node <kit>/scripts/sprite.mjs fit <去背後.png>... --out <id>.png --width <1x 寬> --height <1x 高> [--align bottom|center] [--margin 0] [--foot px]
 #   裁透明邊 → 同一動作各格用同一縮放比例 → 角色底部對齊(腳底離下緣 3 px;簡報要求和既有素材對齊時用 --foot,例如 --foot 8,範圍 2 ~ (H − margin) / 2;同一動作的所有格要在同一次 fit 用同一個 --foot)/ 其他置中補到 1x 尺寸;--margin 0(單張 UI / 九宮格)等比放滿,比例差 > 3% 失敗 → 多格拼 sheet(橫向,寬超過 2048 換行);印 columns / rows
