@@ -93,6 +93,17 @@ T="$T3"
 o="$(J "{\"transcript_path\":\"$W/neg.jsonl\",\"session_id\":\"s-n\",\"tool_use_id\":\"tg1\"}" | Z post)"; echo "$o" | grep -q PostToolUse \
   && ok "post:提到英文的那一輪,步驟短句照樣提醒" || bad "post 抱怨" "$o"
 o="$(J '{"last_assistant_message":"Here is the full report in English as requested by the script."}' | Z stop)"; [ -z "$o" ] && ok "stop:找不到紀錄(只有 last_assistant_message)→ 不擋" || bad "stop 無紀錄" "$o"
+# 長時間自動工作:使用者輸入在 4 MB 之外,最後是英文 → 照樣擋;只有助手紀錄帶 sdk 入口 → 不擋
+: > "$W/long.jsonl"; T="$W/long.jsonl"
+line '{"type":"user","entrypoint":"cli","message":{"content":"幫我把特效都做完"}}'
+node -e 'const big="x".repeat(600*1024);for(let i=0;i<9;i++)console.log(JSON.stringify({type:"user",entrypoint:"cli",message:{content:[{type:"tool_result",tool_use_id:"t"+i,content:big}]}}))' >> "$T"
+line '{"type":"assistant","entrypoint":"cli","message":{"id":"l1","content":[{"type":"text","text":"All effects are finished and the preview page has been verified end to end."}]}}'
+: > "$W/sdk2.jsonl"; T="$W/sdk2.jsonl"
+line '{"type":"assistant","entrypoint":"sdk-cli","message":{"id":"k2","content":[{"type":"text","text":"Here are the files in the project directory with their sizes listed below."}]}}'
+T="$T3"
+[ "$(wc -c < "$W/long.jsonl")" -gt 5000000 ] && o="$(J "{\"transcript_path\":\"$W/long.jsonl\"}" | Z stop)" && echo "$o" | grep -q '"decision":"block"' \
+  && ok "stop:使用者輸入在 4 MB 之外 → 往前讀到它,照樣擋英文" || bad "stop 長紀錄" "$o"
+o="$(J "{\"transcript_path\":\"$W/sdk2.jsonl\"}" | Z stop)"; [ -z "$o" ] && ok "stop:助手紀錄的入口是 sdk → 不擋(不必找到使用者輸入)" || bad "stop sdk 助手" "$o"
 for t in "把這段翻成英文給我=english" "幫我寫一封英文信=english" "Translate this into English=english" "把這份說明翻成英文,特別是第二段要精確=english" "為什麼又用英文回我=english" "你還是沒用中文啊=check" "幫我整理參數=check"; do
   q="${t%%=*}"; want="${t##*=}"; got="$(Z want "$q")"
   [ "$got" = "$want" ] && ok "提到英文:「${q}」→ ${want}" || bad "提到英文:${q}" "got=$got"

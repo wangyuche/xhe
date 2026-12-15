@@ -41,7 +41,7 @@ const head = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
 // ── 讀對話紀錄 ──
 // 只讀檔尾(長對話的紀錄可能好幾百 MB);一則訊息被切斷時丟掉那一行
 function tailLines(path, bytes) {
-  const size = statSync(path).size, start = Math.max(0, size - bytes);
+  const size = statSync(path).size, start = Math.max(0, size - Math.min(bytes, size));
   const fd = openSync(path, 'r'), buf = Buffer.alloc(size - start);
   try { readSync(fd, buf, 0, buf.length, start); } finally { closeSync(fd); }
   const lines = buf.toString('utf8').split('\n');
@@ -50,10 +50,11 @@ function tailLines(path, bytes) {
   for (const l of lines) { if (!l.trim()) continue; try { out.push(JSON.parse(l)); } catch { /* 不完整的行 */ } }
   return { entries: out, whole: start === 0 };
 }
-// 先讀 512 KB,要找的東西(這次的工具呼叫、這一輪的使用者輸入)不在裡面才擴大到 4 MB
-function withTail(path, found) {
+// 先讀 512 KB,要找的東西不在裡面才逐步擴大。post 每次工具呼叫都跑,最多 4 MB(工具呼叫一定在檔尾);
+// stop 每輪只跑一次,找不到使用者輸入就一路讀到整個檔(長時間自動工作後,使用者輸入可能在很前面)
+function withTail(path, found, sizes) {
   let last;
-  for (const n of [512 * 1024, 4 * 1024 * 1024]) { last = tailLines(path, n); if (last.whole || found(last.entries)) break; }
+  for (const n of sizes) { last = tailLines(path, n); if (last.whole || found(last.entries)) break; }
   return last.entries;
 }
 const texts = (e) => (Array.isArray(e?.message?.content) ? e.message.content : []).filter(c => c?.type === 'text' && c.text?.trim()).map(c => c.text);
@@ -142,21 +143,25 @@ function main() {
   if (input.agent_id) process.exit(0);   // subagent 的工具呼叫:文字不直接給使用者看
 
   const path = input.transcript_path;
-  let text = '', id = null, prompt = null, asks = [];
+  let text = '', id = null, prompt = null, asks = [], entry = '';
   try {
     if (!path || !existsSync(path)) {
       if (mode === 'stop' && typeof input.last_assistant_message === 'string') text = input.last_assistant_message;
     } else {
-      const entries = withTail(path, (es) => !!lastPrompt(es) && (mode !== 'post' || !!textBeforeTool(es, input.tool_use_id).id));
+      const entries = mode === 'post'
+        ? withTail(path, (es) => !!textBeforeTool(es, input.tool_use_id).id, [512 * 1024, 4 * 1024 * 1024])
+        : withTail(path, (es) => !!lastPrompt(es), [512 * 1024, 4 * 1024 * 1024, 32 * 1024 * 1024, Infinity]);
       prompt = lastPrompt(entries); asks = recentRequests(entries);
+      for (let i = entries.length - 1; i >= 0; i--) if (typeof entries[i].entrypoint === 'string') { entry = entries[i].entrypoint; break; }
       if (mode === 'post') ({ id, text } = textBeforeTool(entries, input.tool_use_id));
       else text = typeof input.last_assistant_message === 'string' ? input.last_assistant_message : finalReply(entries);
     }
   } catch { process.exit(0); }
   // `claude -p` 與 SDK(entrypoint 是 sdk-*)的輸出常是給程式讀的,不擋;其他入口(終端機、桌面 app、編輯器)都檢查
-  if (/^sdk/i.test(prompt?.entrypoint ?? '')) process.exit(0);
-  // Stop 會要求整則重寫,只在確定是一般互動回覆時才擋:找不到使用者訊息、或最近的需求提到英文 → 放行
-  if (mode === 'stop' && (!prompt || asks.some(mentionsEnglish))) process.exit(0);
+  if (/^sdk/i.test(entry)) process.exit(0);   // 入口看最後一筆有 entrypoint 的紀錄(助手訊息也有),不必找到使用者輸入
+  // Stop 會要求整則重寫,只在確定是一般互動回覆時才擋:沒有紀錄可讀(只有 last_assistant_message)、或最近的需求提到英文 → 放行。
+  // 有紀錄但整個檔都找不到使用者輸入(不太可能)時照樣檢查
+  if (mode === 'stop' && ((!path || !existsSync(path)) || asks.some(mentionsEnglish))) process.exit(0);
   if (!text || !judge(text).english) process.exit(0);
 
   if (mode === 'post') {
