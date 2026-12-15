@@ -39,6 +39,7 @@ node <kit>/scripts/fx.mjs crop <png> --cell x,y,w,h --out <png> [--pad 1] [--siz
 node <kit>/scripts/fx.mjs measure <png> [--cell x,y,w,h] [--pad 1] [--base <特效出現前那一格>] [--mode add|alpha]
 #   量特效:center(重心,格子中心 = 0.5,0.5)、r50 / r90(累積 50% / 90% 亮度的半徑,以格子邊長為 1)、softness(r50 ÷ r90,越小外圍拖越長)、
 #   cover(亮起面積 ÷ 一格)、level / peak(亮度)、core(最亮 10% 的顏色)、body(中間亮度的顏色)。add = 黑底疊加圖(亮度 = RGB 最大值),alpha = 透明圖;
+#   強度與顏色一律以「疊在黑底上看到的」為準(alpha 模式乘上透明度),所以透明圖、黑底圖、錄下的畫面(--base,顏色記比特效出現前亮了多少)三種可以互相比。
 #   --base 用在錄下來的畫面:扣掉符號與背景只量特效。有 --cell 時只量格位四周各 pad 格(畫面別處的變化不算)。輸出只記檔名。JPG / AVIF 先用 ffmpeg 轉 PNG。量不到任何亮起像素 → empty、結束碼 1
 node <kit>/scripts/fx.mjs diff <ref.png> <ours.png> [--ref-cell …] [--ours-cell …] [--pad 1] [--ref-base …] [--ours-base …] [--mode add|alpha] [--tol-size 0.15] [--tol-center 0.05] [--tol-color 40] [--tol-cover 0.25] [--tol-level 0.1]
 #   兩邊各以自己的格子為單位量測再逐項比較(解析度不同也能比;--mode 沒給時兩邊各自判斷,透明參考對黑底成品也能比);印 {pass, failed:[…], items:{r50,r90,softness,center,cover,level,core,body:{ref,ours,diff,tol,pass}}};有項目不通過 → 結束碼 1

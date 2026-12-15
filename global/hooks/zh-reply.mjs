@@ -89,7 +89,8 @@ export function lastPrompt(entries) {
 }
 // 使用者這一輪明確要英文成品(翻譯、英文信、英文訊息)→ 不檢查。
 // 只認「要英文」的說法;「不要用英文」「別回英文」這類抱怨不算(那正是要檢查的時候)。
-const NEG_EN = /(不要|不用|別|勿|禁止|不准|不可以|不能|不想|沒有?|還是|又)[^。,,!!??\n]{0,6}(英文|英語|english)/i;
+// 否定詞要緊接在動詞或「英文」前面(「還是用英文寫好了」「沒問題用英文回」是要英文,不算抱怨)
+const NEG_EN = /(不要|不用|別|勿|禁止|不准|不可以|不能|不想)再?(用|回|寫|講|說|給)?(我)?(英文|英語|english)/i;
 const POS_EN = /(翻(譯)?成|譯成|翻譯為|轉成|改成|改寫成|寫成?|用|以)[^。,,!!??\n]{0,4}(英文|英語)|英文(版|信|稿|翻譯|文案|email|郵件|訊息|回覆)|(translate|translation)\b.{0,20}\b(english)|\b(in|into|to) english\b/i;
 export const wantsEnglish = (t) => { t = t ?? ''; return !NEG_EN.test(t) && POS_EN.test(t); };
 

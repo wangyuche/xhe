@@ -101,10 +101,11 @@ function measure(file, cellS, baseF, modeIn, label) {
     if (base) {
       const r = Math.max(0, d[i] - base.data[i]), g = Math.max(0, d[i + 1] - base.data[i + 1]), b = Math.max(0, d[i + 2] - base.data[i + 2]);
       I[p] = Math.max(r, g, b) / 255;
-      // 顏色記「這格畫面的顏色」,比較的是特效亮起時看到的顏色,不是差值
-      C[p * 3] = d[i]; C[p * 3 + 1] = d[i + 1]; C[p * 3 + 2] = d[i + 2];
+      // 顏色記「比特效出現前亮了多少」(每個通道的差):扣掉底下的符號與背景,和黑底圖量到的特效本身可以直接比
+      C[p * 3] = r; C[p * 3 + 1] = g; C[p * 3 + 2] = b;
     } else {
-      I[p] = mode === 'alpha' ? d[i + 3] / 255 : Math.max(d[i], d[i + 1], d[i + 2]) / 255 * aMul(i);
+      // 強度一律是「疊在黑底上看到的亮度」:alpha 模式 = RGB 最大值 × 透明度,和 add 模式同一把尺
+      I[p] = Math.max(d[i], d[i + 1], d[i + 2]) / 255 * aMul(i);
       // 顏色一律記「疊在黑底上看到的顏色」:alpha 模式乘上透明度,和 add 模式(本來就是黑底)可以直接比
       const k = mode === 'alpha' ? d[i + 3] / 255 : 1;
       C[p * 3] = d[i] * k; C[p * 3 + 1] = d[i + 1] * k; C[p * 3 + 2] = d[i + 2] * k;

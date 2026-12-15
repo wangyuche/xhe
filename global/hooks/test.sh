@@ -75,7 +75,7 @@ line '{"type":"assistant","message":{"id":"n1","content":[{"type":"text","text":
 T="$T3"
 o="$(J "{\"transcript_path\":\"$W/neg.jsonl\"}" | Z stop)"; echo "$o" | grep -q '"decision":"block"' \
   && ok "stop:「不要再用英文」、桌面 app 入口、摘要裡提到 English → 照樣擋" || bad "stop 抱怨" "$o"
-for t in "把這段翻成英文給我=english" "幫我寫一封英文信=english" "Translate this into English=english" "強制一定要用中文回我,不要英文=check" "你還是沒用中文啊=check"; do
+for t in "把這段翻成英文給我=english" "幫我寫一封英文信=english" "Translate this into English=english" "強制一定要用中文回我,不要英文=check" "你還是沒用中文啊=check" "不要再用英文回我=check" "還是用英文寫好了=english" "沒問題用英文回=english"; do
   q="${t%%=*}"; want="${t##*=}"; got="$(Z want "$q")"
   [ "$got" = "$want" ] && ok "要不要英文:「${q}」→ ${want}" || bad "要不要英文:${q}" "got=$got"
 done

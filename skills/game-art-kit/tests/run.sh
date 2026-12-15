@@ -1356,6 +1356,11 @@ w("same2x.png", glow(600, 600, 300, 300, 60, [128, 255, 192]));
 w("big.png", glow(300, 300, 150, 150, 45, [255, 255, 255]));
 w("alpha.png", glow(200, 200, 100, 100, 20, [255, 128, 0], { alpha: true }));
 w("refalpha.png", glow(300, 300, 150, 150, 30, [128, 255, 192], { alpha: true }));
+w("greyalpha.png", glow(300, 300, 150, 150, 30, [128, 128, 128], { alpha: true }));
+w("greyadd.png", glow(300, 300, 150, 150, 30, [128, 128, 128]));
+// 錄下的畫面:灰底(60)上加色疊一個光暈(不超過 255);對照組是同一個光暈畫在黑底
+{ const g = glow(300, 300, 200, 150, 30, [100, 180, 140]); for (let i = 0; i < g.data.length; i += 4) for (let k = 0; k < 3; k++) g.data[i + k] = Math.min(255, g.data[i + k] + 60); w("shotadd.png", g); }
+w("glowadd.png", glow(300, 300, 150, 150, 30, [100, 180, 140]));
 // 格位附近不透明、遠處有一點半透明(截圖的抗鋸齒邊):自動判斷只看量測範圍
 { const im = glow(600, 600, 150, 150, 30, [128, 255, 192]); im.data[(590 * 600 + 590) * 4 + 3] = 128; w("edge.png", im); }
 w("black.png", glow(100, 100, 0, 0, 0, [0, 0, 0]));
@@ -1382,6 +1387,10 @@ o="$(FX diff "$W/fx/alpha.png" "$W/fx/ref.png" --ref-cell 50,50,100,100 --ours-c
   && ok "fx.mjs diff:兩邊各自判斷模式(透明參考對黑底成品),輸出只記檔名" || bad "fx 模式" "$o"
 o="$(FX diff "$W/fx/refalpha.png" "$W/fx/ref.png" --ref-cell 100,100,100,100 --ours-cell 100,100,100,100)"; [ $? -eq 0 ] \
   && ok "fx.mjs diff:同一個光暈的透明版和黑底版 → 顏色以黑底上看到的為準,通過" || bad "fx alpha vs add" "$o"
+o="$(FX diff "$W/fx/greyalpha.png" "$W/fx/greyadd.png" --ref-cell 100,100,100,100 --ours-cell 100,100,100,100)"; [ $? -eq 0 ] \
+  && ok "fx.mjs diff:沒有通道到 255 的灰色光暈,透明版和黑底版亮度、大小一致" || bad "fx 灰色 alpha vs add" "$o"
+o="$(FX diff "$W/fx/shotadd.png" "$W/fx/glowadd.png" --ref-cell 150,100,100,100 --ref-base "$W/fx/base.png" --ours-cell 100,100,100,100)"; [ $? -eq 0 ] \
+  && ok "fx.mjs diff:錄下的畫面(--base,灰底)對黑底成品,顏色扣掉底色後一致" || bad "fx base vs 黑底" "$o"
 o="$(FX measure "$W/fx/edge.png" --cell 100,100,100,100)"; echo "$o" | grep -q '"mode":"add"' && ok "fx.mjs measure:量測範圍外的半透明像素不影響模式判斷" || bad "fx 模式範圍" "$o"
 o="$(FX measure "$W/fx/black.png" 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '"empty":true' && ok "fx.mjs measure:全黑 → empty、結束碼 1" || bad "fx empty" "$o"
 o="$(FX crop "$W/fx/ref.png" --cell 100,100,100,100 --pad 2 --size 128 --out "$W/fx/c.png")" && [ "$(C pngsize "$W/fx/c.png")" = '{"width":128,"height":128}' ] \
