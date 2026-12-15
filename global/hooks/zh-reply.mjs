@@ -16,11 +16,14 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 
 // ── 判斷 ──
-// 扣掉程式碼區塊、行內程式碼、網址、路徑、檔名、識別字之後,拉丁字母比中文字多兩倍以上(且至少 12 個字母)就算英文。
+// 扣掉程式碼區塊、行內程式碼、網址、路徑、檔名、識別字、引號裡的文字、引用的錯誤訊息與 log 行之後,拉丁字母比中文字多兩倍以上(且至少 12 個字母)就算英文。
 // 中文句子夾幾個專有名詞(API、PR、ComfyUI)不會被當成英文。
 export function stripTechnical(text) {
   return text
     .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .replace(/^\s*(at |npm (ERR|WARN)|\[[\w -]+\]|\d{4}-\d\d-\d\d|>\s|E\d{4}|Traceback).*$/gm, ' ')   // log、堆疊、引用行
+    .replace(/\b(\w*(Error|Exception)|error|warning|fatal|panic|FAIL(ED)?|ERR!?)\b:?[^\n\u3002\uff0c\uff1b\uff01\uff1f\uff1a\u3001\u3400-\u9fff]*/g, ' ')   // 引用的錯誤訊息(到中文或換行為止)
+    .replace(/「[^」\n]*」|『[^』\n]*』|“[^”\n]*”|"[^"\n]*"/g, ' ')   // 引號裡引用的原文
     .replace(/`[^`\n]*`/g, ' ')
     .replace(/<[^>\n]+>/g, ' ')
     .replace(/\bhttps?:\/\/\S+/g, ' ')

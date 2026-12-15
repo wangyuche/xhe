@@ -17,6 +17,10 @@ j() { Z test "$1" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0
 [ "$(j 'Next, the program side: render particles in the effects module.')" = true ] && ok "英文句子 → 英文" || bad "英文句子"
 [ "$(j '型別檢查通過,API 也正常。接著實測三條路:ComfyUI 產生、上傳 PNG、Codex 產生。')" = false ] && ok "中文夾專有名詞 → 中文" || bad "中文夾專有名詞"
 [ "$(j '改好了:`node scripts/run.mjs --out /tmp/a/b.png --width 512` 和 https://example.com/a/b?c=d 都在 src/effects/drop.ts')" = false ] && ok "程式碼、網址、路徑不算英文" || bad "技術字串"
+[ "$(j '建置失敗,錯誤是 Error: Cannot find module named foo in the current working directory, please check install')" = false ] && ok "中文回覆引用英文錯誤訊息 → 中文" || bad "引用錯誤訊息"
+[ "$(j '畫面顯示「Connection refused by the remote server while uploading assets」,我重試一次')" = false ] && ok "引號裡的英文原文不算" || bad "引號"
+[ "$(j $'測試結果如下:\nnpm ERR! code ERESOLVE unable to resolve dependency tree for the project\n    at Object.run (internal/main.js:1:1)')" = false ] && ok "log 行、堆疊不算" || bad "log 行"
+[ "$(j 'The build failed with error: missing module. I fixed it by reinstalling and the tests now pass.')" = true ] && ok "英文回覆裡有 error: 照樣算英文" || bad "英文含 error"
 [ "$(j 'OK')" = false ] && ok "太短不判斷" || bad "太短"
 
 # 對話紀錄:一行一筆 JSON
@@ -118,6 +122,18 @@ mkdir -p "$W/c3" && echo '{"a":1}' > "$W/real.json" && ln -s "$W/real.json" "$W/
 mkdir -p "$W/c4" && ln -s "$W/gone.json" "$W/c4/settings.json" && o="$(node "$H/settings.mjs" "$W/c4" 2>&1)"; rc=$?
 [ $rc -eq 1 ] && [ -L "$W/c4/settings.json" ] && [ ! -e "$W/gone.json" ] && ok "settings:斷掉的連結 → 不動、結束碼 1" || bad "settings 斷連結" "rc=$rc $o"
 
+mkdir -p "$W/c5" && printf '{"hooks":{"Stop":{"hooks":[]},"PostToolUse":[{"hooks":"x"}]}}' > "$W/c5/settings.json" && cp "$W/c5/settings.json" "$W/c5.orig"
+o="$(node "$H/settings.mjs" "$W/c5" --check 2>&1)"; rc1=$?; o2="$(node "$H/settings.mjs" "$W/c5" 2>&1)"; rc2=$?
+[ $rc1 -eq 1 ] && [ $rc2 -eq 1 ] && ! echo "$o$o2" | grep -q TypeError && cmp -s "$W/c5/settings.json" "$W/c5.orig" && echo "$o2" | grep -q '不是陣列,不動' \
+  && ok "settings:hooks 格式不對 → 不當掉、不動、結束碼 1" || bad "settings 格式" "$rc1 $rc2 $o $o2"
+mkdir -p "$W/c6" && node -e '
+const p=process.argv[1], d=process.argv[2]; const c=(m)=>`"/nonexistent/old-node/bin/node" "${d}/hooks/zh-reply.mjs" ${m}`;
+require("fs").writeFileSync(p, JSON.stringify({hooks:{PostToolUse:[{matcher:"*",hooks:[{type:"command",command:c("post")}]}],Stop:[{hooks:[{type:"command",command:c("stop")}]}],SessionStart:[{matcher:"compact",hooks:[{type:"command",command:c("compact")}]}]}}))' "$W/c6/settings.json" "$W/c6"
+o="$(node "$H/settings.mjs" "$W/c6" --check)"; rc=$?
+[ $rc -eq 1 ] && [ "$(echo "$o" | grep -c 失效)" = 3 ] && ok "settings --check:指令裡的 node 已不存在 → 報失效、結束碼 1" || bad "settings 失效" "rc=$rc $o"
+node "$H/settings.mjs" "$W/c6" > /dev/null && ! grep -q nonexistent "$W/c6/settings.json" && [ "$(grep -o zh-reply "$W/c6/settings.json" | wc -l | tr -d ' ')" = 3 ] \
+  && node "$H/settings.mjs" "$W/c6" --check > /dev/null && ok "settings:失效的 node 改成目前的 node,不重複加" || bad "settings 失效修復" "$(cat "$W/c6/settings.json")"
+
 # 6. link-all.sh
 L="$W/home"; mkdir -p "$L"
 o="$(CLAUDE_HOME="$L" bash "$R/scripts/link-all.sh" 2>&1)"; rc=$?
@@ -126,6 +142,10 @@ o="$(CLAUDE_HOME="$L" bash "$R/scripts/link-all.sh" 2>&1)"; rc=$?
 o="$(CLAUDE_HOME="$L" bash "$R/scripts/link-all.sh" --check 2>&1)"; [ $? -eq 0 ] && ok "link-all --check:全部到位 → 結束碼 0" || bad "link-all check" "$o"
 echo '{}' > "$L/settings.json"
 o="$(CLAUDE_HOME="$L" bash "$R/scripts/link-all.sh" --check 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '缺少:.*PostToolUse' && ok "link-all --check:settings 缺 hook → 結束碼 1" || bad "link-all check 缺" "$o"
+
+L2="$W/home2"; mkdir -p "$L2/hooks"; echo 'echo mine' > "$L2/hooks/zh-reply.mjs"
+o="$(CLAUDE_HOME="$L2" bash "$R/scripts/link-all.sh" 2>&1)"; rc=$?
+[ $rc -ne 0 ] && echo "$o" | grep -q '略過 settings.json' && ! grep -qs zh-reply "$L2/settings.json" && ok "link-all:hooks/zh-reply.mjs 衝突 → 不寫 settings.json" || bad "link-all 衝突" "rc=$rc $o"
 
 echo "---"
 echo "pass=$PASS fail=$FAIL"

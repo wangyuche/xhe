@@ -112,7 +112,13 @@ for f in "$REPO"/global/hooks/*.mjs; do
   link "$f" "$DEST/hooks/$(basename "$f")"
 done
 # hooks 要寫進 settings.json 才會生效(連結本身不夠)
-if [[ -f $REPO/global/hooks/settings.mjs ]]; then
+# zh-reply.mjs 的連結不是指向 xhe(衝突、還沒建立)時不寫 settings.json,免得每次工具呼叫都跑到別的腳本
+hook_ok=0
+if [[ -L $DEST/hooks/zh-reply.mjs && -e $DEST/hooks/zh-reply.mjs ]] \
+  && [[ $(cd "$(dirname "$(readlink "$DEST/hooks/zh-reply.mjs")")" 2>/dev/null && pwd -P)/zh-reply.mjs == $(cd "$REPO/global/hooks" && pwd -P)/zh-reply.mjs ]]; then hook_ok=1; fi
+if [[ -f $REPO/global/hooks/settings.mjs && $hook_ok -eq 0 ]]; then
+  echo "略過 settings.json:$DEST/hooks/zh-reply.mjs 沒有連到 xhe,不寫 hook" >&2; bad=$((bad + 1))
+elif [[ -f $REPO/global/hooks/settings.mjs ]]; then
   if [[ $CHECK -eq 1 ]]; then node "$REPO/global/hooks/settings.mjs" "$DEST" --check || bad=$((bad + 1))
   else node "$REPO/global/hooks/settings.mjs" "$DEST" || bad=$((bad + 1)); fi
 fi
