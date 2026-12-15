@@ -6,8 +6,10 @@
 #               agents/<名稱>.md   → ~/.claude/agents/<名稱>.md
 #               skills/<名稱>/     → ~/.claude/skills/<名稱>(只限有 SKILL.md 的目錄)
 #               global/CLAUDE.md   → ~/.claude/CLAUDE.md
+#               global/hooks/*.mjs → ~/.claude/hooks/<名稱>.mjs(settings.mjs 除外),
+#               並在 ~/.claude/settings.json 補上缺少的 hooks(global/hooks/settings.mjs,不改其他設定)
 #   --check    只檢查、不修改;有任何缺少、指錯或斷掉的連結時結束碼 1
-#   --prune    另外刪除 ~/.claude/agents、~/.claude/skills 與 ~/.claude/CLAUDE.md 中「指向這個 repo 但目標已不存在」的斷掉連結,
+#   --prune    另外刪除 ~/.claude/agents、~/.claude/skills、~/.claude/hooks 與 ~/.claude/CLAUDE.md 中「指向這個 repo 但目標已不存在」的斷掉連結,
 #              刪掉後重新建立正確的連結
 #              (指向別處的連結與實體檔案一律不動)
 #
@@ -86,7 +88,7 @@ link() {
 
 shopt -s nullglob
 # 先處理指向這個 repo 但目標已不存在的連結(例如 agent 改名或刪除後留下的);--prune 刪掉後,下面會重新建立正確的連結
-for l in "$DEST"/agents/* "$DEST"/skills/* "$DEST/CLAUDE.md"; do
+for l in "$DEST"/agents/* "$DEST"/skills/* "$DEST"/hooks/* "$DEST/CLAUDE.md"; do
   [[ -L $l && ! -e $l ]] || continue
   if into_repo "$l"; then
     if [[ $PRUNE -eq 1 && $CHECK -eq 0 ]]; then rm -- "$l"; echo "已刪除斷掉的連結:$l"; pruned=$((pruned + 1))
@@ -105,6 +107,21 @@ for d in "$REPO"/skills/*/; do
   link "$d" "$DEST/skills/$(basename "$d")"
 done
 [[ -f $REPO/global/CLAUDE.md ]] && link "$REPO/global/CLAUDE.md" "$DEST/CLAUDE.md"
+for f in "$REPO"/global/hooks/*.mjs; do
+  [[ $(basename "$f") == settings.mjs ]] && continue
+  link "$f" "$DEST/hooks/$(basename "$f")"
+done
+# hooks 要寫進 settings.json 才會生效(連結本身不夠)
+# zh-reply.mjs 的連結不是指向 xhe(衝突、還沒建立)時不寫 settings.json,免得每次工具呼叫都跑到別的腳本
+hook_ok=0
+if [[ -L $DEST/hooks/zh-reply.mjs && -e $DEST/hooks/zh-reply.mjs ]] \
+  && [[ $(rp "$DEST/hooks/zh-reply.mjs") == "$(rp "$REPO/global/hooks/zh-reply.mjs")" ]]; then hook_ok=1; fi   # 和 link() 同一套解析(相對連結也算)
+if [[ -f $REPO/global/hooks/settings.mjs && $hook_ok -eq 0 ]]; then
+  echo "略過 settings.json:$DEST/hooks/zh-reply.mjs 沒有連到 xhe,不寫 hook" >&2; bad=$((bad + 1))
+elif [[ -f $REPO/global/hooks/settings.mjs ]]; then
+  if [[ $CHECK -eq 1 ]]; then node "$REPO/global/hooks/settings.mjs" "$DEST" --check || bad=$((bad + 1))
+  else node "$REPO/global/hooks/settings.mjs" "$DEST" || bad=$((bad + 1)); fi
+fi
 
 
 echo "連結:已存在 ${ok}、新建 ${created}、刪除 ${pruned}、待處理 ${bad}"

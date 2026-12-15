@@ -1341,6 +1341,67 @@ if [ -x "${CHROME_PATH:-/Applications/Google Chrome.app/Contents/MacOS/Google Ch
   o="$(node "$K/scripts/sheet.mjs" "$W/o/nope.json" "$W/o/x.png" 2>&1)"; [ $? -eq 2 ] && ok "sheet.mjs:spec 不存在 → 結束碼 2" || bad "sheet.mjs 錯誤處理" "$o"
 else skip "sheet.mjs(沒有 Google Chrome)"; fi
 
+# fx.mjs:特效圖量測與對照(純 Node)
+FX() { node "$K/scripts/fx.mjs" "$@"; }
+mkdir -p "$W/fx"
+GAK_SPRITE="$K/scripts/sprite.mjs" GAK_OUT="$W/fx" node --input-type=module -e '
+const { encodePng, blank } = await import(process.env.GAK_SPRITE);
+const { writeFileSync } = await import("node:fs");
+// 高斯光暈:add = 黑底亮度、alpha = 透明度;base = 同大小的灰底畫面(模擬特效出現前那一格)
+function glow(W, H, cx, cy, s, c, { alpha = false, base = 0 } = {}) { const im = blank(W, H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = s ? Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * s * s)) : 0; const o = (y * W + x) * 4;
+  if (alpha) { im.data.set([c[0], c[1], c[2], Math.round(v * 255)], o); } else { for (let k = 0; k < 3; k++) im.data[o + k] = Math.min(255, Math.round(base + (c[k] - base) * v)); im.data[o + 3] = 255; } } return im; }
+const w = (f, im) => writeFileSync(process.env.GAK_OUT + "/" + f, encodePng(im));
+w("ref.png", glow(300, 300, 150, 150, 30, [128, 255, 192]));
+w("same2x.png", glow(600, 600, 300, 300, 60, [128, 255, 192]));
+w("big.png", glow(300, 300, 150, 150, 45, [255, 255, 255]));
+w("alpha.png", glow(200, 200, 100, 100, 20, [255, 128, 0], { alpha: true }));
+w("refalpha.png", glow(300, 300, 150, 150, 30, [128, 255, 192], { alpha: true }));
+w("greyalpha.png", glow(300, 300, 150, 150, 30, [128, 128, 128], { alpha: true }));
+w("greyadd.png", glow(300, 300, 150, 150, 30, [128, 128, 128]));
+// 錄下的畫面:灰底(60)上加色疊一個光暈(不超過 255);對照組是同一個光暈畫在黑底
+{ const g = glow(300, 300, 200, 150, 30, [100, 180, 140]); for (let i = 0; i < g.data.length; i += 4) for (let k = 0; k < 3; k++) g.data[i + k] = Math.min(255, g.data[i + k] + 60); w("shotadd.png", g); }
+w("glowadd.png", glow(300, 300, 150, 150, 30, [100, 180, 140]));
+// 格位附近不透明、遠處有一點半透明(截圖的抗鋸齒邊):自動判斷只看量測範圍
+{ const im = glow(600, 600, 150, 150, 30, [128, 255, 192]); im.data[(590 * 600 + 590) * 4 + 3] = 128; w("edge.png", im); }
+w("black.png", glow(100, 100, 0, 0, 0, [0, 0, 0]));
+w("base.png", glow(300, 300, 0, 0, 0, [60, 60, 60], { base: 60 }));
+w("shot.png", glow(300, 300, 200, 150, 30, [128, 255, 192], { base: 60 }));
+// 同一張畫面在格子很遠的地方(右下角)另有一塊變亮(例如得分數字):只量格位四周時不能算進來
+{ const im = glow(600, 600, 150, 150, 30, [128, 255, 192], { base: 60 }); for (let y = 520; y < 600; y++) for (let x = 520; x < 600; x++) im.data.set([255, 255, 255, 255], (y * 600 + x) * 4); w("far.png", im); }
+w("farbase.png", glow(600, 600, 0, 0, 0, [60, 60, 60], { base: 60 }));
+'
+o="$(FX measure "$W/fx/ref.png" --cell 100,100,100,100)" && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.mode==="add"&&d.center[0]===0.5&&d.center[1]===0.5&&d.r90>0.4&&d.r90<0.7&&d.core.startsWith("#")?0:1)' \
+  && ok "fx.mjs measure:黑底光暈的重心在格子中心、r90 以格寬為單位" || bad "fx measure" "$o"
+o="$(FX measure "$W/fx/alpha.png")" && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));const c=[1,3,5].map(i=>parseInt(d.core.slice(i,i+2),16));process.exit(d.mode==="alpha"&&c[0]>=220&&c[1]>=100&&c[1]<=130&&c[2]<10?0:1)' \
+  && ok "fx.mjs measure:透明圖自動用 alpha、顏色是疊在黑底上看到的顏色" || bad "fx measure alpha" "$o"
+o="$(FX diff "$W/fx/ref.png" "$W/fx/same2x.png" --ref-cell 100,100,100,100 --ours-cell 200,200,200,200)"; [ $? -eq 0 ] && echo "$o" | grep -q '"pass":true' \
+  && ok "fx.mjs diff:解析度不同、以各自格子為單位 → 一樣大一樣色就通過" || bad "fx diff 同" "$o"
+o="$(FX diff "$W/fx/ref.png" "$W/fx/big.png" --ref-cell 100,100,100,100 --ours-cell 100,100,100,100)"; rc=$?
+[ $rc -eq 1 ] && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(["r90","core","body"].every(k=>d.failed.includes(k))?0:1)' \
+  && ok "fx.mjs diff:光暈太大、顏色偏白 → 結束碼 1,列出 r90 / core / body" || bad "fx diff 異" "rc=$rc $o"
+o="$(FX measure "$W/fx/shot.png" --base "$W/fx/base.png" --cell 100,100,100,100)" && echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(Math.abs(d.center[0]-1)<0.02&&Math.abs(d.center[1]-0.5)<0.02?0:1)' \
+  && ok "fx.mjs measure --base:扣掉特效前的畫面,只量特效(重心在格子右緣)" || bad "fx base" "$o"
+o="$(FX diff "$W/fx/far.png" "$W/fx/shot.png" --ref-cell 100,100,100,100 --ours-cell 150,100,100,100 --ref-base "$W/fx/farbase.png" --ours-base "$W/fx/base.png")"; [ $? -eq 0 ] \
+  && ok "fx.mjs diff --base:只量格位四周,畫面遠處的變化不算進來" || bad "fx roi" "$o"
+o="$(FX diff "$W/fx/alpha.png" "$W/fx/ref.png" --ref-cell 50,50,100,100 --ours-cell 100,100,100,100)"; echo "$o" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.ref.mode==="alpha"&&d.ours.mode==="add"&&d.ref.file==="alpha.png"?0:1)' \
+  && ok "fx.mjs diff:兩邊各自判斷模式(透明參考對黑底成品),輸出只記檔名" || bad "fx 模式" "$o"
+o="$(FX diff "$W/fx/refalpha.png" "$W/fx/ref.png" --ref-cell 100,100,100,100 --ours-cell 100,100,100,100)"; [ $? -eq 0 ] \
+  && ok "fx.mjs diff:同一個光暈的透明版和黑底版 → 顏色以黑底上看到的為準,通過" || bad "fx alpha vs add" "$o"
+o="$(FX diff "$W/fx/refalpha.png" "$W/fx/ref.png" --ref-cell 100,100,100,100 --ours-cell 100,100,100,100 --mode add)"; [ $? -eq 0 ] \
+  && ok "fx.mjs diff --mode add:強制用黑底模式量透明圖,顏色也乘上透明度" || bad "fx 強制 add" "$o"
+o="$(FX diff "$W/fx/greyalpha.png" "$W/fx/greyadd.png" --ref-cell 100,100,100,100 --ours-cell 100,100,100,100)"; [ $? -eq 0 ] \
+  && ok "fx.mjs diff:沒有通道到 255 的灰色光暈,透明版和黑底版亮度、大小一致" || bad "fx 灰色 alpha vs add" "$o"
+o="$(FX diff "$W/fx/shotadd.png" "$W/fx/glowadd.png" --ref-cell 150,100,100,100 --ref-base "$W/fx/base.png" --ours-cell 100,100,100,100)"; [ $? -eq 0 ] \
+  && ok "fx.mjs diff:錄下的畫面(--base,灰底)對黑底成品,顏色扣掉底色後一致" || bad "fx base vs 黑底" "$o"
+o="$(FX measure "$W/fx/edge.png" --cell 100,100,100,100)"; echo "$o" | grep -q '"mode":"add"' && ok "fx.mjs measure:量測範圍外的半透明像素不影響模式判斷" || bad "fx 模式範圍" "$o"
+o="$(FX measure "$W/fx/black.png" 2>&1)"; [ $? -eq 1 ] && echo "$o" | grep -q '"empty":true' && ok "fx.mjs measure:全黑 → empty、結束碼 1" || bad "fx empty" "$o"
+o="$(FX crop "$W/fx/ref.png" --cell 100,100,100,100 --pad 2 --size 128 --out "$W/fx/c.png")" && [ "$(C pngsize "$W/fx/c.png")" = '{"width":128,"height":128}' ] \
+  && FX diff "$W/fx/ref.png" "$W/fx/c.png" --ref-cell 100,100,100,100 --ours-cell 51.2,51.2,25.6,25.6 > /dev/null \
+  && ok "fx.mjs crop:超出原圖補底色、縮放後量測和原圖一致" || bad "fx crop" "$o"
+o="$(FX crop "$W/fx/ref.png" --cell 1,2 --out "$W/fx/x.png" 2>&1)"; [ $? -eq 2 ] && ok "fx.mjs:格位格式錯 → 結束碼 2" || bad "fx 用法" "$o"
+o="$(FX diff "$W/fx/ref.png" "$W/fx/ref.png" --ref-base "$W/fx/alpha.png" 2>&1)"; [ $? -eq 2 ] && echo "$o" | grep -q '尺寸' && ok "fx.mjs:base 尺寸不同 → 結束碼 2" || bad "fx base 尺寸" "$o"
+o="$(FX measure "$W/fx/ref.png" --bogus 1 2>&1)"; [ $? -eq 2 ] && ok "fx.mjs:不認得的參數 → 結束碼 2" || bad "fx 參數" "$o"
+
 echo "---"
 echo "pass=$PASS fail=$FAIL skip=$SKIP"
 [ "$FAIL" -eq 0 ]

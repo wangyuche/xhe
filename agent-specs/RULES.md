@@ -129,6 +129,8 @@
 | 底部留白依簡報(例如對齊既有素材的 8 px)用 `fit --foot`,不手動補像素 | 結構(kit `sprite.mjs fit --foot`)+ 測試(kit tests「--foot 8」) | 2026-11-22 MahjongParty 四輪都 fit 成 H-5 再補 5 列透明 |
 | 非角色參考圖(現有素材、先前生成的圖)只能上傳簡報旗標「使用者授權上傳參考圖」列出的檔案;沒旗標時回報列出建議路徑 | 旗標 + 測試(tests 情境 9,2026-11-22 實跑:9A / 9B / 9C 的旗標行為都符合預期;9B 另發現重出覆寫交付檔,已改流程,見下一條)+ 限制條文 | 2026-11-22 MahjongParty ticketpack-t5、vippack-gold 兩次停下等主 agent 轉問 |
 | 遊戲素材的交付檔(圖、背景、音訊)一律先產生在這次產出目錄的暫存區(`art/out/<本次產出目錄名>/stage/<group>/`),通過後用 kit `deliver.mjs` 全有或全無交付;沒通過的項目 assets.json 不動(不讓失敗的產出覆寫已交付的檔) | 結構(kit `deliver.mjs`:複製 / 換檔 / 驗證任一步失敗全部還原)+ 測試(kit tests deliver ×21)+ 文字(工作流程「遊戲素材」第 1 點);只發生 1 次;例外直接加入:會遺失已交付素材;使用者 2026-11-22 看過改動清單(含這條修正)後指示「全部補完」 | 2026-11-22 情境 9B 實跑:失敗圖覆寫 shop.chest.png,agent 自行還原 |
+| 照參考做特效圖時,交付前先量參考(顏色、大小、柔邊、亮度)、做完同比例並排對照並 Read、`fx.mjs diff` 通過才交付;只照時間表或只看數字不能說一致 | 結構(特效圖模式流程)+ 檢查(kit `fx.mjs diff` 結束碼)+ 測試(kit tests fx ×10)+ 文字 | 2026-12-14~15 slotmaker:「效果要一樣才對請核對」「發光的感覺跟他不一樣」「光暈完全不一樣」「觸手長相要跟原作一樣」,第一版特效是憑感覺做的,發光只照時間表就回報一致 |
+| 特效用的圖(光效貼圖、立體序列格)由 game-concept-artist 做,主 agent 不自己用 ComfyUI / Blender 做 | 文字(agent description 觸發句與「主 agent 要自己做之前改派」)。若再發生主 agent 自己出特效圖,改成 hook 檢查主對話直接呼叫 comfy.mjs / Blender | 2026-12-14~15 slotmaker 主 agent 直接跑 comfy.mjs 與 Blender,一次都沒派工給美術 |
 
 ## gcp-guardian
 
@@ -180,7 +182,7 @@ code review 找到、但還沒有真的出事的潛在問題。**實際發生第
 
 | 規則 | 強制方式 | 來源(哪次錯誤) |
 |---|---|---|
-| 所有給使用者的文字用繁體中文,對話摘要後也一樣 | 結構(`global/CLAUDE.md` 連到 `~/.claude/CLAUDE.md`,所有專案都載入)+ 文字 | 使用者在 MahjongParty、xhe、stock、videoclip 說「用中文」至少 9 次;規則原本只存在 4 個專案各自的記憶,其他專案與摘要後的對話讀不到 |
+| 所有給使用者的文字用繁體中文,對話摘要後也一樣 | 結構(`global/CLAUDE.md` 連到 `~/.claude/CLAUDE.md`,所有專案都載入)+ hook(`global/hooks/zh-reply.mjs`:PostToolUse 提醒、Stop 擋下英文回覆要求重寫、SessionStart(compact) 摘要後提醒;`link-all.sh` 寫進 settings.json)+ 測試(`global/hooks/test.sh`)+ 文字 | 使用者在 MahjongParty、xhe、stock、videoclip 說「用中文」至少 9 次;規則原本只存在 4 個專案各自的記憶,其他專案與摘要後的對話讀不到。2026-12-15 加 hook:slotmaker 已有全域規則與專案記憶,12/14–15 仍說「用中文」2 次、「強制一定要用中文回我」1 次,下強制後還有 7 段英文;主對話 147 段文字有 75 段英文,集中在摘要後與連續改程式時,文字規則擋不住 |
 | 測試後清理(暫存、容器、映像、背景程序、截圖) | 結構(`global/CLAUDE.md`)+ 各 kit `tests/run.sh` 的 trap + 文字 | 「測試東西都有刪除嗎」「測試的也可以刪除了」等至少 5 次;規則原本只在 xhe 的記憶 |
 | 合併後刪除功能分支(遠端與本機) | 結構(github-bot / gitlab-bot `merge` 預設刪除,`--keep-branch` 保留)+ 測試 | 合併後使用者回「刪除」「遠端分支也刪掉」至少 6 次 |
 | 任務結束回報 git 狀態(未 commit、未合併分支) | 僅文字(`global/CLAUDE.md`)。若再被問「都 commit 了嗎」,改成 Stop hook 檢查 | 「都 commit 了嗎」「還有東西還沒 commit 嗎」「有分支還沒合併的嗎」至少 15 次 |

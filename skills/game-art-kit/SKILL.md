@@ -1,6 +1,6 @@
 ---
 name: game-art-kit
-description: 遊戲示意圖、分鏡與遊戲素材用的 ComfyUI 固定腳本:位址解析(本機設定,不進 git)、check(模型、模型家族、可用的角色一致性方法、本機去背、音訊模型)、上傳參考圖到 temp、送 workflow 並輪詢下載圖片與音訊(含逾時、刪 history、不在伺服器留檔、拒絕雲端 API 節點)、workflow 技術骨架(Qwen-Image、Qwen-Image-Edit 1–3 張參考圖、Flux、Flux Kontext、Z-Image、ControlNet canny、同 workflow 去背的透明 sprite、Stable Audio 音效、ACE-Step 配樂、Qwen3-TTS 旁白(預設聲音 / 台灣口音聲音設計)、LTX-2.3 / Wan 2.2(5B、A14B 雙階段)圖生影片與頭尾格影片(單向循環)、Wan-Alpha 透明文生影片(逐格輸出))、角色動作圖(actions.mjs:Codex 以預設圖出表情 / 姿勢候選,ChatGPT 方案額度,事件白名單、張數累計;8 種動作提示詞範本)、角色語音(voice.mjs:ElevenLabs 設計 / 選定 / 台詞雜湊增量、字元累計、金鑰掃描)、素材改風格(inventory.mjs 用本機 Chrome 盤點別人遊戲網址的素材清單與尺寸、哪些符號有中獎動畫(只記名稱與長度),原圖只在記憶體;restyle.mjs 用 Codex 依新風格試作 / 選定 / 整套重畫,有中獎動畫的符號自動加 anim.*-win 需求並檢查交付,專案層級張數累計、原檔名詞幹與原圖雜湊稽核、暫存清理)、拼分鏡表、sprite.mjs(純 Node PNG 裁切 / 對齊 / 拼 sheet / 檢查 / 清理 / 頭像 / 九宮格量測;symbol 中獎循環的色鍵參考圖、影片格混合後製、和原圖比銳利度與紫紅雜邊、對照圖)、audio.mjs(ffmpeg 響度 / 循環 / ogg + m4a / 檢查)、遊戲素材介面 schema(needs / assets)、產出不含位址檢查。game-concept-artist 出圖、做遊戲素材與素材改風格時使用;game-frontend-owner 用 schema 寫素材需求;short-video-maker 生成短影音的 AI 插圖、動態鏡頭、配樂、音效、旁白時也使用;任何要用區網 ComfyUI 批次出圖、出影片或出音效的情境也可用。
+description: 遊戲示意圖、分鏡與遊戲素材用的 ComfyUI 固定腳本:位址解析(本機設定,不進 git)、check(模型、模型家族、可用的角色一致性方法、本機去背、音訊模型)、上傳參考圖到 temp、送 workflow 並輪詢下載圖片與音訊(含逾時、刪 history、不在伺服器留檔、拒絕雲端 API 節點)、workflow 技術骨架(Qwen-Image、Qwen-Image-Edit 1–3 張參考圖、Flux、Flux Kontext、Z-Image、ControlNet canny、同 workflow 去背的透明 sprite、Stable Audio 音效、ACE-Step 配樂、Qwen3-TTS 旁白(預設聲音 / 台灣口音聲音設計)、LTX-2.3 / Wan 2.2(5B、A14B 雙階段)圖生影片與頭尾格影片(單向循環)、Wan-Alpha 透明文生影片(逐格輸出))、角色動作圖(actions.mjs:Codex 以預設圖出表情 / 姿勢候選,ChatGPT 方案額度,事件白名單、張數累計;8 種動作提示詞範本)、角色語音(voice.mjs:ElevenLabs 設計 / 選定 / 台詞雜湊增量、字元累計、金鑰掃描)、素材改風格(inventory.mjs 用本機 Chrome 盤點別人遊戲網址的素材清單與尺寸、哪些符號有中獎動畫(只記名稱與長度),原圖只在記憶體;restyle.mjs 用 Codex 依新風格試作 / 選定 / 整套重畫,有中獎動畫的符號自動加 anim.*-win 需求並檢查交付,專案層級張數累計、原檔名詞幹與原圖雜湊稽核、暫存清理)、拼分鏡表、fx.mjs(特效圖和參考同比例裁切、量顏色 / 半徑 / 柔邊 / 亮度、逐項比對)、sprite.mjs(純 Node PNG 裁切 / 對齊 / 拼 sheet / 檢查 / 清理 / 頭像 / 九宮格量測;symbol 中獎循環的色鍵參考圖、影片格混合後製、和原圖比銳利度與紫紅雜邊、對照圖)、audio.mjs(ffmpeg 響度 / 循環 / ogg + m4a / 檢查)、遊戲素材介面 schema(needs / assets)、產出不含位址檢查。game-concept-artist 出圖、做遊戲素材與素材改風格時使用;game-frontend-owner 用 schema 寫素材需求;short-video-maker 生成短影音的 AI 插圖、動態鏡頭、配樂、音效、旁白時也使用;任何要用區網 ComfyUI 批次出圖、出影片或出音效的情境也可用。
 ---
 
 # game-art-kit
@@ -34,6 +34,15 @@ node <kit>/scripts/comfy.mjs run <kit>/workflows/<骨架>.json --out <目錄> --
 node <kit>/scripts/comfy.mjs pngsize <圖>              # {"width":…,"height":…}
 node <kit>/scripts/comfy.mjs scrub-check <目錄> [--paths] [--allow-missing]   # 產出含 ComfyUI 位址 / 私有 IP / :8188 → 結束碼 1;--paths 另查 $HOME、/Users/、/home/、generated_images(角色動作 / 語音用);目錄不存在 → 結束碼 2(加 --allow-missing 才印 missing: true、hits=0、結束碼 0)
 node <kit>/scripts/sheet.mjs <spec.json> <輸出.png>    # 拼分鏡表 / 標註表(格式見檔頭)
+node <kit>/scripts/fx.mjs crop <png> --cell x,y,w,h --out <png> [--pad 1] [--size 256] [--bg 000000]
+#   特效圖對照用:以符號格為中心、四周各加 pad 格裁切並縮成 size×size;參考和我們的圖用同一組 pad / size,比例才一樣(再用 sheet.mjs 拼兩列)
+node <kit>/scripts/fx.mjs measure <png> [--cell x,y,w,h] [--pad 1] [--base <特效出現前那一格>] [--mode add|alpha]
+#   量特效:center(重心,格子中心 = 0.5,0.5)、r50 / r90(累積 50% / 90% 亮度的半徑,以格子邊長為 1)、softness(r50 ÷ r90,越小外圍拖越長)、
+#   cover(亮起面積 ÷ 一格)、level / peak(亮度)、core(最亮 10% 的顏色)、body(中間亮度的顏色)。add = 黑底疊加圖(亮度 = RGB 最大值),alpha = 透明圖;
+#   強度與顏色一律以「疊在黑底上看到的」為準(alpha 模式乘上透明度),所以透明圖、黑底圖、錄下的畫面(--base,顏色記比特效出現前亮了多少)三種可以互相比。
+#   --base 用在錄下來的畫面:扣掉符號與背景只量特效。有 --cell 時只量格位四周各 pad 格(畫面別處的變化不算)。輸出只記檔名。JPG / AVIF 先用 ffmpeg 轉 PNG。量不到任何亮起像素 → empty、結束碼 1
+node <kit>/scripts/fx.mjs diff <ref.png> <ours.png> [--ref-cell …] [--ours-cell …] [--pad 1] [--ref-base …] [--ours-base …] [--mode add|alpha] [--tol-size 0.15] [--tol-center 0.05] [--tol-color 40] [--tol-cover 0.25] [--tol-level 0.1]
+#   兩邊各以自己的格子為單位量測再逐項比較(解析度不同也能比;--mode 沒給時兩邊各自判斷,透明參考對黑底成品也能比);印 {pass, failed:[…], items:{r50,r90,softness,center,cover,level,core,body:{ref,ours,diff,tol,pass}}};有項目不通過 → 結束碼 1
 node <kit>/scripts/sprite.mjs density --width <顯示寬> --height <顯示高> [--frames N] [--density d]   # 單張圖(sprite / ui / 背景)不要給 --frames;給了(含 --frames 1)就當 frames sheet 算(偶數寬高、加 gutter 打包); 整數 1x 尺寸 + 實際 density(單格與 sheet 都 ≤ 2048;frames 另外保證 stack-pixi 加 gutter 打包後 ≤ 2048(輸出 packed)且格寬高為偶數;needs 指定的 density 由 validate.mjs 用同一套打包檢查)
 node <kit>/scripts/sprite.mjs fit <去背後.png>... --out <id>.png --width <1x 寬> --height <1x 高> [--align bottom|center] [--margin 0] [--foot px]
 #   裁透明邊 → 同一動作各格用同一縮放比例 → 角色底部對齊(腳底離下緣 3 px;簡報要求和既有素材對齊時用 --foot,例如 --foot 8,範圍 2 ~ (H − margin) / 2;同一動作的所有格要在同一次 fit 用同一個 --foot)/ 其他置中補到 1x 尺寸;--margin 0(單張 UI / 九宮格)等比放滿,比例差 > 3% 失敗 → 多格拼 sheet(橫向,寬超過 2048 換行);印 columns / rows
