@@ -130,7 +130,9 @@ class Series:
         背離 = L[r] < L[a] 且 D[r] > D[a] 且 D[r] < 30。
         失效 = r 之後任何一根跌破這次破底的最低點(br～r 的最低價)。從最新的鈍化區往回找,最多到 --keep-days。"""
         L, D, O, C, last = self.L, self.D, self.O, self.C, self.last
-        runs, i = [], self.k0
+        i = self.k0
+        while i > 0 and D[i] < 20 and D[i-1] < 20: i -= 1         # 跨 --keep-days 起點的鈍化區,往回接到它真正的開頭
+        runs = []
         while i <= last:
             if D[i] < 20:
                 j = i
@@ -139,16 +141,24 @@ class Series:
             else:
                 i += 1
         for s, e in reversed(runs):
-            cands = {}                                             # 前低 a → 第一次跌破它的 K 棒 br
-            a = s
-            for k in range(s+1, last+1):
-                if k - 1 <= e and (D[k-1], -(k-1)) < (D[a], -a):  # 跌破那根之前的鈍化區 D 最低;同值取較晚那根
-                    a = k - 1
-                if L[k] < L[a] and a not in cands:
-                    cands[a] = k
-            for a, br in sorted(cands.items(), key=lambda x: -x[1]):   # 最新的破底先看
+            # 一段鈍化區裡可能跌破好幾次:每一段「下跌腳」= 前低 a 被跌破(br)→ 第一根紅 K(r);
+            # a 只從這一腳跌破之前的鈍化區 K 棒選(跌破那根與 br～r 之間的 K 棒不能當前低),
+            # 下一腳從紅 K r(含)起重新選前低(r 是止跌那根,它的低點是正常的前低候選)
+            cands, g = [], s                                       # g = 這一腳可選前低的起點
+            while g <= e:
+                a, br = g, None
+                for k in range(g+1, last+1):
+                    if k - 1 <= e and (D[k-1], -(k-1)) < (D[a], -a):  # D 最低;同值取較晚那根
+                        a = k - 1
+                    if L[k] < L[a]:
+                        br = k; break
+                if br is None: break                               # 這段之後沒有再跌破
                 r = next((k for k in range(br, last+1) if C[k] > O[k]), None)
-                if r is None: continue                             # 已破底、還沒出現紅 K
+                cands.append((a, br, r))
+                if r is None: break                                # 已破底、還沒出現紅 K
+                g = r                                              # br > 上一個 r,所以 g 一定往後走
+            for a, br, r in reversed(cands):                       # 最新的破底先看
+                if r is None: continue
                 if not (L[r] < L[a] and D[r] > D[a] and D[r] < 30): continue
                 lo = min(range(br, r+1), key=lambda k: L[k])
                 if any(L[k] < L[lo] for k in range(r+1, last+1)): continue   # 破底翻後又跌破這次低點 → 失效
@@ -176,9 +186,16 @@ class Series:
                     div = {"a": a, "i": b, "confirm": b + W, "kept": a < w0}; break
                 if broken is None and brk >= w0:   # 最新一組「在回看範圍內」被跌破的,用來報失效或附註
                     broken = {"a": a, "b": b, "i": brk, "low": min(L[b+1:last+1])}
-        if div is None:
-            div = self._pdf_divergence()        # 沒有仍有效的一般背離時,改看破底翻背離(Gg 2026-12-16)
-            if div and broken:
+        # 破底翻背離(Gg 2026-12-16):沒有仍有效的一般背離時用它。
+        # 一般背離的後低 b 就是這次破底的低點(br～r 之間)時,一般背離照用(舊結果不變),
+        # 但破底翻比 b 被確認(右邊 3 根走完)更早出現,③ 交叉沿用破底翻從 br 起找,
+        # 不會因為低點晚一點被確認、交叉起點往後挪而 STAGE 倒退
+        pdf = self._pdf_divergence()
+        if div and pdf and pdf["br"] <= div["i"] <= pdf["i"] and pdf["i"] < div["confirm"]:
+            div["br"] = pdf["br"]
+        elif pdf and div is None:
+            div = pdf
+            if broken:
                 self.pdf_replaced = broken      # 附註:原背離已跌破,改用破底翻背離
                 broken = None
         if div is None and broken:
