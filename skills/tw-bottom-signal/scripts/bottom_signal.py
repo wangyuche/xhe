@@ -157,16 +157,23 @@ class Series:
                     if L[k] < L[a]:
                         br = k; break
                 if br is None: break                               # 這段之後沒有再跌破
-                r = next((k for k in range(br, last+1) if C[k] > O[k]), None)
+                # 紅 K 要在 D 離開低檔(D>=30)之前出現;D 已經回升過 30 才出現的紅 K 不算這次破底翻
+                r = None
+                for k in range(br, last+1):
+                    if C[k] > O[k]: r = k; break
+                    if D[k] >= 30: r = -1; break
                 cands.append((a, br, r))
+                if r == -1: break
                 if r is None: break                                # 已破底、還沒出現紅 K
                 g = r                                              # br > 上一個 r,所以 g 一定往後走
-            for a, br, r in reversed(cands):                       # 最新的破底先看
-                if r is None: return None                          # 最新一腳正在破底、還沒紅 K → 不拿舊的充數
-                if not (L[r] < L[a] and D[r] > D[a] and D[r] < 30): continue
-                lo = min(range(br, r+1), key=lambda k: L[k])
-                if any(L[k] < L[lo] for k in range(r+1, last+1)): continue   # 破底翻後又跌破這次低點 → 失效
-                return {"a": a, "i": r, "confirm": r, "kept": a < self.w0, "kind": "破底翻", "br": br, "lo": lo}
+            if not cands: continue
+            # 只看最新的一次破底:還沒紅 K、紅 K 太晚、不背離或已被跌破 → 沒有,不拿較舊的破底翻充數
+            a, br, r = cands[-1]
+            if r is None or r < 0: return None
+            if not (L[r] < L[a] and D[r] > D[a] and D[r] < 30): return None
+            lo = min(range(br, r+1), key=lambda k: L[k])
+            if any(L[k] < L[lo] for k in range(r+1, last+1)): return None   # 破底翻後又跌破這次低點 → 失效
+            return {"a": a, "i": r, "confirm": r, "kept": a < self.w0, "kind": "破底翻", "br": br, "lo": lo}
         return None
 
     def run(self):
