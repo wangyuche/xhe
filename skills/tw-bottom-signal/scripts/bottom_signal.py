@@ -130,11 +130,11 @@ class Series:
         背離 = L[r] < L[a] 且 D[r] > D[a] 且 D[r] < 30。
         失效 = r 之後任何一根跌破這次破底的最低點(br～r 的最低價)。從最新的鈍化區往回找,最多到 --keep-days。"""
         L, D, O, C, last = self.L, self.D, self.O, self.C, self.last
-        i = self.k0
-        # 跨 --keep-days 起點的鈍化區往回接到它真正的開頭,但最多再往回 --keep-days 個交易日(不無限往回)
+        # 跨 --keep-days 起點(k0)的鈍化區往回接到它真正的開頭,但最多再往回 --keep-days 個交易日(不無限往回);
+        # 前低 a 可以在 k0 之前,但跌破 br 一定要在 k0 之後(破底這件事要在保留範圍內)
         xd = sorted({b["date"][:10] for b in self.bars[:self.k0]})[-max(days, keep_days):]
         lim = next((j for j, b in enumerate(self.bars) if xd and b["date"][:10] >= xd[0]), self.k0)
-        while i > lim and D[i] < 20 and D[i-1] < 20: i -= 1
+        i = lim                                                    # 從往回延伸的起點開始找鈍化區(跌破要在 k0 之後,見下)
         runs = []
         while i <= last:
             if D[i] < 20:
@@ -168,7 +168,7 @@ class Series:
                 if r is None: break                                # 已破底、還沒出現紅 K
                 g = r                                              # br > 上一個 r,所以 g 一定往後走
             for a, br, r in cands:
-                if r is not None and r >= 0 and L[r] < L[a] and D[r] > D[a] and D[r] < 30:
+                if br >= self.k0 and r is not None and r >= 0 and L[r] < L[a] and D[r] > D[a] and D[r] < 30:
                     lo = min(range(br, r+1), key=lambda k: L[k])
                     allc.append({"a": a, "i": r, "confirm": r, "kept": a < self.w0, "kind": "破底翻", "br": br, "lo": lo})
         self.pdf_all = allc                                        # ③ 起點注入用(不受之後行情影響)
@@ -205,7 +205,7 @@ class Series:
         # 但破底翻比 b 被確認(右邊 3 根走完)更早出現,③ 交叉沿用破底翻從 br 起找,
         # 不會因為低點晚一點被確認、交叉起點往後挪而 STAGE 倒退
         pdf = self._pdf_divergence()
-        if div and pdf and div["i"] > pdf["i"]:
+        if div and pdf and div["a"] <= pdf["i"] < div["i"]:
             # 一般背離的後低在破底翻紅 K 之後才出現(還沒跌破破底低點):破底翻已先成立,維持破底翻,
             # 不因為之後才確認的一般背離讓 ③ 起點往後挪、STAGE 倒退
             div = pdf
