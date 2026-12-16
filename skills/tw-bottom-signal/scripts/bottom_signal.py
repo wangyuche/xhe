@@ -143,7 +143,8 @@ class Series:
                 runs.append((i, j)); i = j + 1
             else:
                 i += 1
-        for s, e in reversed(runs):
+        allc = []                                                  # 所有鈍化區、所有下跌腳的破底翻(時間順序)
+        for s, e in runs:
             # 一段鈍化區裡可能跌破好幾次:每一段「下跌腳」= 前低 a 被跌破(br)→ 第一根紅 K(r);
             # a 只從這一腳跌破之前的鈍化區 K 棒選(跌破那根與 br～r 之間的 K 棒不能當前低),
             # 下一腳從紅 K r(含)起重新選前低(r 是止跌那根,它的低點是正常的前低候選)
@@ -166,14 +167,16 @@ class Series:
                 if r == -1: break
                 if r is None: break                                # 已破底、還沒出現紅 K
                 g = r                                              # br > 上一個 r,所以 g 一定往後走
-            if not cands: continue
-            # 只看最新的一次破底:還沒紅 K、紅 K 太晚、不背離或已被跌破 → 沒有,不拿較舊的破底翻充數
-            a, br, r = cands[-1]
-            if r is None or r < 0: return None
-            if not (L[r] < L[a] and D[r] > D[a] and D[r] < 30): return None
-            lo = min(range(br, r+1), key=lambda k: L[k])
-            if any(L[k] < L[lo] for k in range(r+1, last+1)): return None   # 破底翻後又跌破這次低點 → 失效
-            return {"a": a, "i": r, "confirm": r, "kept": a < self.w0, "kind": "破底翻", "br": br, "lo": lo}
+            for a, br, r in cands:
+                if r is not None and r >= 0 and L[r] < L[a] and D[r] > D[a] and D[r] < 30:
+                    lo = min(range(br, r+1), key=lambda k: L[k])
+                    allc.append({"a": a, "i": r, "confirm": r, "kept": a < self.w0, "kind": "破底翻", "br": br, "lo": lo})
+        self.pdf_all = allc                                        # ③ 起點注入用(不受之後行情影響)
+        # 跟一般背離一樣:成立後保留到跌破這次破底的最低點才失效(Gg 2026-11-27 3A 同一原則);
+        # 較新的破底還沒跌破這個低點(還沒紅 K 或不背離)時,不影響已成立的破底翻。最新且仍有效的優先
+        for c in reversed(allc):
+            if not any(L[k] < L[c["lo"]] for k in range(c["i"]+1, last+1)):
+                return c
         return None
 
     def run(self):
@@ -202,9 +205,11 @@ class Series:
         # 但破底翻比 b 被確認(右邊 3 根走完)更早出現,③ 交叉沿用破底翻從 br 起找,
         # 不會因為低點晚一點被確認、交叉起點往後挪而 STAGE 倒退
         pdf = self._pdf_divergence()
-        if div and pdf and pdf["br"] <= div["i"] <= pdf["i"] and pdf["i"] < div["confirm"]:
-            div["br"] = pdf["br"]
-        elif pdf and div is None:
+        if div:
+            # 用所有成立過的破底翻找(不依賴當下最新那個),前低 a 要在跌破之前,交叉才不會早於前低
+            m = next((c for c in reversed(self.pdf_all) if div["a"] < c["br"] <= div["i"] <= c["i"] < div["confirm"]), None)
+            if m: div["br"] = m["br"]
+        elif pdf:
             div = pdf
             if broken and pdf["br"] > broken["b"]:
                 self.pdf_replaced = broken      # 附註:原背離已跌破,改用(較晚的)破底翻背離

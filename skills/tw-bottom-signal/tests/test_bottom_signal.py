@@ -184,6 +184,17 @@ try:
     check("破底翻:圖例標「破底翻背離」", os.path.exists(svg4) and "破底翻背離 12/15 13:00" in open(svg4).read())
 finally:
     if os.path.exists(svg4): os.remove(svg4)
+# 跌破紅 K 低點 35,078、但沒跌破破底低點 34,847.88(還沒出紅 K)→ 破底翻保留(PR #61 第四輪 review)
+keep = os.path.join(TMP, "bs_pdf_keep.json")
+try:
+    d = json.load(open(F30d))
+    for hm, o_, l_, c_ in (("09:00", 36800, 35000, 35050), ("09:30", 35050, 34950, 34960), ("10:00", 34960, 34900, 34910)):
+        d["data"].append({"date": f"2026-12-17T{hm}:00.000+08:00", "open": o_, "high": o_, "low": l_, "close": c_, "volume": 1})
+    json.dump(d, open(keep, "w"))
+    o = run(keep)
+    check("破底翻:沒跌破破底低點就保留", "② 底部背離: 有 ✅(破底翻)前低 12/15 13:00" in o)
+finally:
+    if os.path.exists(keep): os.remove(keep)
 # 破底翻後又跌破這次的最低點 34,847.88 → 失效
 brk = os.path.join(TMP, "bs_pdf_brk.json")
 try:
