@@ -205,9 +205,14 @@ class Series:
         # 但破底翻比 b 被確認(右邊 3 根走完)更早出現,③ 交叉沿用破底翻從 br 起找,
         # 不會因為低點晚一點被確認、交叉起點往後挪而 STAGE 倒退
         pdf = self._pdf_divergence()
-        if div:
-            # 用所有成立過的破底翻找(不依賴當下最新那個),前低 a 要在跌破之前,交叉才不會早於前低
-            m = next((c for c in reversed(self.pdf_all) if div["a"] < c["br"] <= div["i"] <= c["i"] < div["confirm"]), None)
+        if div and pdf and div["i"] > pdf["i"]:
+            # 一般背離的後低在破底翻紅 K 之後才出現(還沒跌破破底低點):破底翻已先成立,維持破底翻,
+            # 不因為之後才確認的一般背離讓 ③ 起點往後挪、STAGE 倒退
+            div = pdf
+        elif div:
+            # 用成立過、且還沒被跌破的破底翻找(不依賴當下最新那個),前低 a 要在跌破之前,交叉才不會早於前低
+            m = next((c for c in reversed(self.pdf_all) if div["a"] < c["br"] <= div["i"] <= c["i"] < div["confirm"]
+                      and not any(L[k] < L[c["lo"]] for k in range(c["i"]+1, last+1))), None)
             if m: div["br"] = m["br"]
         elif pdf:
             div = pdf
