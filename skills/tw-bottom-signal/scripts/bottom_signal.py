@@ -131,7 +131,10 @@ class Series:
         失效 = r 之後任何一根跌破這次破底的最低點(br～r 的最低價)。從最新的鈍化區往回找,最多到 --keep-days。"""
         L, D, O, C, last = self.L, self.D, self.O, self.C, self.last
         i = self.k0
-        while i > 0 and D[i] < 20 and D[i-1] < 20: i -= 1         # 跨 --keep-days 起點的鈍化區,往回接到它真正的開頭
+        # 跨 --keep-days 起點的鈍化區往回接到它真正的開頭,但最多再往回 --keep-days 個交易日(不無限往回)
+        xd = sorted({b["date"][:10] for b in self.bars[:self.k0]})[-max(days, keep_days):]
+        lim = next((j for j, b in enumerate(self.bars) if xd and b["date"][:10] >= xd[0]), self.k0)
+        while i > lim and D[i] < 20 and D[i-1] < 20: i -= 1
         runs = []
         while i <= last:
             if D[i] < 20:
@@ -147,8 +150,9 @@ class Series:
             cands, g = [], s                                       # g = 這一腳可選前低的起點
             while g <= e:
                 a, br = g, None
-                for k in range(g+1, last+1):
-                    if k - 1 <= e and (D[k-1], -(k-1)) < (D[a], -a):  # D 最低;同值取較晚那根
+                for k in range(g+1, min(e+1, last)+1):            # 跌破要在鈍化區內或結束後下一根,
+                                                                   # 鈍化區結束很久後再跌破不算「破底」
+                    if (D[k-1], -(k-1)) < (D[a], -a):              # D 最低;同值取較晚那根
                         a = k - 1
                     if L[k] < L[a]:
                         br = k; break
@@ -158,7 +162,7 @@ class Series:
                 if r is None: break                                # 已破底、還沒出現紅 K
                 g = r                                              # br > 上一個 r,所以 g 一定往後走
             for a, br, r in reversed(cands):                       # 最新的破底先看
-                if r is None: continue
+                if r is None: return None                          # 最新一腳正在破底、還沒紅 K → 不拿舊的充數
                 if not (L[r] < L[a] and D[r] > D[a] and D[r] < 30): continue
                 lo = min(range(br, r+1), key=lambda k: L[k])
                 if any(L[k] < L[lo] for k in range(r+1, last+1)): continue   # 破底翻後又跌破這次低點 → 失效
@@ -195,9 +199,9 @@ class Series:
             div["br"] = pdf["br"]
         elif pdf and div is None:
             div = pdf
-            if broken:
-                self.pdf_replaced = broken      # 附註:原背離已跌破,改用破底翻背離
-                broken = None
+            if broken and pdf["br"] > broken["b"]:
+                self.pdf_replaced = broken      # 附註:原背離已跌破,改用(較晚的)破底翻背離
+                broken = None                   # 破底翻較早時,broken 走下面的 newer_broken 附註
         if div is None and broken:
             self.div_broken = broken            # 找不到仍有效的背離 → 報「失效 ❌」(不管 ① 是否成立)
         elif div and broken:
@@ -229,7 +233,7 @@ class Series:
             # ⑤ 下降壓力線,兩條任一條當下收盤站上就成立(Gg 2026-11-27 2D)
             #   線 A:背離低點之前的最近兩個下降波段高點連線
             #   線 B:下降通道上緣 = 下緣(低點 1 → 背離低點 b)的平行線,通過兩低點之間離下緣最遠的高點
-            b = st[2]["i"]
+            b = st[2].get("lo", st[2]["i"])     # 破底翻用這次破底的最低那根當錨點(不是紅 K)
             hs = [h for h in self.highs if h < b]
             lines = []
             for j in range(len(hs)-1, 0, -1):
@@ -298,7 +302,8 @@ def report(S, r, label):
             br, lo = st[2]["br"], st[2]["lo"]
             kept = f";前低已超出回看 {days} 天,未跌破破底低點 {px(L[lo])} 所以保留" if st[2].get("kept") else ""
             out.append(f"② 底部背離: 有 ✅(破底翻)前低 {t(a)} {px(L[a])}(D{D[a]:.1f},鈍化區 D 最低)→ {t(br)} 跌破、最低 {t(lo)} {px(L[lo])}"
-                       f" → 破底翻紅 K {t(b)} 低 {px(L[b])}(D{D[b]:.1f}),價更低、D 較高{kept}")
+                       f" → 破底翻紅 K {t(b)} 低 {px(L[b])}(D{D[b]:.1f}),價更低、D 較高{kept}"
+                       + ("  ⚠️ 紅 K 是還沒走完的最後一根,收盤變黑 K 就不算" if live and b == last else ""))
             pr = getattr(S, "pdf_replaced", None)
             if pr:
                 out.append(f"　附註:原背離 {t(pr['a'])} {px(L[pr['a']])} → {t(pr['b'])} {px(L[pr['b']])} 已在 {t(pr['i'])} 跌破失效,改用破底翻背離;跌破 {px(L[lo])} 才失效")
