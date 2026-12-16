@@ -155,6 +155,38 @@ try:
 finally:
     if os.path.exists(old): os.remove(old)
 
+# 6f. 破底翻背離(Gg 2026-12-16「1B 2A」+ 破底翻 A):12/16 早盤跌破 12/15 鈍化區、09:30 最低 34,848 後 V 轉
+#     前低 = 跌破前的鈍化區 D 最低(12/15 13:00 35,998 D11.7);破底翻 = 跌破後第一根紅 K(10:00 低 35,078 D17.2)
+F30d = os.path.join(HERE, "fixtures", "ix0001_30m_to_20261216.json")
+F60d = os.path.join(HERE, "fixtures", "ix0001_60m_to_20261216.json")
+o = run(F30d, "--asof", "2026-12-16 09:30")
+check("破底翻:還沒出現紅 K → 原背離失效 1/6", "② 底部背離: 失效 ❌ 12/16 09:00" in o and "破底翻" not in o and "STAGE 1/6" in o)
+o = run(F30d, "--asof", "2026-12-16 10:00")
+check("破底翻:第一根紅 K 出現 → 背離成立",
+      "② 底部背離: 有 ✅(破底翻)前低 12/15 13:00 35,997.55(D11.7" in o and "破底翻紅 K 12/16 10:00 低 35,077.99(D17.2)" in o
+      and "附註:原背離 12/11 13:00 36,814.39 → 12/15 10:00 35,980.87 已在 12/16 09:00 跌破失效" in o)
+check("破底翻:交叉從跌破那根(含)起找", "③ 黃金交叉 D<50: 有 ✅ 12/16 09:00" in o and "STAGE 4/6" in o)
+svg4 = os.path.join(TMP, "bs_test4.svg")
+try:
+    o = run(F30d, F60d, "--svg", svg4)
+    check("破底翻:收盤 30 分 K 5/6、60 分 K 也走破底翻 5/6",
+          o.count("(破底翻)") == 2 and "STAGE 5/6\n\n⑦ 60 分 K 確認" in o and o.rstrip().split("\n")[-2] == "STAGE 5/6")
+    check("破底翻:60 分 K 前低取跌破前的 D 最低(不是新低那根)", "【60分K】" in o and "前低 12/15 13:00 35,997.55(D11.5" in o)
+    check("破底翻:圖例標「破底翻背離」", os.path.exists(svg4) and "破底翻背離 12/15 13:00" in open(svg4).read())
+finally:
+    if os.path.exists(svg4): os.remove(svg4)
+# 破底翻後又跌破這次的最低點 34,847.88 → 失效
+brk = os.path.join(TMP, "bs_pdf_brk.json")
+try:
+    d = json.load(open(F30d))
+    d["data"].append({"date": "2026-12-17T09:00:00.000+08:00", "open": 36000, "high": 36000, "low": 34800,
+                      "close": 34900, "volume": 1})
+    json.dump(d, open(brk, "w"))
+    o = run(brk)
+    check("破底翻:跌破破底低點 → 不算", "破底翻" not in o and "STAGE 1/6" in o)
+finally:
+    if os.path.exists(brk): os.remove(brk)
+
 # 6f. 第二輪 review:保留的背離在回看範圍內被跌破、但回看範圍內 D 沒有 <20 → ① 沒有,② 仍要報「失效」(不是 ⏸)
 o = run(F30c, "--asof", "2026-11-19 09:30", "--days", "1")
 check("① 不成立時仍報 ② 失效", "① 低檔鈍化 D<20: 沒有 ❌" in o
