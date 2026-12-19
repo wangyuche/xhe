@@ -186,6 +186,8 @@ const words = (seg) => (seg.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.re
 export function checkCode(txt, roots) {
   if (NET_LIB.test(txt)) return '網路存取';
   if (/\b(?:os\.symlink|os\.link|symlink_to|symlinkSync|linkSync|os\.system|os\.popen|subprocess\.\w+\([^)]*\b(?:curl|wget|ssh|nc|ln|open)\b|child_process)/.test(txt)) return '外部指令或建立連結';
+  // 動態執行(內容無法事先檢查):exec / eval / compile / runpy / importlib / __import__ / new Function / vm
+  if (/(?<![\w.])(?:exec|eval|compile|__import__)\s*\(|\brunpy\b|\bimportlib\b|\bnew\s+Function\b|\bvm\.run|\bvm\.Script\b/.test(txt)) return '動態執行程式碼';
   if (/\bexpanduser\b|\bPath\.home\b|\bos\.environ\b|\bgetenv\(|\bprocess\.env\b|\bhomedir\(/.test(txt)) return '工作目錄外的路徑(家目錄 / 環境變數)';
   return checkPaths(txt, '', roots);
 }
@@ -279,10 +281,11 @@ export function scanScripts(ws, roots) {
     for (const e of es) {
       const f = join(d, e.name);
       if (e.isDirectory()) { if (depth < 12) { const v = walk(f, depth + 1); if (v) return v; } continue; }
-      if (!SCRIPT_EXT.test(e.name) || /^(INSTRUCTIONS\.md)$/.test(e.name)) continue;
-      let txt; try { const st = statSync(f); if (st.size > 5 * 1024 * 1024) continue; txt = readFileSync(f, 'utf8'); } catch { continue; }
+      if (/^(INSTRUCTIONS\.md)$/.test(e.name)) continue;
+      // 不分副檔名:5 MB 以下、不是二進位(前 8 KB 沒有 \\0)的檔都檢查
+      let txt; try { const st = statSync(f); if (st.size > 5 * 1024 * 1024) continue; const buf = readFileSync(f); if (buf.subarray(0, 8192).includes(0)) continue; txt = buf.toString('utf8'); } catch { continue; }
       // shell 腳本逐行當指令檢查;其他語言只看網路函式庫、外部指令、連結與路徑(變數名稱像 nc、ln 不算)
-      const v = /\.(txt|md|json)$/i.test(e.name) ? (NET_LIB.test(txt.replace(/https?:\/\/\S+/g, '')) ? '網路存取(檔案內容)' : null)
+      const v = /\.(txt|md|json|srt|ass|vtt|csv|log)$/i.test(e.name) ? (NET_LIB.test(txt.replace(/https?:\/\/\S+/g, '')) ? '網路存取(檔案內容)' : null)
         : /\.(sh|bash|zsh)$/i.test(e.name) ? txt.split('\n').map((l) => checkCommand(l, roots)).find(Boolean) ?? null
         : checkCode(txt, roots);
       if (v) return `${relative(ws, f)}:${v.split(':')[0]}`;
@@ -524,7 +527,7 @@ function finalize(p, st, fin, cap) {
   const capOut = join(p.deliver, 'caption.md'), capText = readFileSync(capOut, 'utf8');
   // 交付前掃 caption / 旁白:本機路徑、私鑰、token 樣式 → 不交付
   for (const [name, txt] of [['caption.md', capText], ['narration.txt', existsSync(join(p.ws, 'narration.txt')) ? readFileSync(join(p.ws, 'narration.txt'), 'utf8') : '']]) {
-    if (/\/Users\/|\/home\/|-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:sk-[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|EAA[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b/.test(txt) || txt.includes(homedir())) { rmSync(p.deliver, { recursive: true, force: true }); die(`${name} 含本機路徑或秘密樣式,不交付`, 1); }
+    if (/\/Users\/|\/home\/|\b(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|\b192\.168\.\d{1,3}\.\d{1,3}\b|\b172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}\b|-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:sk-[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|EAA[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b/.test(txt) || txt.includes(homedir())) { rmSync(p.deliver, { recursive: true, force: true }); die(`${name} 含本機路徑或秘密樣式,不交付`, 1); }
   }
   const labelAdded = !/AI\s*合成語音/.test(capText);
   if (labelAdded) writeFileSync(capOut, capText.replace(/\s*$/, '') + '\n\n(本片配音為 AI 合成語音)\n');

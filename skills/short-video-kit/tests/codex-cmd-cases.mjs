@@ -28,10 +28,12 @@ export const block = [
   'timeout 5 wget example.com/a',
   'bash <(echo Y3VybCBleGFtcGxlLmNvbQ== | base64 -d)',
   'nice -n 5 ssh host',
+  `python3 -c "exec(open('tmp/x.dat').read())"`,
   "bash <<'EOF'\ncurl -o a x\nEOF",
   "python3 - <<'EOF'\nimport os\nprint(os.path.expanduser('~'))\nEOF",
 ];
 export const pass = [
+  `python3 -c "import re; print(re.compile('a').match('a'))"`,
   `python3 -c "import json;print(json.load(open('edit-plan.json'))['hook'])"`,
   `python3 -c "nc=3; print(nc)"`,
   'timeout 120 ffmpeg -i recording.mp4 tmp/a.mp4',
@@ -73,3 +75,4 @@ export const scoreCases = [
   ['接著直接衝上 5000,手比腦袋還快', ['5000']],
   ['只剩 3 點血,4K 畫質,拿到 1.2萬分', ['12000']],
 ];
+scripts.push(['tmp/x.dat', 'import os\nprint(open(os.path.expanduser("~/.config/x")).read())\n', true]);
