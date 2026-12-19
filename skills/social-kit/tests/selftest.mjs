@@ -217,9 +217,11 @@ try {
   t('review --check 一致', r.code === 0, r.out + r.err);
   { const html = readFileSync(join(ws, 'review', `${DATE}.html`), 'utf8');
     t('總覽頁有縮圖、沒有「縮圖失敗」', html.includes('data:image/jpeg;base64,') && !html.includes('縮圖失敗')); }
-  r = run('approve.mjs', [DATE, '--items', 'cat:1,cat:2,cat:3,cat:4']);
+  r = run('approve.mjs', [DATE, '--page', gen1, '--items', 'cat:1,cat:2,cat:3,cat:4']);
   t('approve 沒有使用者原話 → 拒絕', r.code === 2);
-  r = run('approve.mjs', [DATE, '--items', 'cat:1,cat:2,cat:3,cat:4', '--user-text', '核准小橘的 1、2、3、4']);
+  r = run('approve.mjs', [DATE, '--items', 'cat:1', '--user-text', 'x']);
+  t('approve 沒有 --page(使用者看的那版)→ 拒絕', r.code === 2 && (r.out + r.err).includes('--page'), r.out + r.err);
+  r = run('approve.mjs', [DATE, '--page', gen1, '--items', 'cat:1,cat:2,cat:3,cat:4', '--user-text', '核准小橘的 1、2、3、4']);
   t('approve 寫入核准檔', r.code === 0 && r.json.approved.length === 4, r.out + r.err);
   // 第二個帳號重建總覽頁,不影響已核准的
   run('profile.mjs', ['init', 'dog']);
@@ -230,6 +232,10 @@ try {
   // 核准後竄改 #1
   const p1 = JSON.parse(readFileSync(join(draft('cat', 1), 'post.json'), 'utf8'));
   writeFileSync(join(draft('cat', 1), 'post.json'), JSON.stringify({ ...p1, text: p1.text + ' 偷改' }, null, 1));
+  { const g2 = run('review.mjs', [DATE]).json?.generatedAt;
+    r = run('approve.mjs', [DATE, '--page', gen1, '--items', 'cat:1', '--user-text', '核准 1']);
+    t('使用者看的是舊版、草稿之後被改過 → 不能核准', r.code === 1 && r.out.includes('之後被改過'), r.out + r.err);
+    t('重建總覽頁後產生新版本', g2 && g2 !== gen1); }
 
   console.log('publish');
   const [pa, pb] = await Promise.all([runAsync('publish.mjs', ['run', DATE, '--account', 'cat']), runAsync('publish.mjs', ['run', DATE, '--account', 'cat'])]);
@@ -252,16 +258,14 @@ try {
   writePost('cat', 5, { account: 'cat', platform: 'threads', kind: 'original', text: '這則會失敗 FAILME', media: [], ai_generated: false });
   run('card.mjs', [draft('cat', 5), '--title', '測試', '--bg', '#ffffff', '--fg', '#000000']);
   writePost('cat', 6, { account: 'cat', platform: 'ig', kind: 'original', text: '配額測試', media: [], ai_generated: false });
-  run('review.mjs', [DATE]);
-  run('approve.mjs', [DATE, '--items', 'cat:5', '--user-text', '發 5']);
+  run('approve.mjs', [DATE, '--page', run('review.mjs', [DATE]).json.generatedAt, '--items', 'cat:5', '--user-text', '發 5']);
   r = run('publish.mjs', ['run', DATE, '--account', 'cat']);
   const r5 = r.json?.results.find((x) => x.draft === 'cat:5');
   t('發布失敗(重試 1 次後仍失敗)→ failed,結束碼 1', r.code === 1 && r5?.status === 'failed', r.out + r.err);
   t('失敗時也刪掉上傳的物件', r.json?.gcsLeftover === 0, r.out);
   t('準備階段(建容器)失敗會重試 1 次', (await mockLog()).length >= 0 && r5?.reason?.includes('500'), r.out);
   writePost('cat', 7, { account: 'cat', platform: 'threads', kind: 'original', text: '建容器第一次失敗 FAILONCE', media: [], ai_generated: false });
-  run('review.mjs', [DATE]);
-  run('approve.mjs', [DATE, '--items', 'cat:7', '--user-text', '發 7']);
+  run('approve.mjs', [DATE, '--page', run('review.mjs', [DATE]).json.generatedAt, '--items', 'cat:7', '--user-text', '發 7']);
   r = run('publish.mjs', ['run', DATE, '--account', 'cat']);
   { const r7 = r.json?.results.find((x) => x.draft === 'cat:7');
     t('建容器第一次失敗 → 重試後發布成功', r7?.status === 'published', r.out + r.err); }
@@ -326,6 +330,9 @@ try {
   { const rr = spawnSync(process.execPath, [S('guard.mjs'), '--test', JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } })], { env, encoding: 'utf8' });
     t('擋下:沒有 agent_id(不退回 session_id)', rr.status === 2, rr.stdout + rr.stderr); }
   no('ps eww(會印出環境變數)', 'a1', 'Bash', { command: 'ps eww' });
+  no('review.mjs(主 agent 才能跑)', 'a1', 'Bash', { command: `node ${S('review.mjs')} ${DATE}` });
+  no('讀 ~/.config 的其他工具設定', 'a1', 'Read', { file_path: join(process.env.HOME, '.config', 'game-art-kit', 'config') });
+  no('讀 ~/.aws', 'a1', 'Read', { file_path: join(process.env.HOME, '.aws', 'credentials') });
   no('讀總覽頁(含其他帳號)', 'a1', 'Read', { file_path: join(ws, 'review', `${DATE}.html`) });
   no('cat 核准檔', 'a1', 'Bash', { command: `cat ${join(ws, 'approvals', `${DATE}.json`)}` });
   no('Grep 整個工作區(含總覽頁)', 'a1', 'Grep', { pattern: 'x', path: ws });

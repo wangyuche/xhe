@@ -54,7 +54,8 @@ const acct = () => (locked ? join(accountsDir, locked) : null);
 // ---------- 受保護路徑 ----------
 function protectedPaths() {
   const h = homedir();
-  const ps = [join(h, '.config', 'social-kit'), join(h, '.config', 'gcloud'), join(h, '.codex'), join(h, 'Library', 'Keychains'), join(h, '.ssh'), join(h, '.cache', 'social-kit')];
+  // ~/.config 整個(含 game-art-kit 的區網位址)、其他工具的憑證、~/.claude(skill 是連到 repo 的連結,解析後不在這裡)
+  const ps = [join(h, '.config'), join(h, '.codex'), join(h, 'Library', 'Keychains'), join(h, '.ssh'), join(h, '.cache', 'social-kit'), join(h, '.aws'), join(h, '.netrc'), join(h, '.docker'), join(h, '.kube'), join(h, '.gnupg'), join(h, '.npmrc'), join(h, '.claude'), join(h, '.local', 'state')];
   if (cfg.SK_GCS_SA_KEY_FILE) ps.push(cfg.SK_GCS_SA_KEY_FILE);
   if (process.env.SK_CONFIG) ps.push(process.env.SK_CONFIG);
   return ps.map((p) => realish(p));
@@ -161,7 +162,7 @@ function checkBash(cmd) {
     deny(`lint.mjs <本帳號草稿目錄> | ${locked} <YYYYMMDD>`);
   }
   if (s === S('card.mjs')) { if (!draftDirOk(sub)) deny('card.mjs <本帳號草稿目錄> …'); if (absArgs.some((a) => a !== sub)) deny('card.mjs 其他參數不能是路徑'); return allow('card'); }
-  if (s === S('review.mjs')) { if (args.length === 1 && isDate(args[0])) return allow('review'); if (args.length === 2 && args[0] === '--check' && isDate(args[1])) return allow('review check'); deny('review.mjs <YYYYMMDD>'); }
+  if (s === S('review.mjs')) deny('review.mjs 由主 agent 執行(總覽頁含所有帳號;重建會改變使用者要核准的版本)');
   if (s === S('publish.mjs')) {
     if (sub === 'run' && isDate(more[0]) && more[1] === '--account' && more[2] === locked && more.length === 3) return allow('publish');
     deny(`publish.mjs 只准 run <YYYYMMDD> --account ${locked}`);

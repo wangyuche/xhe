@@ -29,16 +29,17 @@ export function bluemagpieUrl() {
   return u.replace(/\/$/, '');
 }
 
+// 回應本文也在逾時內讀完(伺服器送完 header 後卡住也會逾時):回 { ok, status, headers, buf }
 async function call(path, init, timeoutMs) {
   const ac = new AbortController(); const t = setTimeout(() => ac.abort(), timeoutMs);
-  try { return await fetch(bluemagpieUrl() + path, { ...init, signal: ac.signal }); }
+  try { const r = await fetch(bluemagpieUrl() + path, { ...init, signal: ac.signal }); const buf = Buffer.from(await r.arrayBuffer()); return { ok: r.ok, status: r.status, headers: r.headers, buf }; }
   catch (e) { if (e instanceof BmError) throw e; if (e.name === 'AbortError') throw new BmError(`BlueMagpie 超過 ${Math.round(timeoutMs / 1000)} 秒沒回應`, 4); throw new BmError(`連不上 BlueMagpie(${e.cause?.code || e.name})`, 5); }
   finally { clearTimeout(t); }
 }
 
 export async function health(timeoutMs = 10000) {
   const r = await call('/health', {}, timeoutMs);
-  let j; try { j = await r.json(); } catch { throw new BmError(`/health 回應看不懂(HTTP ${r.status})`); }
+  let j; try { j = JSON.parse(r.buf.toString('utf8')); } catch { throw new BmError(`/health 回應看不懂(HTTP ${r.status})`); }
   if (!r.ok || !j.ok) throw new BmError(`/health 不正常:${j.error ?? r.status}`);
   return { ok: true, model: j.model ?? null, default_seed: j.default_seed ?? null, native_sample_rate: j.native_sample_rate ?? null };
 }
@@ -50,7 +51,7 @@ export async function synth({ text, out, seed = 1, rate = 1.0, sampleRate = 4800
   if (!(typeof rate === 'number' && rate >= 0.5 && rate <= 2)) throw new BmError('rate 要是 0.5 ~ 2 的數字', 2);
   if (!SAMPLE_RATES.includes(sampleRate)) throw new BmError(`sampleRate 只能是 ${SAMPLE_RATES.join(' / ')}`, 2);
   const r = await call('/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: text.trim(), seed, rate, sample_rate: sampleRate }) }, timeoutMs);
-  const buf = Buffer.from(await r.arrayBuffer());
+  const buf = r.buf;
   if (!r.ok) { let msg = `HTTP ${r.status}`; try { msg = JSON.parse(buf.toString('utf8')).error ?? msg; } catch { /* */ } throw new BmError(`BlueMagpie 回錯誤:${String(msg).slice(0, 300)}`); }
   if (buf.length < 44 || buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WAVE') throw new BmError('BlueMagpie 回的不是 WAV');
   const tmp = `${out}.part`; writeFileSync(tmp, buf); renameSync(tmp, out);

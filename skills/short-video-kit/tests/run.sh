@@ -329,16 +329,16 @@ if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
   node --input-type=module -e "
     const m = await import('$CL'); const roots=['/x/job/work/codex'];
     const t = m.targetFromInstructions;
-    const okT = t('每 5～8 秒要有一個笑點,全片 30～40 秒').min===30 && t('開場 2～3 秒抓人,影片 20～30 秒').max===30 && t('結尾停留 1～2 秒,約 30～40 秒').min===30;
-    const pass = [\"cat > caption.md <<'EOF'\nhttps://game.example/ 用 apt 裝\nEOF\", \"cat <<'EOF' > caption.md\nhttps://g.x/\nEOF\", \"echo '官網 https://x.y' > caption.md\"];
+    const okT = t('每 5～8 秒要有一個笑點,全片 30～40 秒').min===30 && t('開場 2～3 秒抓人,影片 20～30 秒').max===30 && t('結尾停留 1～2 秒,約 30～40 秒').min===30 && t('全片要有節奏,每段 2~3 秒,總長 30~40 秒').min===30;
+    const pass = [];
     const block = [\"echo 'https://x.y' | sh\", \"cat > a.sh <<'EOF'\ncurl x\nEOF\nbash a.sh\", \"cat > a.md <<'EOF'\ncurl x\nEOF\nbash a.md\", \"echo 'curl x' > a.sh\", \"cat > /etc/x.md <<'EOF'\nhi\nEOF\"];
     const bad = [...pass.filter(c => m.checkCommand(c, roots)), ...block.filter(c => !m.checkCommand(c, roots))];
-    const wpass = [\"/bin/zsh -lc \\\"cat <<'EOF' > caption.md\\n遊戲連結 https://game.example.com\\nEOF\\\"\", \"/bin/zsh -lc 'python3 -c \\\"print(1080 /2)\\\"'\", \"ffmpeg -i recording.mp4 -vf scale=iw/2:ih/2 tmp/a.mp4\"];
+    const wpass = [\"/bin/zsh -lc 'python3 -c \\\"print(1080 /2)\\\"'\", \"ffmpeg -i recording.mp4 -vf scale=iw/2:ih/2 tmp/a.mp4\"];
     const wblock = [\"/bin/zsh -lc 'curl https://x'\", \"/bin/zsh -lc 'ffmpeg -i a.mp4 /tmp/o.mp4'\"];
     bad.push(...wpass.filter(c => m.checkCommand(c, roots)), ...wblock.filter(c => !m.checkCommand(c, roots)));
     const xc = await import('$KIT/tests/codex-cmd-cases.mjs'); bad.push(...xc.block.filter(c => !m.checkCommand(c, roots)), ...xc.pass.filter(c => m.checkCommand(c, roots)));
     process.exit(okT && !bad.length ? 0 : (console.error(JSON.stringify({okT,bad})),1));
-  " && ok "codex-live:片長取全片範圍(不取「每 5～8 秒」這類片段描述);寫進文字檔的網址不算連網(含 zsh -lc 包裝),寫進腳本或執行文字檔照擋;除號不算路徑;$( ) 藏在雙引號、stdin 執行文字檔、ln 連結到根目錄都擋" || bad "codex-live 片長 / 檔案內容判斷"
+  " && ok "codex-live:片長取全片範圍(不取「每 5～8 秒」這類片段描述);指令內容不剝除照實檢查(文字檔用檔案編輯工具寫);除號不算路徑;$( )、stdin / 管線執行文字檔、heredoc 餵直譯器、ln 連結到根目錄都擋" || bad "codex-live 片長 / 檔案內容判斷"
 
   # prepare 的限制
   e="$(CLN prepare --job j0 --recording game.mp4 --instructions instr.md 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '絕對路徑' && ok "codex-live prepare:錄影不是絕對路徑 → 結束碼 2" || bad "prepare 相對路徑" "$e"
@@ -371,6 +371,7 @@ if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
       && v.claims.every(c=>require("fs").existsSync(c.file));
     process.exit(ok?0:1)' "$n" "$au" "$v" && ok "codex-live:旁白依 voice.json(qwen3)逐句同聲音接成一整段(句間固定 0.12 秒);配樂 + 2 個音效進工作目錄;verify 1080×1920、響度 −14、分數 / 結算畫面從原始錄影擷圖" || bad "codex-live 一般流程內容" "$(echo "$v" | head -c 500)"
   [ -f jok/1/final.mp4 ] && [ -f jok/1/caption.md ] && [ -f jok/1/edit-plan.json ] && ok "codex-live:交付 final.mp4、caption.md、edit-plan.json、narration.txt 到 <job>/1/" || bad "codex-live 交付檔" "$(ls jok/1)"
+  e="$(CLN edit --job jok --run t2 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '第二段已經成功過' && ok "codex-live edit:成功後再跑 → 結束碼 2(不重複花額度)" || bad "edit 重跑" "$e"
   l="$(CLN ledger)"; node -e 'const l=JSON.parse(process.argv[1]);process.exit(l.calls===2&&l.by_kind["live-analyze"]===1&&l.by_kind["live-edit"]===1&&l.tokens===2400?0:1)' "$l" && ok "codex-live ledger:每次呼叫記一筆(kind live-analyze / live-edit、token),不設上限" || bad "codex-live ledger" "$l"
   e="$(CLN analyze --job jok --run t1 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '已經成功' && ok "codex-live:第一段成功後重跑 analyze → 結束碼 2(不重複花額度)" || bad "analyze 重跑" "$e"
 

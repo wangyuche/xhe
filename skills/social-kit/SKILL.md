@@ -63,7 +63,7 @@ node <kit>/scripts/card.mjs <草稿> --title "…" --bg "#rrggbb" --fg "#rrggbb"
 node <kit>/scripts/lint.mjs <草稿> | <id> <YYYYMMDD>          # fail → 結束碼 1;pending(等影片)→ 0 但不可核准
 node <kit>/scripts/review.mjs <YYYYMMDD>                       # 總覽頁(+ 歷史版);內含 sk-data 與每則 sha256
 node <kit>/scripts/review.mjs --check <YYYYMMDD>               # 主 agent 核准前必跑
-node <kit>/scripts/approve.mjs <YYYYMMDD> --items <id>:<n>,… --user-text "<原話>"   # 只給主 agent
+node <kit>/scripts/approve.mjs <YYYYMMDD> --page <generatedAt> --items <id>:<n>,… --user-text "<原話>"   # 只給主 agent;--page = 給使用者看的那版總覽頁(review.mjs 輸出)
 node <kit>/scripts/publish.mjs run <YYYYMMDD> --account <id>   # 結束碼 0 全部完成 / 1 有失敗 / 3 沒核准檔 / 4 發布進行中
 node <kit>/scripts/check.mjs <id> | all | gcs-ls
 node <kit>/scripts/tokens.mjs refresh                          # 主 agent 每日流程開頭;add / secret 只給使用者
@@ -74,9 +74,9 @@ node <kit>/tests/selftest.mjs [--keep]                         # 離線自我測
 ## 主 agent 流程
 
 - **新增社群**:先問使用者人設、口吻、禁忌、圖片 / 影片風格、聲音描述與參考句(有影片時)、關注的遊戲與來源帳號、平台 ID、每天幾則 → 派 social-editor「新增社群」(描述原文放簡報)→ 把 persona 給使用者看(標「待確認」的句子要確認)→ 使用者同意後 `profile.mjs enable <id> --user-text "<原話>"`。之後提醒使用者自己放 token。
-- **今天的貼文**:① `tokens.mjs refresh` ② 每個已啟用帳號派 social-editor 每日模式(多帳號最多 4 個平行,簡報寫「平行」)③ 每份 `video-brief.json` 派 short-video-maker(`mode: template` → 模板模式 + 模板目錄 + 聲音設定檔;`mode: codex-gameplay` → Codex 實況模式,簡報附旗標原文「使用者同意用 Codex 額度」「錄影為使用者自有」(先問過使用者)、錄影絕對路徑(brief 的 `recording`)、Codex 影片指令檔(brief 的 `instruction`,由 `draft.mjs instructions` 產生)、聲音設定檔(brief 的 `voice_profile`);Codex 給的 caption 不直接用,交給 social-editor 修改社群 / 草稿時依人設改寫,內文要有「AI 合成語音」)→ `draft.mjs attach <草稿> <final.mp4>` → `lint.mjs <草稿>`(影片產生的貼文文字建議可交給 social-editor 修改草稿模式依人設改寫)④ `review.mjs <日期>`,把總覽頁路徑給使用者。
+- **今天的貼文**:① `tokens.mjs refresh` ② 每個已啟用帳號派 social-editor 每日模式(多帳號最多 4 個平行,簡報寫「平行」)③ 每份 `video-brief.json` 派 short-video-maker(`mode: template` → 模板模式 + 模板目錄 + 聲音設定檔;`mode: codex-gameplay` → Codex 實況模式,簡報附旗標原文「使用者同意用 Codex 額度」「錄影為使用者自有」(先問過使用者)、錄影絕對路徑(brief 的 `recording`)、Codex 影片指令檔(brief 的 `instruction`,由 `draft.mjs instructions` 產生)、聲音設定檔(brief 的 `voice_profile`);Codex 給的 caption 不直接用,交給 social-editor 修改社群 / 草稿時依人設改寫,內文要有「AI 合成語音」)→ `draft.mjs attach <草稿> <final.mp4>` → `lint.mjs <草稿>`(影片產生的貼文文字建議可交給 social-editor 修改草稿模式依人設改寫)④ `review.mjs <日期>`,把總覽頁路徑給使用者,記下輸出的 `generatedAt`(核准時 `--page` 用)。
 - **暫緩的來源**:social-editor 回報「暫緩來源 <key>」時轉給使用者;同意寫的話,下次每日模式簡報加「放行來源 <key>」。
-- **核准**(使用者說「核准 xx 的 1、3」):`review.mjs --check <日期>`(失敗就重建總覽頁請使用者重看)→ `approve.mjs <日期> --items xx:1,xx:3 --user-text "<原話>"` → 每個帳號派 social-editor 發布模式 → 回報 permalink。
+- **核准**(使用者說「核准 xx 的 1、3」):`review.mjs --check <日期>`(失敗就重建總覽頁請使用者重看)→ `approve.mjs <日期> --page <給使用者看的那版 generatedAt> --items xx:1,xx:3 --user-text "<原話>"`(主 agent 給使用者總覽頁路徑時要記下 review.mjs 輸出的 `generatedAt`;草稿在那之後被改過就不能核准) → 每個帳號派 social-editor 發布模式 → 回報 permalink。
 - **影片聲音**:派 social-editor 聲音試聽 → 把 3 個 wav 路徑給使用者聽 → 使用者說「選 2」→ 派聲音選定。
 
 ## 發布的檢查順序(`publish.mjs`)

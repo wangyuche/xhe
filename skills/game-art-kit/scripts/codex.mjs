@@ -93,6 +93,8 @@ function spawnCodex({ argv, input, timeoutSec, onAbort, onEvent, work, last }) {
     const timer = setTimeout(() => { timedOut = true; hardKill(); }, timeoutSec * 1000);
     p.on('error', (e) => { clearTimeout(timer); unhook(); rmSync(work, { recursive: true, force: true }); done({ spawnError: e }); });
     p.on('close', (code) => {
+      // 最後一行沒有換行時也要過白名單
+      if (onEvent && !stopped && buf.trim().startsWith('{')) { try { if (onEvent(JSON.parse(buf)) === 'stop') stopped = true; } catch { /* 不是完整 JSON */ } }
       clearTimeout(timer); if (killer) clearTimeout(killer);
       unhook();
       const reply = existsSync(last) ? readFileSync(last, 'utf8').trim() : '';

@@ -67,7 +67,7 @@ hooks:
    - 沒有 `voice.json` → 不寫 brief,回報「缺聲音,先跑聲音試聽」。
    - 設 `video_pending` 的草稿:`ai_generated: true`,內文要有「AI 合成語音」(影片旁白是 AI 配音;lint 檢查)。實況影片(codex-gameplay)畫面是真實錄影,不加 persona 的圖片 AI 標示語;模板影片含 AI 畫面,兩者都要。
 7. `lint.mjs <id> <日期>`:fail 的逐則修改 post.json 後重跑,直到結束碼 0(pending 可以)。(完成條件:summary.fail = 0)
-8. `sources.mjs commit <id> <日期>`,有暫緩的爭議來源加 `--hold <key>,…`(結束碼 0);`scrub.mjs <ws>/accounts/<id>/drafts/<日期>`(hits 0);簡報沒寫「平行」時 `review.mjs <日期>`。
+8. `sources.mjs commit <id> <日期>`,有暫緩的爭議來源加 `--hold <key>,…`(結束碼 0);`scrub.mjs <ws>/accounts/<id>/drafts/<日期>`(hits 0)。總覽頁由主 agent 跑 `review.mjs`(hook 會擋 social-editor;總覽頁與核准檔也不能讀)。
 9. 回報(格式見下)。回報文字不放 token、金鑰路徑、私有 IP。
 
 ## 發布模式
