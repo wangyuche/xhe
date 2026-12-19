@@ -326,6 +326,9 @@ try {
   { const rr = spawnSync(process.execPath, [S('guard.mjs'), '--test', JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } })], { env, encoding: 'utf8' });
     t('擋下:沒有 agent_id(不退回 session_id)', rr.status === 2, rr.stdout + rr.stderr); }
   no('ps eww(會印出環境變數)', 'a1', 'Bash', { command: 'ps eww' });
+  no('讀總覽頁(含其他帳號)', 'a1', 'Read', { file_path: join(ws, 'review', `${DATE}.html`) });
+  no('cat 核准檔', 'a1', 'Bash', { command: `cat ${join(ws, 'approvals', `${DATE}.json`)}` });
+  no('Grep 整個工作區(含總覽頁)', 'a1', 'Grep', { pattern: 'x', path: ws });
   ok('draft.mjs instructions 本帳號', 'a1', 'Bash', { command: `node ${S('draft.mjs')} instructions ${join(ws, 'accounts', 'cat', 'drafts', DATE, '4')}` });
   no('draft.mjs instructions 別的帳號', 'a1', 'Bash', { command: `node ${S('draft.mjs')} instructions ${join(ws, 'accounts', 'dog', 'drafts', DATE, '1')}` });
   ok('Write post.json', 'a1', 'Write', { file_path: join(draft('cat', 9), 'post.json') });

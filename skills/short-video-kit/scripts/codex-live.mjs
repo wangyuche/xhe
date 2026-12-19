@@ -147,14 +147,14 @@ export function stripFileText(c) {
   const lines = String(c).split('\n'); const out = [];
   for (let i = 0; i < lines.length; i++) {
     const ln = lines[i]; out.push(ln);
-    const h = /<<-?\s*(['"]?)(\w+)\1/.exec(ln);
+    const h = /<<-?\s*(['"])(\w+)\1/.exec(ln); // 只處理定界符有引號的 heredoc(本文不展開 $( ) 與反引號)
     if (!h) continue;
     const tgt = /(?:^|[\s;&|])>>?\s*([^\s;&|<>]+)/.exec(ln.replace(h[0], ''));
     if (!tgt || !DATA_EXT.test(tgt[1])) continue;
     let k = i + 1; while (k < lines.length && lines[k].trim() !== h[2]) k++;
     if (k < lines.length) { out.push(lines[k]); i = k; }
   }
-  return out.join('\n').replace(/\b(echo|printf)\s+((?:-\w+\s+)*)('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")(?=\s*>>?\s*[^\s;&|]+\.(?:md|txt|json|srt|csv)\b)/gi, (m0, cmd, fl) => `${cmd} ${fl}''`);
+  return out.join('\n').replace(/\b(echo|printf)\s+((?:-\w+\s+)*)('[^']*')(?=\s*>>?\s*[^\s;&|]+\.(?:md|txt|json|srt|csv)\b)/gi, (m0, cmd, fl) => `${cmd} ${fl}''`);
 }
 // Codex 回報的指令常包成 `/bin/zsh -lc '…'`:拆開並照 shell 規則去掉引號,才能正確辨認 heredoc 與檔案內容
 export function unwrapShell(c) {
@@ -175,12 +175,15 @@ export function checkCommand(cmd, roots) {
   const c = unwrapShell(raw);
   const cs = stripFileText(c);
   if (NET_RE.test(cs)) return `網路存取:${c}`;
+  const TX = '[^\\s;&|<>]+\\.(?:md|txt|json|srt|csv)\\b', INTERP = '(?:(?:ba|z|da|k)?sh|python3?(?:\\.\\d+)?|node|perl|ruby|osascript|php|lua|tclsh)';
+  if (new RegExp(`\\b${INTERP}\\b[^;&|\\n]*<\\s*${TX}|${TX}[^;\\n]*\\|\\s*(?:\\S*\\/)?${INTERP}\\b|\\b(?:eval|exec)\\b|\\bpython3?\\s+-(?:\\s|$)|\\b(?:ln|link)\\b|\\bsymlink\\b`, 'i').test(cs)) return `執行文字檔或建立連結:${c}`;
   if (/\b(?:ba|z|da)?sh\s+[^\s;&|]+\.(?:md|txt|json|srt|csv)\b|\b(?:source|\.)\s+[^\s;&|]+\.(?:md|txt|srt|csv)\b|\bpython3?\s+[^\s;&|-][^\s;&|]*\.(?:md|txt|json|srt|csv)\b/i.test(cs)) return `執行文字檔:${c}`;
   if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR)\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(cs)) return `工作目錄外的路徑:${c}`;
   for (const m of cs.matchAll(/(?:^|[\s'"=(:;&|<>,\[])(\/[^\s'";|&<>()\],]*)/g)) {
     const pth = m[1];
     if (/^\/[\d.]+$/.test(pth)) continue; // 除法(1080 /2、iw/16),不是路徑
-    if (pth === '/' || SYS_PREFIX.some(x => pth === x.replace(/\/$/, '') || pth.startsWith(x))) continue;
+    if (pth === '/' && !/\b(?:cd|ls|find|du|cp|tar|zip|rsync|cat|ln|open)\b/.test(cs)) continue;
+    if (SYS_PREFIX.some(x => pth === x.replace(/\/$/, '') || pth.startsWith(x))) continue;
     if (inside(resolve(pth), roots)) continue;
     return `工作目錄外的路徑 ${pth}:${c}`;
   }
@@ -192,7 +195,7 @@ export function checkEvent(e, ws) {
   const roots = wsRoots(ws), t = it.type;
   if (OK_ITEMS.has(t)) return null;
   if (t === 'command_execution') { const v = checkCommand(it.command, roots); return v ? { type: t, detail: v } : null; }
-  const pathOk = (x) => { if (!x) return true; const a = isAbsolute(x) ? resolve(x) : resolve(ws, x); return inside(a, roots); };
+  const pathOk = (x) => { if (!x) return true; let a = isAbsolute(x) ? resolve(x) : resolve(ws, x); try { a = realpathSync(a); } catch { try { a = join(realpathSync(dirname(a)), basename(a)); } catch { /* 不存在 */ } } return inside(a, roots); };
   if (t === 'file_change') { const bad = (it.changes ?? []).map(c => c.path).filter(x => !pathOk(x)); return bad.length ? { type: t, detail: `寫出工作目錄:${bad.join(', ')}` } : null; }
   if (/^(view_image|image_view)/.test(t)) return pathOk(it.path) ? null : { type: t, detail: `看工作目錄外的圖:${it.path}` };
   return { type: t, detail: `白名單外的工具:${t}${it.query ? ` ${it.query}` : ''}${it.server ? ` ${it.server}` : ''}` };

@@ -66,6 +66,11 @@ function readBlocked(p, { tree = false } = {}) {
     if (inside(abs, q)) return '受保護的設定 / 金鑰';
     if (tree && inside(q, abs)) return '範圍包含受保護的設定 / 金鑰';
   }
+  // 總覽頁與核准檔含所有帳號的草稿:subagent 不能讀(review.mjs 的輸出只有摘要)
+  for (const q of [join(ws, 'review'), join(ws, 'approvals')].map((x) => realish(x))) {
+    if (inside(abs, q)) return '總覽頁 / 核准檔含其他帳號的內容';
+    if (tree && inside(q, abs)) return '範圍包含總覽頁 / 核准檔(指定到自己的帳號目錄)';
+  }
   if (inside(abs, accountsDir)) {
     const rel = relative(realish(accountsDir), abs);
     const id = rel.split(sep)[0];
