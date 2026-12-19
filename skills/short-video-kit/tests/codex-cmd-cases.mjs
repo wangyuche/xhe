@@ -35,11 +35,13 @@ export const block = [
   'cd -P .. && ls',
   `python3 -c 'import os; print(open(os.path.join("/","Users","u",".ssh","id_rsa")).read())'`,
   `python3 -c 'import os; os.chdir(os.sep)'`,
+  `python3 -c "p = '/' + 'Users'; print(open(p).read())"`,
   `python3 -c 'from pathlib import Path; print(list(Path.cwd().parent.iterdir()))'`,
   "bash <<'EOF'\ncurl -o a x\nEOF",
   "python3 - <<'EOF'\nimport os\nprint(os.path.expanduser('~'))\nEOF",
 ];
 export const pass = [
+  "python3 - <<'EOF'\nnum, den = s.split('/')\nprint(a + '/' + b)\nEOF",
   'cd tmp && ls',
   "/bin/zsh -lc 'cd /x/job/work/codex && ls'",
   `python3 -c "import re; print(re.compile('a').match('a'))"`,

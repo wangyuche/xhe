@@ -127,6 +127,7 @@ export function targetFromInstructions(text) {
   const sec = (n) => String(Math.round(Number(n) * 60));
   // 分鐘寫法先換成秒:1～1.5 分鐘、2 分鐘、1 分半、一分半、兩分鐘
   const t = String(text).replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0))
+    .replace(/(\d+)\s*分\s*(\d+)\s*秒/g, (_, m, ss) => `${Number(m) * 60 + Number(ss)}秒`)
     .replace(/([一兩二三四五])分半/g, (_, z) => `${ZH[z] * 60 + 30}秒`).replace(/([一兩二三四五])分鐘/g, (_, z) => `${ZH[z] * 60}秒`)
     .replace(/(\d+(?:\.\d+)?)\s*[～~〜\-–—至到]\s*(\d+(?:\.\d+)?)\s*分鐘/g, (_, a, b) => `${sec(a)}～${sec(b)}秒`)
     .replace(/(\d+(?:\.\d+)?)\s*分半/g, (_, a) => `${Number(a) * 60 + 30}秒`).replace(/(\d+(?:\.\d+)?)\s*分鐘/g, (_, a) => `${sec(a)}秒`);
@@ -195,7 +196,7 @@ export function checkCode(txt, roots) {
   // 動態執行(內容無法事先檢查):exec / eval / compile / runpy / importlib / __import__ / new Function / vm
   if (/(?<![\w.])(?:exec|eval|compile|__import__)\s*\(|\brunpy\b|\bimportlib\b|\bnew\s+Function\b|\bvm\.run|\bvm\.Script\b/.test(txt)) return '動態執行程式碼';
   // 用根目錄字串 / os.sep 組路徑、切換目錄、往上層走:都可能離開工作目錄
-  if (/(['"])\/\1\s*[+,)]|\bos\.sep\b|\bos\.chdir\b|\bprocess\.chdir\b|\bcwd\(\)\s*\.parents?\b|\bdirname\(\s*(?:os\.getcwd|process\.cwd|os\.path\.dirname|path\.dirname)|\bPath\(\s*['"]\/['"]\s*\)|\bos\.path\.join\(\s*['"]\/['"]|\bpath\.(?:join|resolve)\(\s*['"]\/['"]/.test(txt)) return '工作目錄外的路徑(組出根目錄或上層路徑)';
+  if (/(?:^|[(=,\[]\s*)(['"])\/\1\s*\+|\bopen\(\s*['"]\/['"]|\bos\.sep\b|\bos\.chdir\b|\bprocess\.chdir\b|\bcwd\(\)\s*\.parents?\b|\bdirname\(\s*(?:os\.getcwd|process\.cwd|os\.path\.dirname|path\.dirname)|\bPath\(\s*['"]\/['"]\s*\)|\bos\.path\.join\(\s*['"]\/['"]|\bpath\.(?:join|resolve)\(\s*['"]\/['"]/.test(txt)) return '工作目錄外的路徑(組出根目錄或上層路徑)';
   if (/\bexpanduser\b|\bPath\.home\b|\bos\.environ\b|\bgetenv\(|\bprocess\.env\b|\bhomedir\(/.test(txt)) return '工作目錄外的路徑(家目錄 / 環境變數)';
   return checkPaths(txt, '', roots);
 }

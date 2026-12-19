@@ -344,6 +344,7 @@ if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
     { const g = t('整段影片約 30～40 秒'); if (g.min !== 30 || g.max !== 40) bad.push('整段影片 → ' + JSON.stringify(g)); }
     { const g = t('影片長度 1～1.5 分鐘'); if (g.min !== 60 || g.max !== 90) bad.push('分鐘範圍 → ' + JSON.stringify(g)); }
     { const g = t('影片一分半以內'); if (g.max !== 90) bad.push('一分半 → ' + JSON.stringify(g)); }
+    { const g = t('全片 1分30秒以內'); if (g.max !== 90) bad.push('1分30秒 → ' + JSON.stringify(g)); }
     for (const [n, want] of xc.scoreCases) { const got = m.scoreNums(n); if (JSON.stringify(got) !== JSON.stringify(want)) bad.push('scoreNums ' + n + ' → ' + JSON.stringify(got)); }
     process.exit(okT && !bad.length ? 0 : (console.error(JSON.stringify({okT,bad})),1));
   " && ok "codex-live:片長取全片範圍(不取「每 5～8 秒」這類片段描述);指令內容不剝除照實檢查(文字檔用檔案編輯工具寫);除號不算路徑;$( )、stdin / 管線執行文字檔、heredoc 餵直譯器、ln 連結到根目錄都擋;腳本內容也掃;「N 秒以內」不加容許值" || bad "codex-live 片長 / 檔案內容判斷"
