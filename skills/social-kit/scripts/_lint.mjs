@@ -111,7 +111,7 @@ export function lintDraft(dir, ctx) {
   // 影片旁白是 AI 合成(Qwen3-TTS / BlueMagpie):有影片或等影片的草稿一律 ai_generated,內文要有「AI 合成語音」
   if (pending || media.some((m) => m?.type === 'video')) {
     if (post.ai_generated !== true) errors.push('有影片(AI 配音)的草稿 ai_generated 要是 true');
-    if (!text.includes('AI 合成語音')) errors.push('有影片的草稿內文要標示「AI 合成語音」');
+    if (!/AI\s*合成語音/.test(text)) errors.push('有影片的草稿內文要標示「AI 合成語音」'); // 和 codex-live 的判斷一致(空白可有可無)
   }
   const status = errors.length ? 'fail' : pending ? 'pending' : 'pass';
   return { status, errors, warnings };

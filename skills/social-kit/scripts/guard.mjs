@@ -63,8 +63,11 @@ function protectedPaths() {
 function readBlocked(p, { tree = false } = {}) {
   const abs = realish(isAbsolute(p) ? p : resolve(input.cwd || process.cwd(), p));
   if (/^\.env/.test(basename(abs))) return '.env 檔';
+  // Claude Code 把太長的工具輸出存到 ~/.claude/projects/<專案>/tool-results/,要讓 agent 讀得到自己的輸出
+  const tr = relative(realish(join(homedir(), '.claude', 'projects')), abs).split(sep);
+  const toolResult = tr.length >= 3 && tr[0] !== '..' && !isAbsolute(tr[0]) && tr[1] === 'tool-results' && !tree;
   for (const q of protectedPaths()) {
-    if (inside(abs, q)) return '受保護的設定 / 金鑰';
+    if (inside(abs, q) && !toolResult) return '受保護的設定 / 金鑰';
     if (tree && inside(q, abs)) return '範圍包含受保護的設定 / 金鑰';
   }
   // 總覽頁與核准檔含所有帳號的草稿:subagent 不能讀(review.mjs 的輸出只有摘要)

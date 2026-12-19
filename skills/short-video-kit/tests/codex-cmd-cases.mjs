@@ -21,6 +21,7 @@ export const pass = [
   "python3 - <<'EOF'\nstep = dur / 6\nprint(step)\nEOF",
   "cat <<'EOF' > tmp/sample.py\nstep = dur / 6\nEOF",
   'ffmpeg -i recording.mp4 -vf scale=iw/2:ih/2 tmp/a.mp4',
+  "python3 - <<'EOF'\nx = (w - 1080) // 2\nprint('/'.join(['a', 'b']))\nEOF",
 ];
 // 腳本內容(Codex 用檔案編輯工具寫的):[檔名, 內容, 要被擋?]
 export const scripts = [

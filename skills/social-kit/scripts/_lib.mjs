@@ -221,14 +221,19 @@ export function scanText(text, { paths = true, extra = [] } = {}) {
 // ---------- 媒體資訊 ----------
 export function imageSize(p) {
   const b = readFileSync(p);
-  if (b.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { format: 'png', width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
-  if (b[0] === 0xff && b[1] === 0xd8) {
+  // 壞檔(截斷、填充位元組)回 null,不丟例外
+  if (b.length >= 24 && b.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { format: 'png', width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
     let i = 2;
-    while (i < b.length) {
+    while (i + 3 < b.length) {
       if (b[i] !== 0xff) { i++; continue; }
       const m = b[i + 1];
-      if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { format: 'jpeg', height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) };
-      i += 2 + b.readUInt16BE(i + 2);
+      if (m === 0xff) { i++; continue; } // 填充
+      if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; } // 沒有長度欄位的標記
+      if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return i + 8 < b.length ? { format: 'jpeg', height: b.readUInt16BE(i + 5), width: b.readUInt16BE(i + 7) } : null;
+      const len = b.readUInt16BE(i + 2);
+      if (len < 2) return null;
+      i += 2 + len;
     }
   }
   return null;

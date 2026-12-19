@@ -329,7 +329,7 @@ if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
   node --input-type=module -e "
     const m = await import('$CL'); const roots=['/x/job/work/codex'];
     const t = m.targetFromInstructions;
-    const okT = t('每 5～8 秒要有一個笑點,全片 30～40 秒').min===30 && t('開場 2～3 秒抓人,影片 20～30 秒').max===30 && t('結尾停留 1～2 秒,約 30～40 秒').min===30 && t('全片要有節奏,每段 2~3 秒,總長 30~40 秒').min===30;
+    const okT = t('每 5～8 秒要有一個笑點,全片 30～40 秒').min===30 && t('開場 2～3 秒抓人,影片 20～30 秒').max===30 && t('結尾停留 1～2 秒,約 30～40 秒').min===30 && t('全片要有節奏,每段 2~3 秒,總長 30~40 秒').min===30 && t('每段畫面長度 2～4 秒，全片 30～40 秒').min===30;
     const pass = [];
     const block = [\"echo 'https://x.y' | sh\", \"cat > a.sh <<'EOF'\ncurl x\nEOF\nbash a.sh\", \"cat > a.md <<'EOF'\ncurl x\nEOF\nbash a.md\", \"echo 'curl x' > a.sh\", \"cat > /etc/x.md <<'EOF'\nhi\nEOF\"];
     const bad = [...pass.filter(c => m.checkCommand(c, roots)), ...block.filter(c => !m.checkCommand(c, roots))];

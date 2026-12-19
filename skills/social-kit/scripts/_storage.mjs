@@ -60,7 +60,9 @@ export class Storage {
   list() {
     const f = fake();
     if (f) { const d = join(f.dir, 'social-kit'); return existsSync(d) ? readdirSync(d).map((x) => `${PREFIX}${x}`) : []; }
-    const outp = this._gcloud(['storage', 'ls', `gs://${this.cfg.SK_GCS_BUCKET}/${PREFIX}`]).trim();
+    let outp;
+    try { outp = this._gcloud(['storage', 'ls', `gs://${this.cfg.SK_GCS_BUCKET}/${PREFIX}`]).trim(); }
+    catch (e) { if (/matched no objects|One or more URLs matched no/i.test(String(e.message))) return []; throw e; } // 前綴是空的 = 沒有殘留
     return outp ? outp.split('\n').map((l) => l.replace(`gs://${this.cfg.SK_GCS_BUCKET}/`, '')) : [];
   }
 

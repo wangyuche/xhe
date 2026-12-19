@@ -177,6 +177,11 @@ try {
     r = run('lint.mjs', [draft('cat', 4)]);
     t('video-brief.json 壞掉 → 只有這則 fail,不中斷(結束碼 1、有 results)', r.code === 1 && r.json?.results?.[0]?.errors.some((e) => e.includes('video-brief.json')), r.out + r.err);
     writeFileSync(bp, keepB); }
+  { const { imageSize } = await import(join(KIT, 'scripts', '_lib.mjs'));
+    const tj = join(root, 'trunc.jpg'); writeFileSync(tj, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00]));
+    const pj = join(root, 'pad.jpg'); writeFileSync(pj, Buffer.from([0xff, 0xd8, 0xff, 0xff, 0xff, 0xc0, 0x00]));
+    let okj = true; try { okj = imageSize(tj) === null && imageSize(pj) === null; } catch { okj = false; }
+    t('截斷 / 填充的 JPEG → imageSize 回 null,不丟例外', okj); }
   r = run('lint.mjs', ['cat', DATE]);
   t('影片待補 → pending、其他通過', r.code === 0 && r.json.summary.pending === 1 && r.json.summary.fail === 0, r.out);
   r = run('sources.mjs', ['commit', 'cat', DATE]);
@@ -332,6 +337,8 @@ try {
   { const rr = spawnSync(process.execPath, [S('guard.mjs'), '--test', JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } })], { env, encoding: 'utf8' });
     t('擋下:沒有 agent_id(不退回 session_id)', rr.status === 2, rr.stdout + rr.stderr); }
   no('ps eww(會印出環境變數)', 'a1', 'Bash', { command: 'ps eww' });
+  ok('讀 Claude Code 存的長工具輸出', 'a1', 'Read', { file_path: join(process.env.HOME, '.claude', 'projects', 'p', 'tool-results', 'x.txt') });
+  no('讀 ~/.claude 其他檔', 'a1', 'Read', { file_path: join(process.env.HOME, '.claude', 'projects', 'p', 'session.jsonl') });
   { const G2 = join(process.env.HOME, '.claude', 'skills', 'game-art-kit', 'scripts', 'sprite.mjs');
     if (existsSync(G2)) no('sprite.mjs 用相對路徑碰其他帳號', 'a1', 'Bash', { command: `node ${G2} check ${join(ws, 'accounts', 'cat', 'drafts', DATE, '2', 'media', '1.jpg')} ../../dog/drafts/${DATE}/1/media/1.jpg` }); }
   no('review.mjs(主 agent 才能跑)', 'a1', 'Bash', { command: `node ${S('review.mjs')} ${DATE}` });
