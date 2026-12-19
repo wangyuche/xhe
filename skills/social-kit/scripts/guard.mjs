@@ -131,7 +131,13 @@ function checkBash(cmd) {
     if (prog === 'date') { if (rest.some((a) => !/^[+-]/.test(a))) deny('date 只准 +格式 與選項'); if (rest.some((a) => /^-[a-zA-Z]*[rf]/.test(a))) deny('date 不能讀檔(-r / -f)'); return allow('date'); }
     for (const [k, a] of rest.entries()) {
       if (['head', 'tail'].includes(prog) && /^\d+$/.test(a) && /^-[nc]$/.test(rest[k - 1] || '')) continue;
-      if (a.startsWith('-')) { if (prog === 'ls' && /R/.test(a)) deny('ls 不能遞迴'); continue; }
+      if (a.startsWith('-')) {
+        // 選項只准各指令固定的幾個(路徑黏在選項後面、--files-from 這類會繞過檢查)
+        const OPT = { ls: /^-[lahtSrF1]+$/, cat: /^-[nbsvetu]+$/, head: /^-(?:[nc]\d*|\d+)$/, tail: /^-(?:[nc]\d*|\d+)$/, wc: /^-[lwcm]+$/, shasum: /^-a$|^-[bp]$/, file: /^-[bLi]+$/, pwd: /^-[LP]$/ }[prog];
+        if (!OPT || !OPT.test(a)) deny(`${prog} 不允許選項 ${a}`);
+        continue;
+      }
+      if (prog === 'shasum' && rest[k - 1] === '-a') { if (!/^(?:1|256|512)$/.test(a)) deny('shasum -a 只准 1 / 256 / 512'); continue; }
       const why = readBlocked(a, { tree: prog === 'ls' }); if (why) deny(`${prog} ${a}:${why}`);
     }
     return allow(prog);

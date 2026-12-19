@@ -352,6 +352,10 @@ try {
   no('cat ~/Library 底下的檔', 'a1', 'Bash', { command: `cat ${join(process.env.HOME, 'Library', 'Preferences', 'x.plist')}` });
   ok('讀 kit 的 SKILL.md', 'a1', 'Read', { file_path: join(KIT, 'SKILL.md') });
   ok('date +%a', 'a1', 'Bash', { command: 'date +%a' });
+  no('file -f 黏路徑讀設定', 'a1', 'Bash', { command: `file -f${join(process.env.HOME, '.config', 'social-kit', 'config')}` });
+  no('file --files-from=', 'a1', 'Bash', { command: `file --files-from=${join(process.env.HOME, '.config', 'social-kit', 'config')}` });
+  ok('shasum -a 256 kit 檔', 'a1', 'Bash', { command: `shasum -a 256 ${join(KIT, 'SKILL.md')}` });
+  ok('ls -la 自己帳號', 'a1', 'Bash', { command: `ls -la ${join(ws, 'accounts', 'cat')}` });
   ok('card.mjs 標題含 / 與 .Up', 'a1', 'Bash', { command: `node ${S('card.mjs')} ${join(ws, 'accounts', 'cat', 'drafts', DATE, '1')} --title '12/25 聖誕 Ver.Up' --bg '#112233' --fg '#ffffff'` });
   ok('head -n 5 kit 檔', 'a1', 'Bash', { command: `head -n 5 ${join(KIT, 'SKILL.md')}` });
   no('date -r 讀檔', 'a1', 'Bash', { command: 'date -r /etc/hosts' });
