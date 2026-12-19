@@ -164,8 +164,17 @@ try {
     t('實況影片只標「AI 合成語音」即可(不要求圖片標示語)', r.json?.results?.[0]?.status === 'pending', r.out);
     writeFileSync(pp, keepP); writeFileSync(bp, keepB); }
   { const d4 = draft('cat', 4), bp = join(d4, 'video-brief.json'), keepB = readFileSync(bp, 'utf8');
+    mkdirSync(join(ws, 'templates', 't1'), { recursive: true });
+    writeFileSync(bp, JSON.stringify({ ...JSON.parse(keepB), mode: 'template', template_dir: join(ws, 'templates', 't1'), voice_profile: join(acct('cat'), 'voice.json') }));
     r = run('draft.mjs', ['instructions', d4]);
-    t('template brief 不能抽 Codex 指令', r.code === 2, r.out + r.err);
+    t('template brief:檢查並輸出模板與聲音路徑', r.code === 0 && r.json?.template_dir === realpathSync(join(ws, 'templates', 't1')), r.out + r.err);
+    writeFileSync(bp, JSON.stringify({ ...JSON.parse(keepB), mode: 'template', template_dir: join(ws, 'templates', 't1'), voice_profile: join(acct('dog'), 'voice.json') }));
+    r = run('draft.mjs', ['instructions', d4]);
+    t('template brief 用別的帳號的聲音 → 拒絕', r.code === 1, r.out + r.err);
+    writeFileSync(bp, JSON.stringify({ ...JSON.parse(keepB), mode: 'template', template_dir: root }));
+    r = run('draft.mjs', ['instructions', d4]);
+    t('template brief 的模板不在 templates/ → 拒絕', r.code === 1, r.out + r.err);
+    writeFileSync(bp, keepB);
     const pp = join(acct('cat'), 'persona.md'), keepPer = readFileSync(pp, 'utf8');
     writeFileSync(pp, keepPer.replace(/## 影片風格\n/, '## 影片風格\n實況。\n### Codex 影片指令\n第一行指令。\n\n  第二行 保留空白 ✓\n'));
     mkdirSync(join(acct('cat'), 'recordings'), { recursive: true }); const recF = join(acct('cat'), 'recordings', 'r1.mp4'); const hadRec = existsSync(recF); if (!hadRec) writeFileSync(recF, 'x');

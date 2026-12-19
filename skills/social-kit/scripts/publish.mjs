@@ -80,7 +80,7 @@ try {
     const hi = hp?.items.find((x) => x.account === id && String(x.n) === n);
     if (!hi || hi.sha256 !== a.sha256 || hi.status !== 'pass') { r.status = 'rejected'; r.reason = '核准時看的總覽頁版本找不到這則,或內容 / 狀態不符'; continue; }
     if (!String(a.user_text || '').trim()) { r.status = 'rejected'; r.reason = '核准檔沒有使用者原話'; continue; }
-    const lint = lintDraft(dir, { accountDir: ad, date });
+    let lint; try { lint = lintDraft(dir, { accountDir: ad, date }); } catch (e) { lint = { status: 'fail', errors: [`lint 例外:${redact(e.message)}`] }; }
     if (lint.status !== 'pass') { r.status = 'rejected'; r.reason = `lint ${lint.status}:${lint.errors.join(';')}`; continue; }
     if (!enabled) { r.status = 'rejected'; r.reason = '帳號未啟用'; continue; }
     const post = loadPost(dir);

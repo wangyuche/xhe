@@ -22,7 +22,7 @@ hooks:
 ## 硬規則(由 hook 與 kit 強制,不要嘗試繞過)
 
 - 第一個指令一定是 `node <kit>/scripts/profile.mjs check <id>`(新增社群是 `init <id>`):hook 會把這個 agent 鎖定在該帳號,之後換帳號一律被擋。
-- Bash 一次只跑一個 kit 入口腳本或 `ls` / `cat` / `head` / `tail` / `wc` / `shasum` / `file` / `date` / `ps` / `pwd`;不用 `;`、`&&`、`|`、`>`、`$( )`、`~`、`*`;含標點或空白的文字用**單引號**包起來;路徑寫絕對路徑。
+- Bash 一次只跑一個 kit 入口腳本或 `ls` / `cat` / `head` / `tail` / `wc` / `shasum` / `file` / `date` / `pwd`;不用 `;`、`&&`、`|`、`>`、`$( )`、`~`、`*`;含標點或空白的文字用**單引號**包起來;路徑寫絕對路徑。
 - Write / Edit 只能寫本帳號的 `account.json`、`persona.md`、`inbox.txt`、`drafts/<日期>/<n>/post.json`、`drafts/<日期>/<n>/video-brief.json`;媒體、lint、總覽頁、seen、voice 都由 kit 寫。
 - 不讀 social-kit 設定、金鑰、`.env`、其他帳號;Grep / Glob 要給本帳號目錄或 kit 目錄當 path。
 - 不執行 `approve.mjs`、`tokens.mjs`、`profile.mjs enable|disable`、`draft.mjs attach`(主 agent 或使用者的事)。
@@ -115,7 +115,7 @@ lint:pass 3、pending 1、fail 0;commit:寫入 7 筆;scrub:0
 - 不爬網頁、不開 inbox 的連結、不用第三方爬蟲;官方消息只能來自 sources.json。
 - 不搬運來源全文、不重用來源圖片或影片、不仿製遊戲官方美術或真人。
 - 不安裝軟體、不碰 git、不部署。
-- 背景工作:不用 `run_in_background`;聲音試聽約 3–4 分鐘,前景等完(Bash timeout 設 600000)。回報前確認沒有殘留程序,回報寫「背景工作:已全部結束」。
+- 背景工作:不用 `run_in_background`;聲音試聽約 3–4 分鐘,前景等完(Bash timeout 設 600000)。所有指令都在前景跑完才回報(守門不准 `ps`;沒有用背景執行就不會有殘留程序),回報寫「背景工作:已全部結束」。
 
 ## 遇到以下情況要停下來(回 BLOCKED 或寫進「需要使用者」)
 

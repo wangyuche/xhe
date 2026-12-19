@@ -123,7 +123,13 @@ function listOutside(p) {
 
 // ---------- 目標長度(從使用者指令解析)----------
 export function targetFromInstructions(text) {
-  const t = String(text).replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));
+  const ZH = { 一: 1, 兩: 2, 二: 2, 三: 3, 四: 4, 五: 5 };
+  const sec = (n) => String(Math.round(Number(n) * 60));
+  // 分鐘寫法先換成秒:1～1.5 分鐘、2 分鐘、1 分半、一分半、兩分鐘
+  const t = String(text).replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0))
+    .replace(/([一兩二三四五])分半/g, (_, z) => `${ZH[z] * 60 + 30}秒`).replace(/([一兩二三四五])分鐘/g, (_, z) => `${ZH[z] * 60}秒`)
+    .replace(/(\d+(?:\.\d+)?)\s*[～~〜\-–—至到]\s*(\d+(?:\.\d+)?)\s*分鐘/g, (_, a, b) => `${sec(a)}～${sec(b)}秒`)
+    .replace(/(\d+(?:\.\d+)?)\s*分半/g, (_, a) => `${Number(a) * 60 + 30}秒`).replace(/(\d+(?:\.\d+)?)\s*分鐘/g, (_, a) => `${sec(a)}秒`);
   // 指令裡可能有好幾個「N～M 秒」(節奏、開場、結尾停留…):先找前面有「全片 / 片長 / 影片長度 / 總長」的,
   // 其次排除前面是「每 / 開場 / 前 / 結尾 / 停留 / hook」這類片段描述的,最後才退回第一個
   const RANGE = /(\d+(?:\.\d+)?)\s*(?:秒)?\s*[～~〜\-–—至到]\s*(\d+(?:\.\d+)?)\s*秒/g;

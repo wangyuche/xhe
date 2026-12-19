@@ -31,7 +31,14 @@ export function lintDraft(dir, ctx) {
   const errors = [], warnings = [];
   let post;
   try { post = loadPost(dir); } catch (e) { return { status: 'fail', errors: [e.message], warnings }; }
+  if (!post || typeof post !== 'object' || Array.isArray(post)) return { status: 'fail', errors: ['post.json 要是物件'], warnings };
   for (const k of Object.keys(post)) if (!POST_KEYS.includes(k)) errors.push(`post.json 有未知欄位 ${k}`);
+  // 型別不對就判這則失敗(不丟例外,不中斷發布 / 總覽頁)
+  if (typeof post.text !== 'string') errors.push('text 要是字串');
+  if (post.media != null && (!Array.isArray(post.media) || post.media.some((m) => !m || typeof m !== 'object' || typeof m.path !== 'string' || typeof m.type !== 'string'))) errors.push('media 要是 [{path, type}] 陣列');
+  if (post.source != null && (typeof post.source !== 'object' || ['platform', 'author', 'permalink'].some((k) => post.source[k] != null && typeof post.source[k] !== 'string'))) errors.push('source 的 platform / author / permalink 要是字串');
+  if (post.link != null && typeof post.link !== 'string') errors.push('link 要是字串');
+  if (errors.length) return { status: 'fail', errors, warnings };
   // 不用 readJSON(壞檔會 process.exit):一個檔壞掉只讓這則草稿 fail,不中斷總覽頁或發布
   const safeJSON = (p, fb, label) => { if (!existsSync(p)) { if (fb === undefined) errors.push(`找不到 ${label}`); return fb ?? {}; } try { return JSON.parse(readFileSync(p, 'utf8')); } catch { errors.push(`${label} 不是合法 JSON`); return fb ?? {}; } };
   const account = safeJSON(join(accountDir, 'account.json'), undefined, 'account.json');

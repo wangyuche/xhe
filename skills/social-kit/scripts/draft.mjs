@@ -53,7 +53,17 @@ if (cmd === 'next') {
   const bp = join(d.dir, 'video-brief.json');
   if (!existsSync(bp)) fail('沒有 video-brief.json', 2);
   const brief = JSON.parse(readFileSync(bp, 'utf8'));
-  if (brief.mode !== 'codex-gameplay') fail('只有 codex-gameplay 的 brief 需要 Codex 影片指令', 2);
+  // 模板模式:沒有 Codex 指令,只檢查模板目錄在 <ws>/templates/、聲音設定檔是本帳號 voice.json,輸出驗證後的路徑
+  if (brief.mode === 'template') {
+    const ad0 = accountDir(ws, d.id), voice0 = join(ad0, 'voice.json');
+    if (brief.voice_profile && resolve(String(brief.voice_profile)) !== voice0) fail('brief 的 voice_profile 要是本帳號的 voice.json', 1);
+    let td; try { td = realpathSync(String(brief.template_dir || '')); } catch { fail('brief 的 template_dir 不存在', 1); }
+    const troot = realpathSync(join(ws, 'templates'));
+    if (!isAbsolute(String(brief.template_dir)) || dirname(td) !== troot) fail('brief 的 template_dir 要是 <ws>/templates/<名稱>', 1);
+    out({ mode: 'template', template_dir: td, voice_profile: voice0 });
+    process.exit(0);
+  }
+  if (brief.mode !== 'codex-gameplay') fail('brief 的 mode 要是 template 或 codex-gameplay', 2);
   const persona = readFileSync(join(accountDir(ws, d.id), 'persona.md'), 'utf8');
   // 取 ### Codex 影片指令 到下一個 ## / ### 標題(或檔尾)之間的原文
   const m = persona.match(/^###[ \t]+Codex 影片指令[ \t]*\r?\n([\s\S]*?)(?=^#{2,3}[ \t]|(?![\s\S]))/m);
