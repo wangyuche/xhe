@@ -213,9 +213,11 @@ try {
   spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10', '-t', '1', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-y', bad]);
   r = run('draft.mjs', ['attach', draft('cat', 4), bad]);
   t('attach 非 9:16 影片 → 拒絕', r.code === 1, r.out + r.err);
+  run('card.mjs', [draft('cat', 4), '--title', '先配的圖', '--bg', '#ffffff', '--fg', '#000000']);
   r = run('draft.mjs', ['attach', draft('cat', 4), vid]);
   rmSync(vid);
   t('attach 9:16 影片、移除 video_pending', r.code === 0 && !JSON.parse(readFileSync(join(draft('cat', 4), 'post.json'), 'utf8')).video_pending, r.out + r.err);
+  t('attach 後只剩影片一個媒體(取代先配的圖)', JSON.stringify(JSON.parse(readFileSync(join(draft('cat', 4), 'post.json'), 'utf8')).media) === JSON.stringify([{ path: 'media/video.mp4', type: 'video' }]));
   r = run('lint.mjs', [draft('cat', 4)]);
   t('attach 後重跑 lint 通過', r.code === 0 && r.json.results[0].status === 'pass', r.out);
   r = run('review.mjs', [DATE]);
@@ -337,6 +339,9 @@ try {
   { const rr = spawnSync(process.execPath, [S('guard.mjs'), '--test', JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } })], { env, encoding: 'utf8' });
     t('擋下:沒有 agent_id(不退回 session_id)', rr.status === 2, rr.stdout + rr.stderr); }
   no('ps eww(會印出環境變數)', 'a1', 'Bash', { command: 'ps eww' });
+  no('讀 ~/.git-credentials(白名單外)', 'a1', 'Read', { file_path: join(process.env.HOME, '.git-credentials') });
+  no('cat ~/Library 底下的檔', 'a1', 'Bash', { command: `cat ${join(process.env.HOME, 'Library', 'Preferences', 'x.plist')}` });
+  ok('讀 kit 的 SKILL.md', 'a1', 'Read', { file_path: join(KIT, 'SKILL.md') });
   { const G3 = (ti, sid) => spawnSync(process.execPath, [S('guard.mjs'), '--test', JSON.stringify({ agent_id: 'a1', session_id: sid, tool_name: 'Read', tool_input: ti, cwd: root })], { env, encoding: 'utf8' });
     const sid = 'sess-12345678';
     t('讀這個 session 存的長工具輸出 → 允許', G3({ file_path: join(process.env.HOME, '.claude', 'projects', 'p', sid, 'tool-results', 'x.txt') }, sid).status === 0);

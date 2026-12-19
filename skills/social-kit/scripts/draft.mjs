@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { loadConfig, workspace, accountDir, parseDraftDir, checkId, checkDate, today, out, fail, imageSize, videoInfo, mediaType, inside } from './_lib.mjs';
-import { draftHash, draftNumbers, loadPost } from './_draft.mjs';
+import { draftHash, draftNumbers, loadPost, nextMediaRel } from './_draft.mjs';
 
 const [cmd, a1, a2] = process.argv.slice(2);
 const ws = workspace(loadConfig());
@@ -40,8 +40,7 @@ if (cmd === 'next') {
   if (mediaType(src) !== 'image') fail('add-media 只收 png / jpg(影片用 attach)', 2);
   const post = loadPost(d.dir);
   mkdirSync(join(d.dir, 'media'), { recursive: true });
-  const k = (post.media || []).length + 1;
-  const rel = `media/${k}.jpg`;
+  const rel = nextMediaRel(d.dir, post);
   const dest = join(d.dir, rel);
   const r = spawnSync('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '90', src, '--out', dest], { encoding: 'utf8' });
   if (r.status !== 0 || !existsSync(dest)) fail(`轉 JPEG 失敗:${r.stderr.slice(0, 200)}`, 1);
@@ -79,9 +78,11 @@ if (cmd === 'next') {
   mkdirSync(join(d.dir, 'media'), { recursive: true });
   const rel = 'media/video.mp4';
   copyFileSync(src, join(d.dir, rel));
-  post.media = [...(post.media || []).filter((m) => m.path !== rel), { path: rel, type: 'video' }];
+  // 每則只能有 1 個媒體:影片取代之前配的圖(圖檔留在 media/ 但不再發布)
+  const replaced = (post.media || []).filter((m) => m.path !== rel).map((m) => m.path);
+  post.media = [{ path: rel, type: 'video' }];
   delete post.video_pending;
   savePost(d.dir, post);
   rmSync(join(d.dir, 'lint.json'), { force: true });
-  out({ attached: rel, width: v.width, height: v.height, duration: v.duration, next: '重跑 lint.mjs 與 review.mjs' });
+  out({ attached: rel, replaced, width: v.width, height: v.height, duration: v.duration, next: '重跑 lint.mjs 與 review.mjs' });
 } else fail('用法:node draft.mjs next|hash|add-media|instructions|attach …', 2);

@@ -82,7 +82,8 @@ function loudness(file) {
   const num = (re) => { const m = L.match(re); return m ? Number(m[1]) : null; };
   return { lufs: num(/I:\s+(-?[\d.]+) LUFS/), truePeak: num(/True peak:\s+Peak:\s+(-?[\d.]+) dBFS/) };
 }
-const frame = (src, t, out) => run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(t), '-i', src, '-frames:v', '1', out], '擷圖');
+// t 超過最後一格時 ffmpeg 結束碼 0 卻不出圖:先夾在 [0, duration − 0.1],擷完確認檔案存在
+const frame = (src, t, out, dur) => { const tt = Number.isFinite(dur) ? Math.min(Math.max(0, t), Math.max(0, dur - 0.1)) : t; run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(tt), '-i', src, '-frames:v', '1', out], '擷圖'); return existsSync(out); };
 
 function parseFlags(argv) {
   const f = { _: [] };
@@ -593,13 +594,14 @@ function verify(f) {
   // 擷圖:成片 6 張(含最後一格)+ 錄影上 edit-plan 宣稱的分數時間點與結算畫面(從原始錄影抽,不信 Codex 的檔)
   const chk = join(p.deliver, 'checks'); rmSync(chk, { recursive: true, force: true }); mkdirSync(chk, { recursive: true });
   const finalFrames = [];
-  for (let i = 0; i < 6; i++) { const t = i === 5 ? Math.max(0, pr.duration - 0.2) : r3(0.1 + (pr.duration - 0.3) * i / 5); const o = join(chk, `final-${i + 1}.png`); frame(fin, t, o); finalFrames.push({ t: r3(t), file: o }); }
+  for (let i = 0; i < 6; i++) { const t = i === 5 ? Math.max(0, pr.duration - 0.2) : r3(0.1 + (pr.duration - 0.3) * i / 5); const o = join(chk, `final-${i + 1}.png`); if (!frame(fin, t, o, pr.duration)) failures.push(`成片 ${r3(t)} 秒擷不到圖`); finalFrames.push({ t: r3(t), file: o }); }
   const plan = JSON.parse(readFileSync(join(p.deliver, 'edit-plan.json'), 'utf8'));
-  const src = st.recording.path;
+  const src = st.recording.path, srcDur = st.recording.duration;
   const claims = [];
-  (plan.scores ?? []).forEach((s, i) => { const o = join(chk, `score-${String(i + 1).padStart(2, '0')}.png`); frame(src, s.t, o); claims.push({ kind: 'score', t: s.t, value: String(s.value), where: s.where ?? null, file: o }); });
-  (plan.segments ?? []).forEach((s, i) => { if (s.score === null || s.score === undefined || !String(s.score).trim()) return; const t = r3((s.in + s.out) / 2); const o = join(chk, `segment-${String(i + 1).padStart(2, '0')}-score.png`); frame(src, t, o); claims.push({ kind: 'segment', t, value: String(s.score), event: s.event, file: o }); });
-  const rs = plan.result_screen; const rsFile = join(chk, 'result-screen.png'); frame(src, r3((rs.in + rs.out) / 2), rsFile);
+  const grab = (t, o, what) => { if (!frame(src, t, o, srcDur)) failures.push(`${what}:錄影 ${t} 秒擷不到圖,無法核對`); };
+  (plan.scores ?? []).forEach((s, i) => { const o = join(chk, `score-${String(i + 1).padStart(2, '0')}.png`); grab(s.t, o, `scores[${i}]`); claims.push({ kind: 'score', t: s.t, value: String(s.value), where: s.where ?? null, file: o }); });
+  (plan.segments ?? []).forEach((s, i) => { if (s.score === null || s.score === undefined || !String(s.score).trim()) return; const t = r3((s.in + s.out) / 2); const o = join(chk, `segment-${String(i + 1).padStart(2, '0')}-score.png`); grab(t, o, `segments[${i}]`); claims.push({ kind: 'segment', t, value: String(s.score), event: s.event, file: o }); });
+  const rs = plan.result_screen; const rsFile = join(chk, 'result-screen.png'); grab(r3((rs.in + rs.out) / 2), rsFile, 'result_screen');
   claims.push({ kind: 'result_screen', t: r3((rs.in + rs.out) / 2), value: rs.score == null ? null : String(rs.score), file: rsFile, compare_with: finalFrames[5].file });
   const out = { width: pr.width, height: pr.height, fps: pr.fps, vcodec: pr.vcodec, pixFmt: pr.pixFmt, acodec: pr.acodec, sampleRate: pr.sampleRate, faststart: fs_,
     duration: pr.duration, target: st.target, range, lufs: ld.lufs, truePeak: ld.truePeak, narration: st.narrate?.duration ?? null,

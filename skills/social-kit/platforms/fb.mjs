@@ -28,7 +28,7 @@ export default {
       const m = media[0];
       const form = new FormData();
       form.append('source', new Blob([readFileSync(m.path)]), basename(m.path));
-      if (m.type === 'video') j = await graph(cfg, 'fb', 'POST', `/${pageId}/videos`, { description: post.text }, token, form);
+      if (m.type === 'video') j = await graph(cfg, 'fb-video', 'POST', `/${pageId}/videos`, { description: post.text }, token, form);
       else j = await graph(cfg, 'fb', 'POST', `/${pageId}/photos`, { caption: post.text }, token, form);
     }
     const id = j.post_id || j.id;

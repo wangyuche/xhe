@@ -84,7 +84,10 @@ function readBlocked(p, { tree = false } = {}) {
     if (!locked) return '還沒鎖定帳號(先跑 profile.mjs check <id>)';
     if (id !== locked) return `其他帳號 ${id}`;
   } else if (tree && inside(accountsDir, abs)) return '範圍包含所有帳號(指定到自己的帳號目錄)';
-  return null;
+  // 白名單:只准鎖定的帳號目錄、kit 目錄、模板、這個 session 的長工具輸出(其他一律不能讀,不靠列舉憑證檔)
+  const okRoots = [acct(), ...kitDirs('social-kit'), ...GAKS, ...MVKS, join(ws, 'templates')].filter(Boolean).map((x) => realish(x));
+  if (toolResult || okRoots.some((r) => inside(abs, r))) return null;
+  return '不在可讀範圍(只能讀自己的帳號目錄、kit 與模板)';
 }
 
 // ---------- shell 字串切詞(只接受簡單引號) ----------

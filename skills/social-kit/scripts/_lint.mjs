@@ -36,7 +36,7 @@ export function lintDraft(dir, ctx) {
   const safeJSON = (p, fb, label) => { if (!existsSync(p)) { if (fb === undefined) errors.push(`找不到 ${label}`); return fb ?? {}; } try { return JSON.parse(readFileSync(p, 'utf8')); } catch { errors.push(`${label} 不是合法 JSON`); return fb ?? {}; } };
   const account = safeJSON(join(accountDir, 'account.json'), undefined, 'account.json');
   if (errors.length) return { status: 'fail', errors, warnings };
-  const persona = parsePersona(readFileSync(join(accountDir, 'persona.md'), 'utf8'));
+  let persona; try { persona = parsePersona(readFileSync(join(accountDir, 'persona.md'), 'utf8')); } catch { return { status: 'fail', errors: ['讀不到 persona.md'], warnings }; }
   const mod = PLATFORM_MODULES[post.platform];
   if (!mod) return { status: 'fail', errors: [`不支援的平台 ${post.platform}`], warnings };
   if (!account.platforms?.[post.platform]) errors.push(`帳號沒有 ${post.platform} 平台`);

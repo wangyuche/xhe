@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { loadConfig, workspace, parseDraftDir, out, fail } from './_lib.mjs';
-import { loadPost } from './_draft.mjs';
+import { loadPost, nextMediaRel } from './_draft.mjs';
 
 const args = process.argv.slice(2);
 const dirArg = args.shift();
@@ -40,7 +40,7 @@ try {
   if (!existsSync(png)) fail(`Chrome 截圖失敗:${(r.stderr || '').slice(0, 200)}`, 1);
   const post = loadPost(d.dir);
   mkdirSync(join(d.dir, 'media'), { recursive: true });
-  const rel = `media/${(post.media || []).length + 1}.jpg`;
+  const rel = nextMediaRel(d.dir, post);
   const c = spawnSync('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '90', png, '--out', join(d.dir, rel)], { encoding: 'utf8' });
   if (c.status !== 0) fail('轉 JPEG 失敗', 1);
   post.media = [...(post.media || []), { path: rel, type: 'image' }];

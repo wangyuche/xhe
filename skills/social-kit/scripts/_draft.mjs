@@ -1,5 +1,5 @@
 // social-kit:草稿共用(雜湊、讀取、列舉)。
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, isAbsolute } from 'node:path';
 import { sha256, inside, listDirs, readJSON } from './_lib.mjs';
 
@@ -12,6 +12,12 @@ export function loadPost(dir) {
 }
 
 /** 媒體路徑:post.json 裡寫相對草稿目錄的路徑(例如 media/1.jpg);回傳絕對路徑,不在草稿目錄的 media/ 底下就丟錯。 */
+/** 下一個媒體檔名 media/<n>.jpg:取 media/ 既有檔與 post.media 的最大編號 + 1(不覆寫既有檔) */
+export function nextMediaRel(dir, post) {
+  const nums = [...(post.media || []).map((m) => m.path), ...(existsSync(join(dir, 'media')) ? readdirSync(join(dir, 'media')).map((f) => `media/${f}`) : [])]
+    .map((p) => Number((/^media\/(\d+)\./.exec(p) || [])[1])).filter((n) => n > 0);
+  return `media/${(nums.length ? Math.max(...nums) : 0) + 1}.jpg`;
+}
 export function mediaAbs(dir, m) {
   if (!m || typeof m.path !== 'string') throw new Error('media 項目缺 path');
   if (isAbsolute(m.path)) throw new Error(`media 路徑要相對草稿目錄(例如 media/1.jpg):${m.path}`);
