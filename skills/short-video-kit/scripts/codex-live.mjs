@@ -198,12 +198,17 @@ function checkShell(sh, c, roots) {
     const v = SHELL_RE.test(m[1]) ? checkCommand(code, roots) : checkCode(code, roots);
     if (v) return String(v).includes(c) ? v : `${v}:${c}`;
   }
+  // 已檢查過的行內程式碼換成佔位字,不再逐段當指令看(open(、nc= 這類不是指令)
+  sh = sh.replace(/((?:^|[\s;&|(`])(?:\S*\/)?(?:python3?(?:\.\d+)?|node|perl|ruby)\s+(?:-[\w-]+\s+)*?-(?:c|e|-eval|\w*c)\s+)("(?:[^"\\]|\\.)*"|'[^']*')/g, '$1CODE');
+  // <( … ) 程序替換餵給直譯器 / source:等於執行產生出來的內容
+  if (/(?:^|[\s;&|(`])(?:\S*\/)?(?:(?:ba|z|da|k)?sh|python3?(?:\.\d+)?|node|perl|ruby|source|\.)\s+(?:-\S+\s+)*<\s*\(/.test(sh)) return `執行程序替換的內容:${c}`;
   // 單一 & (背景執行)也是分隔;>&、2>&1、&> 不是
   const parts = sh.split(/(\n|;|&&|\|\||\||(?<![>&<])&(?![>&])|\$\(|`|\(|\)|\{|\})/);
   let prevSep = '';
   for (let k = 0; k < parts.length; k += 2) {
     let seg = parts[k].trim(); const sep = prevSep; prevSep = parts[k + 1] || '';
-    seg = seg.replace(/^(?:(?:\w+=\S*|then|do|else|elif|if|while|until|!|time|command|builtin|nohup|xargs(?:\s+-\S+)*)\s+)+/, '');
+    // 包裝指令(env、timeout、nice…)後面才是真正執行的指令
+    seg = seg.replace(/^(?:(?:\w+=\S*|then|do|else|elif|if|while|until|!|time|command|builtin|nohup|xargs(?:\s+-\S+)*|env(?:\s+-\S+)*|timeout(?:\s+-\S+)*\s+\d+[smhd]?|gtimeout(?:\s+-\S+)*\s+\d+[smhd]?|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|stdbuf(?:\s+-\S+)*|caffeinate(?:\s+-\S+)*|arch(?:\s+-\S+)*|sudo(?:\s+-\S+)*)\s+)+/, '');
     if (!seg) continue;
     const w = words(seg);
     const base = (w[0] || '').split('/').pop();

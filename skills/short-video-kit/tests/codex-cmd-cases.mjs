@@ -24,10 +24,17 @@ export const block = [
   `python3 -c "import os; os.system('n'+'c 1.2.3.4 80')"`,
   `python3 -c "from socket import create_connection as c; c(('1.2.3.4',80))"`,
   `bash -c 'curl x'`,
+  'env curl example.com',
+  'timeout 5 wget example.com/a',
+  'bash <(echo Y3VybCBleGFtcGxlLmNvbQ== | base64 -d)',
+  'nice -n 5 ssh host',
   "bash <<'EOF'\ncurl -o a x\nEOF",
   "python3 - <<'EOF'\nimport os\nprint(os.path.expanduser('~'))\nEOF",
 ];
 export const pass = [
+  `python3 -c "import json;print(json.load(open('edit-plan.json'))['hook'])"`,
+  `python3 -c "nc=3; print(nc)"`,
+  'timeout 120 ffmpeg -i recording.mp4 tmp/a.mp4',
   "python3 - <<'EOF'\nr = w /h\nEOF",
   'ffmpeg -i recording.mp4 -c copy tmp/a.mp4 2>&1 | tail -3',
   'ffmpeg -i recording.mp4 tmp/a.mp4 >/dev/null 2>&1 &',
