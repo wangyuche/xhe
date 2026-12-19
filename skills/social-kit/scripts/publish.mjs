@@ -94,10 +94,11 @@ try {
     let lastErr = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
       const uploaded = [];
+      ctx.phase = 'prepare';
+      inFlight = { dir, ctx, h }; // 上傳前就設好:中斷時只看這一則的 phase
       try {
         const media = (post.media || []).map((m) => ({ ...m, path: mediaAbs(dir, m) }));
         if (mod.needsPublicUrl) for (const m of media) { const u = storage.upload(m.path); uploaded.push(u.object); pending.add(u.object); m.url = u.url; }
-        inFlight = { dir, ctx, h };
         const res = await mod.publish(ctx, post, media);
         const rec = { platform: post.platform, id: res.id, permalink: res.permalink, publishedAt: new Date().toISOString(), sha256: h, attempt };
         writeJSON(join(dir, 'published.json'), rec);
@@ -114,6 +115,7 @@ try {
           writeJSON(join(dir, 'publish-unknown.json'), { at: new Date().toISOString(), sha256: h, error: redact(e.message) });
         }
       } finally {
+        inFlight = null;
         for (const o of uploaded) { try { storage.remove(o); pending.delete(o); } catch (e) { r.cleanupError = redact(e.message); } }
       }
       if (!lastErr || r.status === 'unknown') break;

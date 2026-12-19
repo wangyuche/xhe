@@ -125,6 +125,8 @@ function checkBash(cmd) {
   const [prog, ...rest] = t;
   const RO = ['ls', 'cat', 'head', 'tail', 'wc', 'shasum', 'file', 'date', 'pwd'];
   if (RO.includes(prog)) {
+    // ls 沒給路徑會列出 cwd:cwd 也要在可讀範圍
+    if (prog === 'ls' && !rest.some((a) => !a.startsWith('-'))) { const why = readBlocked(input.cwd || process.cwd(), { tree: true }); if (why) deny(`ls(目前目錄):${why}(請給自己帳號目錄的絕對路徑)`); }
     // date 的參數只准 +格式 / 選項(不碰檔案);head / tail 的 -n 數值不是路徑
     if (prog === 'date') { if (rest.some((a) => !/^[+-]/.test(a))) deny('date 只准 +格式 與選項'); if (rest.some((a) => /^-[a-zA-Z]*[rf]/.test(a))) deny('date 不能讀檔(-r / -f)'); return allow('date'); }
     for (const [k, a] of rest.entries()) {
