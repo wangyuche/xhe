@@ -326,7 +326,7 @@ ${RULES(r.ext)}
 5. 所有分數與遊戲事件必須是你在錄影畫面上親眼看到的;看不清楚就不要寫數字。不可捏造。
 6. 這一段不要配音、不要剪輯、不要產生影片或音訊。
 7. 只輸出兩個檔案(放在目前目錄):
-   - narration.txt:整段旁白,一段連續的繁體中文(不分行、不加編號或角色名),照下面指令的口吻;念完的長度要符合指令的片長(中文約每秒 4.5 字,結尾結算畫面另外留 2–4 秒)。旁白提到的分數一律寫阿拉伯數字,而且每個數字都要出現在 edit-plan.json 的 scores 或 result_screen.score。
+   - narration.txt:整段旁白,一段連續的繁體中文(不分行、不加編號或角色名),照下面指令的口吻;念完的長度要符合指令的片長(中文約每秒 4.5 字,結尾結算畫面另外留 2–4 秒)。旁白提到的分數一律寫阿拉伯數字,而且每個分數都要出現在 edit-plan.json 的 scores 或 result_screen.score(「第 3 關」「10 秒」「3 點血」這類不是分數的數字不用)。
    - edit-plan.json(UTF-8 JSON):
      {"segments":[{"in":秒,"out":秒,"narration":"這段畫面配的旁白(narration.txt 的原文片段)","event":"畫面上發生什麼","score":"這段畫面上看得到的分數,沒有就 null"}],
       "scores":[{"t":秒,"value":"畫面上顯示的分數(照畫面原樣)","where":"分數在畫面哪裡"}],
@@ -368,7 +368,13 @@ const norm = (s) => String(s ?? '').replace(/[\s\p{P}\p{S}]/gu, '');
 const toAscii = (s) => String(s ?? '').replace(/[０-９．]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));
 const digits = (s) => toAscii(s).replace(/[,，\s]/g, '').match(/\d+(?:\.\d+)?/g) ?? [];
 // 旁白裡的分數:後面接 分 / 點 / 萬 / 千 / k 的數字(「第 120 關」「前 3 秒」「2026 年」不算)
-export const scoreNums = (s) => { const t = toAscii(s).replace(/(\d)[,，](?=\d{3})/g, '$1').replace(/\d+(?:\.\d+)?\s*(?:分鐘|分半|點(?:鐘|多|半|整))/g, ' '); return [...t.matchAll(/(\d+(?:\.\d+)?)\s*(分|點|萬|千|[kK])(?![鐘球半之差享析開數秒])/g)].map((m) => m[1]); };
+// 數字正規化:1.2萬 → 12000、3千 / 3k → 3000、1,200 → 1200
+const numVal = (n, unit) => { const v = Number(n) * ({ 萬: 10000, 千: 1000, k: 1000, K: 1000 }[unit] ?? 1); return String(Math.round(v * 100) / 100); };
+// 不是分數的用法(先拿掉):序數、時間、日期、量詞、血量、畫質 / 解析度
+const NON_SCORE = /第\s*\d+(?:\.\d+)?\s*[關層級回章局波輪次名集天代季場條隻個]?|\d+(?:\.\d+)?\s*(?:分鐘|分半|小時|秒|天|年|月|日|號|週|周|歲|次|個|人|隻|條|顆|格|幀|[fF][pP][sS]|[pP](?![a-zA-Z])|%|％|倍|元|塊|關|層|級|回|局|波|輪|下|連|名|位|樓|代|命|滴|血|點(?:鐘|多|半|整|血|生命|體力|傷害|攻擊)|[kK]\s*(?:畫質|解析|螢幕|顯示)|[xX×]\d+)/g;
+// 旁白裡要核對的分數:去掉非分數用法後剩下的阿拉伯數字(含 萬 / 千 / k 換算)
+export const scoreNums = (s) => { const t = toAscii(s).replace(/(\d)[,，](?=\d{3})/g, '$1').replace(NON_SCORE, ' '); return [...t.matchAll(/(\d+(?:\.\d+)?)\s*(萬|千|[kK])?/g)].map((m) => numVal(m[1], m[2])); };
+const valNums = (v) => { const t = toAscii(v).replace(/(\d)[,，](?=\d{3})/g, '$1'); return [...t.matchAll(/(\d+(?:\.\d+)?)\s*(萬|千|[kK])?/g)].map((m) => numVal(m[1], m[2])); };
 export function validatePlan(ws, recDuration) {
   const errs = [];
   const nf = join(ws, 'narration.txt'), pf = join(ws, 'edit-plan.json');
@@ -399,9 +405,9 @@ export function validatePlan(ws, recDuration) {
   });
   const rs = plan?.result_screen;
   if (!rs || !inRange(rs.in) || !inRange(rs.out) || !(rs.out > rs.in)) errs.push(`result_screen 要有 in < out,都在 0 到 ${recDuration} 秒內`);
-  // 旁白裡的阿拉伯數字都要有可核對的分數時間點
+  // 旁白裡的阿拉伯數字(序數、時間、量詞、血量、畫質等非分數用法除外)都要有可核對的分數時間點
   if (!errs.length) {
-    const known = new Set([...(scores ?? []).flatMap(s => digits(s.value)), ...digits(rs.score)]);
+    const known = new Set([...(scores ?? []).flatMap(s => valNums(s.value)), ...valNums(rs.score)]);
     const missing = [...new Set(scoreNums(narration))].filter(d => !known.has(d));
     if (missing.length) errs.push(`旁白提到的分數 ${missing.join('、')} 沒有對應的 scores 時間點(不能核對,可能是捏造)`);
     // 中文數字的分數無法核對:「三百五十分」這類(三分球、一分一秒、百分百、十分好看、分鐘 / 分差 等不算)
