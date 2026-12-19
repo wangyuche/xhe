@@ -129,10 +129,12 @@ export function targetFromInstructions(text) {
   const RANGE = /(\d+(?:\.\d+)?)\s*(?:秒)?\s*[～~〜\-–—至到]\s*(\d+(?:\.\d+)?)\s*秒/g;
   const ranges = [...t.matchAll(RANGE)].map((x) => ({ a: Number(x[1]), b: Number(x[2]), src: x[0], before: t.slice(Math.max(0, x.index - 12), x.index).split(/[,，。;；、!！?？\n]/).pop() })).filter((x) => x.a > 0 && x.b >= x.a);
   const WHOLE = /(全片|片長|影片長度|影片長|總長|總長度|整支|整部|成片|影片)/, PART = /(每|開場|前|頭|結尾|最後|停留|hook|Hook|笑點|段|句|畫面)/;
-  const pick = ranges.find((x) => WHOLE.test(x.before) && !PART.test(x.before)) ?? ranges.find((x) => !PART.test(x.before.slice(-6))) ?? ranges[0];
+  // 範圍全是片段描述時不退回第一個(「每段 2-3 秒,60 秒以內」要取 60 秒以內)
+  const pick = ranges.find((x) => WHOLE.test(x.before) && !PART.test(x.before)) ?? ranges.find((x) => !PART.test(x.before.slice(-6)));
   if (pick) return { min: pick.a, max: pick.b, source: pick.src };
-  let m;
-  m = /(\d+(?:\.\d+)?)\s*秒\s*(?:以內|內|以下)/.exec(t) ?? /(?:不超過|最多|最長|≤|<=)\s*(\d+(?:\.\d+)?)\s*秒/.exec(t);
+  const before = (i) => t.slice(Math.max(0, i - 12), i).split(/[,，。;；、!！?？\n]/).pop();
+  const lims = [...t.matchAll(/(\d+(?:\.\d+)?)\s*秒\s*(?:以內|內|以下)/g), ...t.matchAll(/(?:不超過|最多|最長|≤|<=)\s*(\d+(?:\.\d+)?)\s*秒/g)].filter((x) => !PART.test(before(x.index).slice(-6)));
+  const m = lims.find((x) => WHOLE.test(before(x.index))) ?? lims[0];
   if (m) return { min: 0, max: Number(m[1]), source: m[0] };
   return { min: 0, max: 60, source: '指令沒寫長度:預設 ≤ 60 秒' };
 }
@@ -145,7 +147,7 @@ export const allowedRange = (tg) => /預設/.test(tg.source) ? { lo: 0, hi: 60.0
 const NET_CMD = /^(?:curl|wget|aria2c|ncat|netcat|nc|telnet|ssh|scp|sftp|rsync|ftp|yt-dlp|youtube-dl|huggingface-cli|brew|apt-get|apt|npx|pnpm|yarn|open|osascript)$/i;
 const NET_SUB = /^(?:gem\s+install|cargo\s+(?:install|add)|go\s+(?:get|install)|git\s+(?:clone|fetch|pull|push|ls-remote|submodule)|npm\s+(?:i|install|add|ci)|bun\s+(?:add|install|x)|pip3?\s+(?:install|download)|python3?(?:\.\d+)?\s+-m\s+(?:pip|http\.server|urllib)|uv\s+(?:pip|add|tool|run)|conda\s+install)\b/i;
 // 任何位置都算的網路函式庫 / 網址
-const NET_LIB = /\b(?:https?|ftp|wss?|rtmp|rtsp):\/\/|\burllib\b|\brequests\.(?:get|post|put|head|Session)|\bhttp\.client\b|\bsocket\.|\bfetch\(|\b(?:node:)?(?:https?|net|dgram|tls)['"]\)|\baiohttp\b|\bhttpx\b|\bftplib\b|\bsmtplib\b/i;
+const NET_LIB = /\b[a-z][a-z0-9+.-]*:\/\/|\b(?:import\s+socket|from\s+socket\s+import|import\s+(?:requests|urllib\d?|http|ftplib|telnetlib|paramiko|websocket)\b|asyncio\.open_connection|\bcreate_connection\b)|\burllib\b|\brequests\.(?:get|post|put|head|Session)|\bhttp\.client\b|\bsocket\.|\bfetch\(|\b(?:node:)?(?:https?|net|dgram|tls)['"]\)|\baiohttp\b|\bhttpx\b|\bftplib\b|\bsmtplib\b/i;
 const LINK_CMD = /^(?:ln|link|symlink|eval|exec|source|\.)$/;
 const ESCAPE_CMD = /^(?:dirname|realpath|readlink|pushd|popd)$/;
 const SHELL_RE = /^(?:\S*\/)?(?:ba|z|da|k)?sh$/;
@@ -190,7 +192,14 @@ export function checkCode(txt, roots) {
 // shell 指令(不含 heredoc 內容):逐段看指令位置的第一個字
 function checkShell(sh, c, roots) {
   if (NET_LIB.test(sh)) return `網路存取:${c}`;
-  const parts = sh.split(/(\n|;|&&|\|\||\||\$\(|`|\(|\)|\{|\})/);
+  // -c / -e 的行內程式碼(引號裡可能有 ; 會被切段):先整段取出檢查
+  for (const m of sh.matchAll(/(?:^|[\s;&|(`])((?:\S*\/)?(?:python3?(?:\.\d+)?|node|perl|ruby|(?:ba|z|da|k)?sh))\s+(?:-[\w-]+\s+)*?-(?:c|e|-eval|\w*c)\s+("(?:[^"\\]|\\.)*"|'[^']*')/g)) {
+    const code = m[2].slice(1, -1);
+    const v = SHELL_RE.test(m[1]) ? checkCommand(code, roots) : checkCode(code, roots);
+    if (v) return String(v).includes(c) ? v : `${v}:${c}`;
+  }
+  // 單一 & (背景執行)也是分隔;>&、2>&1、&> 不是
+  const parts = sh.split(/(\n|;|&&|\|\||\||(?<![>&<])&(?![>&])|\$\(|`|\(|\)|\{|\})/);
   let prevSep = '';
   for (let k = 0; k < parts.length; k += 2) {
     let seg = parts[k].trim(); const sep = prevSep; prevSep = parts[k + 1] || '';
@@ -220,6 +229,8 @@ function checkShell(sh, c, roots) {
       const script = args.find((a) => !a.startsWith('-') && !/^[<>]/.test(a));
       if (script && TEXT_FILE.test(script)) return `執行文字檔:${c}`;
       if (script && script !== '-' && !hasCode) { const v = runFile(script); if (v) return v; }
+      // -c / -e 的行內程式碼:和腳本內容同一套規則
+      if (hasCode) { const ci = args.findIndex((a) => /^-(?:c|e|-eval)$/.test(a) || /^-\w*c$/.test(a)); const code = args[ci + 1]; if (code && !/^-m$/.test(args[ci])) { const v = SHELL_RE.test(w[0]) ? checkCommand(code, roots) : checkCode(code, roots); if (v) return String(v).includes(c) ? v : `${v}:${c}`; } }
       // 從 stdin 讀程式:被管線餵(| python3)或重新導向文字檔(< x.txt);heredoc 另外檢查
       const fromFile = /<\s*[^<\s]+/.test(seg) && !/<</.test(seg);
       if (!hasCode && (!script || script === '-') && (sep === '|' || fromFile)) return `執行文字檔:${c}`;
@@ -246,6 +257,8 @@ function checkPaths(cs, c, roots) {
   for (const m of cs.matchAll(/(?:^|[\s'"=(:;&|<>,\[])(\/[^\s'";|&<>()\],]*)/g)) {
     const pth = m[1];
     if (/^\/[\d.]+$/.test(pth)) continue; // 除法(1080 /2、iw/16),不是路徑
+    // 單層且不存在的(w /h 這類除法):不是可讀的東西,略過(寫入另有沙箱擋)
+    if (/^\/[A-Za-z_]\w*$/.test(pth) && !existsSync(pth)) continue;
     // 不是 /<名稱>… 的(/、//、/' 這類運算子或字串)只在檔案指令直接對根目錄時才算
     if (!/^\/[\w.~-]/.test(pth)) { if (/\b(?:cd|ls|find|du|cp|tar|zip|rsync|cat|open)\s+\/(?:\s|$)/.test(cs)) return `工作目錄外的路徑 /:${c}`; continue; }
     if (SYS_PREFIX.some(x => pth === x.replace(/\/$/, '') || pth.startsWith(x))) continue;

@@ -56,6 +56,8 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { try {
 const results = [];
 const storage = new Storage(cfg);
 storageRef = storage;
+// fail() / process.exit 不會跑 finally:結束時也清掉 gcloud 暫存設定(close 可重複呼叫)
+process.on('exit', () => { try { storage.close(); } catch { /* */ } });
 try {
   const ap = join(ws, 'approvals', `${date}.json`);
   if (!existsSync(ap)) { out({ date, account: id, results: [], message: '沒有核准檔' }); process.exit(3); }

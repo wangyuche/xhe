@@ -340,6 +340,7 @@ if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
     const fs = await import('node:fs'); const pth = await import('node:path');
     for (const [f, body, blocked] of xc.scripts) { const w = fs.mkdtempSync(pth.join(process.env.TMPDIR || '/tmp', 'scan-')); fs.mkdirSync(pth.join(w, 'tmp')); fs.writeFileSync(pth.join(w, f), body); const v = m.scanScripts(w, [w]); fs.rmSync(w, { recursive: true }); if (!!v !== blocked) bad.push('scan ' + f); }
     const ar = m.allowedRange(t('影片 60 秒以內')); if (ar.hi > 60.05) bad.push('上限不能加容許值');
+    { const g = t('每段 2-3 秒,60 秒以內'); if (g.min !== 0 || g.max !== 60) bad.push('片段範圍 + 全片上限 → ' + JSON.stringify(g)); }
     for (const [n, want] of xc.scoreCases) { const got = m.scoreNums(n); if (JSON.stringify(got) !== JSON.stringify(want)) bad.push('scoreNums ' + n + ' → ' + JSON.stringify(got)); }
     process.exit(okT && !bad.length ? 0 : (console.error(JSON.stringify({okT,bad})),1));
   " && ok "codex-live:片長取全片範圍(不取「每 5～8 秒」這類片段描述);指令內容不剝除照實檢查(文字檔用檔案編輯工具寫);除號不算路徑;$( )、stdin / 管線執行文字檔、heredoc 餵直譯器、ln 連結到根目錄都擋;腳本內容也掃;「N 秒以內」不加容許值" || bad "codex-live 片長 / 檔案內容判斷"
