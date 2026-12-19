@@ -3,6 +3,7 @@ import { readFileSync, existsSync, statSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve, join, dirname, isAbsolute, sep, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 export const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const SVK = resolve(KIT, '../short-video-kit/scripts');   // short-video-kit(Chrome CDP、混音共用)
@@ -360,4 +361,38 @@ export function asrDiff(expected, heard) {
   }
   const diffs = merged.map(([x0, x1, y0, y1]) => ({ expected: a.slice(x0, x1).join(''), heard: b.slice(y0, y1).join('') }));
   return { similarity: n ? r3(L[0][0] / n) : (m ? 0 : 1), diffs };
+}
+
+// ---------- 聲音設定檔(voice.json)與 ComfyUI 上的 Qwen3-TTS 模型 ----------
+// voice.json:{engine:"qwen3", design, ref, designSeed, seed, models:{design,base}, sample, sampleSha256, chosenAt}
+// 由 voice-audition.mjs --choose 寫出;tts.mjs --voice-profile 讀。
+export const sha256File = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
+export const isSeed = (v) => Number.isInteger(v) && v >= 1 && v <= 4294967295;
+export function loadVoiceProfile(file) {
+  const abs = resolve(file);
+  let raw, p;
+  try { raw = readFileSync(abs); p = JSON.parse(raw.toString('utf8')); } catch (e) { fail(`讀不到聲音設定檔 ${abs}:${e.message}`, 2); }
+  const bad = [];
+  if (p?.engine === 'bluemagpie') {   // BlueMagpie-TTS V2(獨立 HTTP 服務):{engine, seed, rate, sampleRate, sample, sampleSha256, chosenAt}
+    if (!isSeed(p.seed)) bad.push('seed 要是 1 ~ 4294967295 的整數');
+    if (!(typeof p.rate === 'number' && p.rate >= 0.5 && p.rate <= 2)) bad.push('rate 要是 0.5 ~ 2 的數字');
+    if (![16000, 24000, 44100, 48000].includes(p.sampleRate)) bad.push('sampleRate 要是 16000 / 24000 / 44100 / 48000');
+  } else {
+    if (p?.engine !== 'qwen3') bad.push('engine 要是 "qwen3" 或 "bluemagpie"');
+    for (const k of ['design', 'ref']) if (typeof p?.[k] !== 'string' || !p[k].trim()) bad.push(`${k} 要是非空字串`);
+    for (const k of ['designSeed', 'seed']) if (!isSeed(p?.[k])) bad.push(`${k} 要是 1 ~ 4294967295 的整數`);
+    for (const k of ['design', 'base']) if (typeof p?.models?.[k] !== 'string' || !p.models[k]) bad.push(`models.${k} 要是非空字串`);
+  }
+  if (bad.length) fail(`聲音設定檔 ${abs} 不合格:${bad.join(';')}`, 2);
+  return { profile: p, path: realpathSync(abs), sha256: createHash('sha256').update(raw).digest('hex') };
+}
+// game-art-kit comfy.mjs check(位址由 comfy.mjs 自己讀本機設定)→ ComfyUI 上 qwen3-tts-design 用的兩個模型。
+// 回傳 {ok:true, design, base, available} 或 {ok:false, code, error}(連不上 / 逾時 / 輸出看不懂)。
+export function comfyTtsModels() {
+  const p = spawnSync('node', [join(GAK, 'scripts', 'comfy.mjs'), 'check'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 180000 });
+  if (p.status !== 0) return { ok: false, code: p.status ?? 1, error: (p.stderr || p.error?.message || '').trim().split('\n').slice(-2).join(' ') };
+  try {
+    const j = JSON.parse(p.stdout);
+    return { ok: true, design: j.defaults?.tts_design_variant ?? null, base: j.defaults?.tts_base_variant ?? null, available: !!j.workflows_available?.['qwen3-tts-design'] };
+  } catch { return { ok: false, code: 1, error: 'comfy.mjs check 輸出看不懂' }; }
 }

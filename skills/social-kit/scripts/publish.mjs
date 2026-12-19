@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+// 發布核准過的草稿(social-editor 發布模式)。
+//   node publish.mjs run <YYYYMMDD> --account <id>
+// 整段在排他鎖內(<ws>/.publish.lock;拿不到 → 結束碼 4「發布進行中」)。每則依序:
+//   ① 已有 published.json → 略過  ② draft-hash 等於核准的 sha256,且核准時看的那版總覽頁上這則的 hash 也相同  ③ user_text 不可空
+//   ④ 重跑 lint 必須 pass  ⑤ 帳號啟用、token 在、配額夠  ⑥ 需要公開網址的平台先上傳 GCS → 發布  ⑦ GCS 物件 finally 刪除
+// 失敗重試 1 次。結果寫草稿 published.json 與帳號 published.jsonl。
+import { existsSync, openSync, closeSync, writeSync, readFileSync, rmSync, appendFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { loadConfig, workspace, accountDir, checkId, checkDate, readJSON, writeJSON, out, fail, tokenGet, redact, sleep } from './_lib.mjs';
+import { draftHash, loadPost, mediaAbs } from './_draft.mjs';
+import { lintDraft } from './_lint.mjs';
+import { historyPage } from './_review.mjs';
+import { platform } from '../platforms/index.mjs';
+import { Storage } from './_storage.mjs';
+
+const args = process.argv.slice(2);
+if (args[0] !== 'run') fail('用法:node publish.mjs run <YYYYMMDD> --account <id>', 2);
+const date = checkDate(args[1]);
+const ai = args.indexOf('--account');
+const id = checkId(ai >= 0 ? args[ai + 1] : undefined);
+const cfg = loadConfig();
+const ws = workspace(cfg);
+const ad = accountDir(ws, id);
+
+// ---------- 排他鎖 ----------
+const lockPath = join(ws, '.publish.lock');
+function takeLock() {
+  for (let i = 0; i < 2; i++) {
+    try { const fd = openSync(lockPath, 'wx'); writeSync(fd, `${process.pid}\n`); closeSync(fd); return true; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      const pid = Number(readFileSync(lockPath, 'utf8').trim());
+      let alive = false; try { process.kill(pid, 0); alive = true; } catch (err) { alive = err.code === 'EPERM'; }
+      if (alive) return false;
+      rmSync(lockPath, { force: true });   // 前一次當掉留下的鎖
+    }
+  }
+  return false;
+}
+if (!takeLock()) { out({ date, account: id, status: 'busy', message: '發布進行中(另一個發布程序持有鎖),這次略過' }); process.exit(4); }
+const release = () => { try { if (readFileSync(lockPath, 'utf8').trim() === String(process.pid)) rmSync(lockPath, { force: true }); } catch { /* 已不存在 */ } };
+process.on('exit', release);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { release(); process.exit(130); });
+
+const results = [];
+const storage = new Storage(cfg);
+try {
+  const ap = join(ws, 'approvals', `${date}.json`);
+  if (!existsSync(ap)) { out({ date, account: id, results: [], message: '沒有核准檔' }); process.exit(3); }
+  const approvals = readJSON(ap).items.filter((x) => x.account === id);
+  if (!approvals.length) { out({ date, account: id, results: [], message: '核准檔裡沒有這個帳號的條目' }); process.exit(0); }
+  const enabled = existsSync(join(ws, 'enabled', id));
+  const account = readJSON(join(ad, 'account.json'));
+  const quotaLeft = {};
+  for (const a of approvals) {
+    const n = a.draft.split('/')[1];
+    const dir = join(ad, 'drafts', date, n);
+    const r = { draft: `${id}:${n}` };
+    results.push(r);
+    if (!/^\d{8}\/\d+$/.test(a.draft) || !a.draft.startsWith(`${date}/`)) { r.status = 'rejected'; r.reason = '核准條目格式不對'; continue; }
+    if (existsSync(join(dir, 'published.json'))) { r.status = 'skipped'; r.reason = '已發布'; r.permalink = readJSON(join(dir, 'published.json')).permalink; continue; }
+    let h; try { h = draftHash(dir); } catch (e) { r.status = 'rejected'; r.reason = e.message; continue; }
+    if (h !== a.sha256) { r.status = 'rejected'; r.reason = '雜湊不一致(核准後草稿被改過)'; continue; }
+    const hp = historyPage(ws, date, a.reviewGeneratedAt);
+    const hi = hp?.items.find((x) => x.account === id && String(x.n) === n);
+    if (!hi || hi.sha256 !== a.sha256 || hi.status !== 'pass') { r.status = 'rejected'; r.reason = '核准時看的總覽頁版本找不到這則,或內容 / 狀態不符'; continue; }
+    if (!String(a.user_text || '').trim()) { r.status = 'rejected'; r.reason = '核准檔沒有使用者原話'; continue; }
+    const lint = lintDraft(dir, { accountDir: ad, date });
+    if (lint.status !== 'pass') { r.status = 'rejected'; r.reason = `lint ${lint.status}:${lint.errors.join(';')}`; continue; }
+    if (!enabled) { r.status = 'rejected'; r.reason = '帳號未啟用'; continue; }
+    const post = loadPost(dir);
+    const mod = platform(post.platform);
+    const tok = tokenGet(id, post.platform);
+    if (!tok?.token) { r.status = 'rejected'; r.reason = `缺 ${post.platform} token`; continue; }
+    const ctx = { cfg, token: tok.token, account };
+    try {
+      if (!(post.platform in quotaLeft)) { const q = await mod.quota(ctx); quotaLeft[post.platform] = q ? q.limit - q.used : Infinity; }
+    } catch (e) { r.status = 'failed'; r.reason = `查配額失敗:${redact(e.message)}`; continue; }
+    if (quotaLeft[post.platform] <= 0) { r.status = 'rejected'; r.reason = `${mod.label} 24 小時發文配額已用完`; continue; }
+    // ⑥ 發布(失敗重試 1 次;每次的 GCS 物件都在 finally 刪除)
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const uploaded = [];
+      try {
+        const media = (post.media || []).map((m) => ({ ...m, path: mediaAbs(dir, m) }));
+        if (mod.needsPublicUrl) for (const m of media) { const u = storage.upload(m.path); uploaded.push(u.object); m.url = u.url; }
+        const res = await mod.publish(ctx, post, media);
+        const rec = { platform: post.platform, id: res.id, permalink: res.permalink, publishedAt: new Date().toISOString(), sha256: h, attempt };
+        writeJSON(join(dir, 'published.json'), rec);
+        appendFileSync(join(ad, 'published.jsonl'), JSON.stringify({ draft: `${date}/${n}`, ...rec }) + '\n');
+        Object.assign(r, { status: 'published', permalink: res.permalink, postId: res.id });
+        quotaLeft[post.platform]--;
+        lastErr = null;
+      } catch (e) {
+        lastErr = e;
+      } finally {
+        for (const o of uploaded) { try { storage.remove(o); } catch (e) { r.cleanupError = redact(e.message); } }
+      }
+      if (!lastErr) break;
+      if (attempt === 1) await sleep(Number(process.env.SK_RETRY_MS || 3000));
+    }
+    if (lastErr) { r.status = 'failed'; r.reason = redact(lastErr.message); }
+  }
+} finally { storage.close(); }
+
+let leftover = null;
+{ const st = new Storage(cfg); try { leftover = st.list().length; } catch { leftover = 'unknown'; } finally { st.close(); } }
+out({ date, account: id, results, gcsLeftover: leftover });
+process.exit(results.some((r) => r.status === 'failed') ? 1 : 0);

@@ -1,6 +1,6 @@
 ---
 name: motion-video-kit
-description: 模板動畫短片(資訊圖動畫型,例如米色底 + 吉祥物 + 兩行大標 + 白色卡片內容依旁白彈出 + 逐詞字幕)的固定腳本:模板解析與檢查(kit 預設模板 / 專案模板)、storyboard.json 驗證(schema + at / 圖檔 / focus / 同圖次數)、Qwen3-TTS 旁白(ComfyUI,台灣口音聲音設計或預設聲音;或 macOS say;念法對照表)、旁白念錯字檢查(whisper 轉回文字比對)、固定規則排時間軸與節奏檢查(rhythm)、Chrome CDP + Web Animations 逐格渲染(可重現、網路隔離)、混音(共用 short-video-kit)、擷格、縮圖總表。第一個預設模板 github-hot-pastel(1080×1440、30 fps)。short-video-maker 的 template 模式使用;任何要用模板快速大量產出動畫解說短片的情境也可用。
+description: 模板動畫短片(資訊圖動畫型,例如米色底 + 吉祥物 + 兩行大標 + 白色卡片內容依旁白彈出 + 逐詞字幕)的固定腳本:模板解析與檢查(kit 預設模板 / 專案模板)、storyboard.json 驗證(schema + at / 圖檔 / focus / 同圖次數)、Qwen3-TTS 旁白(ComfyUI,台灣口音聲音設計或預設聲音;或 macOS say;念法對照表;社群層級聲音設定檔 voice.json 與聲音試聽 / 選定)、旁白念錯字檢查(whisper 轉回文字比對)、固定規則排時間軸與節奏檢查(rhythm)、Chrome CDP + Web Animations 逐格渲染(可重現、網路隔離)、混音(共用 short-video-kit)、擷格、縮圖總表。第一個預設模板 github-hot-pastel(1080×1440、30 fps)。short-video-maker 的 template 模式使用;任何要用模板快速大量產出動畫解說短片的情境也可用。
 ---
 
 # motion-video-kit
@@ -17,6 +17,11 @@ node <kit>/scripts/check.mjs [--template <名稱或路徑>] [--template-dir <路
 node <kit>/scripts/tts.mjs <storyboard.json> <輸出目錄> [--design "<聲音描述>"] [--design-seed 11] [--ref "<參考句>"] [--seed 7] [--only 3,5]
 node <kit>/scripts/tts.mjs <storyboard.json> <輸出目錄> --preset Vivian [--instruct "<語氣>"]      # Qwen3 預設聲音(偏大陸口音)
 node <kit>/scripts/tts.mjs <storyboard.json> <輸出目錄> --engine say [--voice Meijia]           # 派工寫「允許 say」時
+node <kit>/scripts/tts.mjs <storyboard.json> <輸出目錄> --voice-profile <voice.json> [--only 3,5] # 社群聲音設定檔(與其他聲音參數互斥)
+node <kit>/scripts/voice-audition.mjs --account <社群目錄> [--seeds 11,23,37]                      # 聲音試聽 → voice-audition/<YYYYMMDD>/
+node <kit>/scripts/voice-audition.mjs --account <社群目錄> --engine bluemagpie [--seeds 1,2,3] [--rate 1.0]  # BlueMagpie-TTS V2 試聽(只給 Codex 實況模式用)
+node <kit>/scripts/voice-audition.mjs --choose <n> --account <社群目錄>                            # 選定 → <社群目錄>/voice.json
+node <kit>/scripts/bluemagpie.mjs health | tts --text-file <檔> --out <wav> [--seed 1] [--rate 1.0] [--sample-rate 48000]   # BlueMagpie 客戶端(整篇一次送出)
 #   選填 [--lexicon <專案念法對照表.json>] [--no-lexicon];kit 的 pronunciation.json 預設套用
 #   → <輸出目錄>/NNN.wav(48 kHz)、tts.json [{i,text,say,spoken,file,duration,maxVolume,seed,retries,ok,…}]、tts-voice.json(聲音參數)、raw/workflows/(實際送出的參數,不含位址)
 node <kit>/scripts/asr.mjs <tts 目錄> [--model <ggml 檔>] [--only 3,5]
@@ -39,6 +44,7 @@ bash <kit>/tests/run.sh                                                 # 自我
 
 - **預設模板**:`<kit>/templates/<名稱>/`(唯讀;新增或修改走 xhe PR)。目前:`github-hot-pastel`。
 - **專案模板**:`<out>/_templates/<名稱>/`(從預設模板 `cp -R` 再改)。
+- **任意目錄當模板**:`check.mjs --template-dir <路徑>` / `render.mjs --template-dir <路徑>` 接受任何含 `template.json` 的目錄(例如社群的 9:16 模板 `<ws>/templates/<名稱>/`),不必放在 `<out>/_templates/` 或 kit 內;只有 `--sample` 會寫進模板的 `preview/`。
 - 解析順序:給的路徑(`--template-dir`,或名稱含 `/`)→ `<out>/_templates/<名稱>`(`check.mjs --out`)→ kit 預設。`render.mjs` 依 storyboard 的 `template` 名稱自動找專案模板(`--deliver` 往上兩層當 `<out>`),也可直接給 `--template-dir`。沒指定 → `github-hot-pastel`。
 - 每個模板:`template.html`(版型與場景元件,JS 介面 `MVK.build(data)` / `MVK.seek(t)` 不能改)、`template.json`(必填 `size`、`fps`、`palette`、`fonts`、`scenes`、`mascot`(姿勢 → 檔案,要有 `base`)、`tag`、`safe`(`headline`、`subtitle` 兩個 `[x0,y0,x1,y1]`)、`minFont`(`headline`、`subtitle` px)、`maxLineChars`;選填 `cardInner` `[寬,高]`)、`assets/`、`sample.storyboard.json`、`sample/`(範例圖)、`README.md`(來源、授權、改了什麼、日期)、`preview/contact.png`。
 - `palette` 的每個鍵注入成同名 CSS 變數(`--bg`、`--accent`…);`fonts` 只能用系統字型(注入 `--f-<用途>`)。
@@ -88,6 +94,9 @@ bash <kit>/tests/run.sh                                                 # 自我
 - 每句去頭尾靜音、轉 48 kHz;長度 > 0.5 秒且 max_volume > −30 dB,不合格換 seed(+101、+202)重生,最多 2 次;仍不合格 `ok:false`、結束碼 1 → 改寫 `say` 後 `--only <句號>` 重跑。
 - **念法對照表** `<kit>/pronunciation.json`(`{"words":{"網站":"網 站"}}`):tts.mjs 把念的文字(`say`,沒有就是 `text`)裡的詞換掉再送 TTS,字幕不變,實際念的記在 `tts.json` 的 `spoken`。專案另加或覆蓋用 `--lexicon <檔>`(同格式),`--no-lexicon` 全部不套。每一筆都要有證據:換之前 asr 列出、換之後 asr 正確(來源寫在檔案的 `_來源`)。新增到 kit 的對照表走 xhe PR。
 - **念錯字檢查(asr.mjs)**:tts 之後跑。whisper 也會聽錯(專有名詞、台灣口音:2026-11-25 craft-anything 21 句中 9 句有出入,使用者實聽只有「網站」真的念錯),所以**有出入 ≠ 念錯**,不擋交片。處理:有出入的詞改寫 `say` 後 `tts.mjs --only` + `asr.mjs --only`,辨識變正確才採用;改寫法依序試「把詞拆開加空格(網 站)」→ 同音字(往站)→ 換說法(把「例如」換成「像是」對「網站」無效);都不對就保留原句,在回報列「辨識有出入的詞」請人聽。
+- **聲音設定檔 `--voice-profile <voice.json>`**(社群層級,同一社群每支片聲音一致):`{engine:"qwen3", design, ref, designSeed, seed, models:{design,base}, sample, sampleSha256, chosenAt}`。design / ref / designSeed / 逐句 seed / engine 全部以設定檔為準;與 `--design`、`--ref`、`--design-seed`、`--preset`、`--voice`、`--instruct`、`--engine`、`--seed` 互斥(同時給 → 結束碼 2;欄位不合格也是 2)。合成前先跑 `comfy.mjs check`:`models` 和 ComfyUI 目前的 `tts_design_variant` / `tts_base_variant` 不同 → stderr 警告、`tts-voice.json` 記 `modelMismatch:true`(照做);check 拿不到 → `"unknown"`。`tts-voice.json` 另記 `profile:{path(絕對),sha256}`、`seed`、`models`、`comfyModels`。
+- **聲音試聽(voice-audition.mjs)**:`--account <社群目錄>` 讀 `persona.md` 的 `## 聲音` 子項 `- 描述:`、`- 參考句:`(缺或空白 → 結束碼 2,說缺哪個);`comfy.mjs check` 的 `qwen3-tts-design` 不可用 → 結束碼 3。每個 design seed(預設 11,23,37)用 `tts.mjs` 念參考句(逐句 seed 7,同樣去靜音、48 kHz、不合格重生)→ `<社群目錄>/voice-audition/<YYYYMMDD>/1.wav…` 與 `audition.json`(`createdAt`、design、ref、seed、models、`samples:[{n,file,designSeed,seed,ok,duration,sha256}]`);同一天再試聽 → `<YYYYMMDD>-2`(不覆蓋)。`--choose <n>` 取 `createdAt` 最新的一次,樣本要 `ok` 且 sha256 與 audition.json 相同,寫 `<社群目錄>/voice.json`(`sample` 為相對社群目錄的路徑)。寫入只限 `--account` 目錄:每層目錄解析 realpath 後要仍在社群目錄內,要寫的檔案是符號連結 → 結束碼 2。
+- **BlueMagpie-TTS V2**(使用者 2026-12-19 提供,區網獨立 HTTP 服務,不是 ComfyUI):位址 `BLUEMAGPIE_URL`(環境變數優先,否則 `~/.config/game-art-kit/config` 的 `BLUEMAGPIE_URL=`;不寫進任何檔案或回報)。`POST /tts {text, seed, rate, sample_rate}` → WAV;**整篇一次送出,不逐句送再拼接**;固定 seed 才是同一聲線;不送 description(伺服器用固定的實況主聲音);一次處理一個請求。輸出含官方浮水印,成品要標示「AI 合成語音」。`voice-audition.mjs --engine bluemagpie`:persona 的「- 描述:」只記錄、可省略,每個 seed(預設 1,2,3)念參考句(48 kHz,長度 > 0.5 秒且 max_volume > −30 dB 才 ok,不重生);`--choose` 寫 `{engine:"bluemagpie", seed, rate, sampleRate, sample, sampleSha256, chosenAt}`。**`tts.mjs --voice-profile` 遇到 bluemagpie → 結束碼 2**:模板模式要逐句音檔與逐詞字幕時間軸,BlueMagpie 只能整篇送,依字數比例切時間軸會讓字幕和聲音對不上;bluemagpie 只用在 short-video-kit 的 Codex 實況模式(`codex-live.mjs narrate`,整段一次生成)。模板模式請用 qwen3 聲音設定檔。結束碼:2 沒設定位址 / 參數、4 逾時、5 連不上、1 服務回錯誤。
 - 實測(2026-11-24,區網 ComfyUI GB10):聲音設計模式每句約 2–3 秒(模型已載入時)。
 
 ## 時間軸與節奏(render.mjs 依固定規則排,不手排)

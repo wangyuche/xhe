@@ -1,0 +1,217 @@
+#!/usr/bin/env node
+// social-editor 的 PreToolUse hook(Bash / Read / Write / Edit / MultiEdit / NotebookEdit / Grep / Glob)。
+// stdin:Claude Code hook JSON;允許 → 結束碼 0;拒絕 → 結束碼 2,原因寫 stderr(會回給 agent)。任何內部錯誤都當拒絕。
+// 測試:node guard.mjs --test '<hook JSON>'(印 allow / deny 與原因,結束碼同上)。
+//
+// 規則摘要(見 social-kit SKILL.md「守門」):
+//   帳號鎖定:以 agent_id(沒有時用 session_id)為 key,第一次 `profile.mjs init|check <id>` 時把 id 記在 ~/.cache/social-kit/guard/<key>;之後換 id 一律拒絕。
+//   Bash:只准「單一允許入口 + 參數」;引號外不得有 shell 特殊字元;雙引號內不得有 $ ` \;不得換行。
+//   Write / Edit:只准鎖定帳號的 account.json、persona.md、inbox.txt、drafts/<date>/<n>/post.json(已發布不可)、video-brief.json。
+//   Read / Grep / Glob / cat / ls:拒絕 social-kit 設定目錄、SA 金鑰、gcloud / codex 設定、鑰匙圈、.env、其他帳號目錄。
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve, basename, dirname, isAbsolute, relative, sep } from 'node:path';
+
+const realExit = process.exit.bind(process);
+process.exit = (c) => realExit(c === 0 ? 0 : 2);   // _lib 的 fail() 等任何非 0 都變成「拒絕」
+process.on('uncaughtException', (e) => { process.stderr.write(`social-kit guard 內部錯誤,拒絕:${e.message}\n`); realExit(2); });
+
+const lib = await import('./_lib.mjs');
+const { KIT, ID_RE, DATE_RE, realish, inside, loadConfig, workspace } = lib;
+const SKILLS = dirname(KIT);
+// 同 repo 的 kit 與 ~/.claude/skills 下的 kit 都認(兩者可能是不同的 checkout)
+const kitDirs = (name) => [...new Set([join(SKILLS, name), join(homedir(), '.claude', 'skills', name)].map((p) => realish(p)))];
+const GAKS = kitDirs('game-art-kit');
+const MVKS = kitDirs('motion-video-kit');
+const GAK = GAKS[0];
+
+let input;
+const testIdx = process.argv.indexOf('--test');
+try { input = JSON.parse(testIdx >= 0 ? process.argv[testIdx + 1] : readFileSync(0, 'utf8')); } catch { deny('hook 輸入不是 JSON'); }
+
+function deny(msg) { process.stderr.write(`social-kit guard 拒絕:${msg}\n`); if (testIdx >= 0) process.stdout.write(`deny ${msg}\n`); realExit(2); }
+function allow(msg = '') { if (testIdx >= 0) process.stdout.write(`allow ${msg}\n`); realExit(0); }
+
+const cfg = loadConfig({ required: false });
+const ws = workspace(cfg);
+const accountsDir = join(ws, 'accounts');
+
+// ---------- 帳號鎖定 ----------
+const key = String(input.agent_id || input.session_id || 'nosession').replace(/[^\w-]/g, '_');
+const lockDir = process.env.SK_GUARD_STATE && lib.testMode() ? process.env.SK_GUARD_STATE : join(homedir(), '.cache', 'social-kit', 'guard');
+const lockFile = join(lockDir, key);
+let locked = existsSync(lockFile) ? readFileSync(lockFile, 'utf8').trim() : null;
+function lockTo(id) {
+  if (locked && locked !== id) deny(`這個 agent 已鎖定帳號 ${locked},不能改操作 ${id}`);
+  if (!locked) { mkdirSync(lockDir, { recursive: true }); writeFileSync(lockFile, id + '\n'); locked = id; }
+}
+const acct = () => (locked ? join(accountsDir, locked) : null);
+
+// ---------- 受保護路徑 ----------
+function protectedPaths() {
+  const h = homedir();
+  const ps = [join(h, '.config', 'social-kit'), join(h, '.config', 'gcloud'), join(h, '.codex'), join(h, 'Library', 'Keychains'), join(h, '.ssh'), join(h, '.cache', 'social-kit')];
+  if (cfg.SK_GCS_SA_KEY_FILE) ps.push(cfg.SK_GCS_SA_KEY_FILE);
+  if (process.env.SK_CONFIG) ps.push(process.env.SK_CONFIG);
+  return ps.map((p) => realish(p));
+}
+function readBlocked(p, { tree = false } = {}) {
+  const abs = realish(isAbsolute(p) ? p : resolve(input.cwd || process.cwd(), p));
+  if (/^\.env/.test(basename(abs))) return '.env 檔';
+  for (const q of protectedPaths()) {
+    if (inside(abs, q)) return '受保護的設定 / 金鑰';
+    if (tree && inside(q, abs)) return '範圍包含受保護的設定 / 金鑰';
+  }
+  if (inside(abs, accountsDir)) {
+    const rel = relative(realish(accountsDir), abs);
+    const id = rel.split(sep)[0];
+    if (!id) return tree ? '範圍包含所有帳號(指定到自己的帳號目錄)' : null;
+    if (!locked) return '還沒鎖定帳號(先跑 profile.mjs check <id>)';
+    if (id !== locked) return `其他帳號 ${id}`;
+  } else if (tree && inside(accountsDir, abs)) return '範圍包含所有帳號(指定到自己的帳號目錄)';
+  return null;
+}
+
+// ---------- shell 字串切詞(只接受簡單引號) ----------
+function tokenize(cmd) {
+  if (/[\n\r]/.test(cmd)) deny('指令不能換行');
+  const toks = []; let cur = '', i = 0, has = false;
+  while (i < cmd.length) {
+    const c = cmd[i];
+    if (c === ' ' || c === '\t') { if (has) { toks.push(cur); cur = ''; has = false; } i++; continue; }
+    if (c === "'") { const j = cmd.indexOf("'", i + 1); if (j < 0) deny('單引號沒有關'); cur += cmd.slice(i + 1, j); has = true; i = j + 1; continue; }
+    if (c === '"') {
+      const j = cmd.indexOf('"', i + 1); if (j < 0) deny('雙引號沒有關');
+      const seg = cmd.slice(i + 1, j);
+      if (/[$`\\]/.test(seg)) deny('雙引號內不能有 $ ` \\(改用單引號)');
+      cur += seg; has = true; i = j + 1; continue;
+    }
+    if (/[;&|<>()$`\\*?[\]{}~!#]/.test(c)) deny(`引號外不能有 shell 特殊字元 ${c}(一次只跑一個指令)`);
+    cur += c; has = true; i++;
+  }
+  if (has) toks.push(cur);
+  return toks;
+}
+
+const isDate = (s) => DATE_RE.test(s || '');
+const inAcct = (p) => locked && p && isAbsolute(p) && inside(p, acct());
+const draftDirOk = (p) => {
+  if (!inAcct(p)) return false;
+  const r = relative(realish(acct()), realish(p)).split(sep);
+  return r.length === 3 && r[0] === 'drafts' && isDate(r[1]) && /^\d+$/.test(r[2]);
+};
+
+function checkBash(cmd) {
+  const t = tokenize(cmd);
+  if (!t.length) deny('空指令');
+  const [prog, ...rest] = t;
+  const RO = ['ls', 'cat', 'head', 'tail', 'wc', 'shasum', 'file', 'date', 'ps', 'pwd'];
+  if (RO.includes(prog)) {
+    for (const a of rest) {
+      if (a.startsWith('-')) { if (prog === 'ls' && /R/.test(a)) deny('ls 不能遞迴'); continue; }
+      const why = readBlocked(a, { tree: prog === 'ls' }); if (why) deny(`${prog} ${a}:${why}`);
+    }
+    return allow(prog);
+  }
+  if (prog !== 'node') deny(`不允許的指令 ${prog}(只准 kit 入口腳本與 ${RO.join(' / ')})`);
+  const [script, sub, ...more] = rest;
+  if (!script || script.startsWith('-')) deny('node 後面要直接接允許的腳本絕對路徑(不能加 node 參數、不能 -e)');
+  if (!isAbsolute(script)) deny('腳本要寫絕對路徑');
+  const s = realish(script);
+  const S = (name) => realish(join(KIT, 'scripts', name));
+  const args = rest.slice(1);
+  const absArgs = args.filter((a) => isAbsolute(a));
+
+  if (s === S('profile.mjs')) {
+    if (!['init', 'check'].includes(sub)) deny('profile.mjs 只准 init / check(啟用 / 停用由主 agent 在使用者確認後執行)');
+    if (!ID_RE.test(more[0] || '') || more.length !== 1) deny('profile.mjs init|check <id>');
+    lockTo(more[0]); return allow('profile');
+  }
+  if (s === S('check.mjs')) {
+    if (['all', 'gcs-ls'].includes(sub) && args.length === 1) return allow('check');
+    if (!locked) deny('先跑 profile.mjs check <id> 鎖定帳號');
+    if (sub !== locked || args.length !== 1) deny(`check.mjs 只能查 ${locked} / all / gcs-ls`);
+    return allow('check');
+  }
+  if (!locked) deny('先跑 profile.mjs check <id>(或新增社群時 profile.mjs init <id>)鎖定帳號');
+  if (s === S('sources.mjs')) {
+    const m2 = [...more]; const fl = sub === 'fetch' ? '--release' : '--hold';
+    const fi = m2.indexOf(fl); if (fi >= 0) { if (!/^[\w:./@%-]+(,[\w:./@%-]+)*$/.test(m2[fi + 1] || '')) deny(`${fl} 後面要接來源 key`); m2.splice(fi, 2); }
+    if (!['fetch', 'commit'].includes(sub) || m2[0] !== locked || (m2[1] && !isDate(m2[1])) || m2.length > 2) deny(`sources.mjs fetch ${locked} [YYYYMMDD] [--release k,…] | commit ${locked} [YYYYMMDD] [--hold k,…]`);
+    return allow('sources');
+  }
+  if (s === S('draft.mjs')) {
+    if (sub === 'next') { if (more[0] !== locked || (more[1] && !isDate(more[1])) || more.length > 2) deny(`draft.mjs next ${locked} [YYYYMMDD]`); return allow('draft next'); }
+    if (sub === 'hash') { if (!draftDirOk(more[0]) || more.length !== 1) deny('draft.mjs hash <本帳號草稿目錄>'); return allow('draft hash'); }
+    if (sub === 'add-media') { if (!draftDirOk(more[0]) || !inAcct(more[1]) || more.length !== 2) deny('draft.mjs add-media <本帳號草稿目錄> <本帳號內的圖>'); return allow('draft add-media'); }
+    if (sub === 'instructions') { if (!draftDirOk(more[0]) || more.length !== 1) deny('draft.mjs instructions <本帳號草稿目錄>'); return allow('draft instructions'); }
+    deny('draft.mjs 只准 next / hash / add-media / instructions(attach 由主 agent 執行)');
+  }
+  if (s === S('lint.mjs')) {
+    if ((args.length === 1 && draftDirOk(args[0])) || (args.length === 2 && args[0] === locked && isDate(args[1]))) return allow('lint');
+    deny(`lint.mjs <本帳號草稿目錄> | ${locked} <YYYYMMDD>`);
+  }
+  if (s === S('card.mjs')) { if (!draftDirOk(sub)) deny('card.mjs <本帳號草稿目錄> …'); if (absArgs.some((a) => a !== sub)) deny('card.mjs 其他參數不能是路徑'); return allow('card'); }
+  if (s === S('review.mjs')) { if (args.length === 1 && isDate(args[0])) return allow('review'); if (args.length === 2 && args[0] === '--check' && isDate(args[1])) return allow('review check'); deny('review.mjs <YYYYMMDD>'); }
+  if (s === S('publish.mjs')) {
+    if (sub === 'run' && isDate(more[0]) && more[1] === '--account' && more[2] === locked && more.length === 3) return allow('publish');
+    deny(`publish.mjs 只准 run <YYYYMMDD> --account ${locked}`);
+  }
+  if (s === S('scrub.mjs')) {
+    if (!args.length) deny('scrub.mjs <路徑>');
+    for (const a of args) if (!(inAcct(a) || inside(a, join(ws, 'review')) || inside(a, join(ws, 'logs')))) deny(`scrub.mjs 只掃本帳號、review、logs:${a}`);
+    return allow('scrub');
+  }
+  const gakDir = GAKS.find((g) => s === realish(join(g, 'scripts', 'comfy.mjs')) || s === realish(join(g, 'scripts', 'sprite.mjs')));
+  if (gakDir && s === realish(join(gakDir, 'scripts', 'comfy.mjs'))) {
+    if (sub === 'check' && args.length === 1) return allow('comfy check');
+    if (sub === 'run') {
+      const wf = more[0];
+      if (!wf || !inside(wf, join(gakDir, 'workflows'))) deny('comfy.mjs run 只能用 game-art-kit/workflows 裡的骨架');
+      const oi = more.indexOf('--out');
+      if (oi < 0 || !inAcct(more[oi + 1]) || !relative(realish(acct()), realish(more[oi + 1])).startsWith(`drafts${sep}`)) deny('comfy.mjs run 的 --out 要在本帳號 drafts/ 底下');
+      if (more.includes('--url')) deny('不能用 --url 改 ComfyUI 位址');
+      for (const a of absArgs) if (!(inAcct(a) || inside(a, join(gakDir, 'workflows')))) deny(`comfy.mjs 的路徑參數要在本帳號內:${a}`);
+      return allow('comfy run');
+    }
+    deny('comfy.mjs 只准 check / run');
+  }
+  if (gakDir && s === realish(join(gakDir, 'scripts', 'sprite.mjs'))) {
+    if (!absArgs.length || absArgs.some((a) => !inAcct(a))) deny('sprite.mjs 的路徑都要在本帳號內');
+    return allow('sprite');
+  }
+  if (MVKS.some((m) => s === realish(join(m, 'scripts', 'voice-audition.mjs')))) {
+    const ai = args.indexOf('--account');
+    if (ai < 0 || realish(args[ai + 1] || '/') !== realish(acct())) deny(`voice-audition.mjs 的 --account 要是 ${acct()}`);
+    if (absArgs.some((a) => !inAcct(a))) deny('voice-audition.mjs 的路徑要在本帳號內');
+    return allow('voice-audition');
+  }
+  deny(`不在允許清單的腳本:${basename(script)}(approve / tokens / 其他 kit 的腳本由主 agent 或使用者執行)`);
+}
+
+function checkWrite(p) {
+  if (!locked) deny('先跑 profile.mjs check|init <id> 鎖定帳號');
+  if (!p || !isAbsolute(p)) deny('路徑要寫絕對路徑');
+  if (!inAcct(p)) deny(`只能寫鎖定帳號 ${locked} 的檔案`);
+  const r = relative(realish(acct()), realish(p)).split(sep);
+  const ok1 = r.length === 1 && ['account.json', 'persona.md', 'inbox.txt'].includes(r[0]);
+  const ok2 = r.length === 4 && r[0] === 'drafts' && isDate(r[1]) && /^\d+$/.test(r[2]) && ['post.json', 'video-brief.json'].includes(r[3]);
+  if (!ok1 && !ok2) deny(`不能用 Write / Edit 寫 ${r.join('/')}(只准 account.json、persona.md、inbox.txt、drafts/<日期>/<n>/post.json、video-brief.json;其他由 kit 腳本寫)`);
+  if (ok2 && existsSync(join(acct(), r[0], r[1], r[2], 'published.json'))) deny('這則已發布,不能再改');
+  return allow('write');
+}
+
+const tool = input.tool_name;
+const ti = input.tool_input || {};
+switch (tool) {
+  case 'Bash': checkBash(String(ti.command || '')); break;
+  case 'Write': case 'Edit': case 'MultiEdit': checkWrite(ti.file_path); break;
+  case 'NotebookEdit': deny('不能編輯 notebook'); break;
+  case 'Read': { const why = readBlocked(String(ti.file_path || '')); if (why) deny(`讀 ${ti.file_path}:${why}`); allow('read'); break; }
+  case 'Grep': case 'Glob': {
+    if (!ti.path) deny(`${tool} 要指定 path(本帳號目錄或 kit 目錄)`);
+    const why = readBlocked(String(ti.path), { tree: true }); if (why) deny(`${tool} ${ti.path}:${why}`);
+    allow(tool); break;
+  }
+  default: allow(tool);
+}

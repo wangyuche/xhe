@@ -1,0 +1,587 @@
+#!/usr/bin/env node
+// short-video-kit:Codex 實況模式(付費例外:用使用者 ChatGPT 方案的 Codex 額度)。純 Node + ffmpeg。
+// 使用者自有的遊戲錄影 + 該社群的「Codex 影片指令」原文 → Codex 分析與剪輯、kit 配音 / 配樂 / 驗證。
+//
+// 目錄(<job> = short-video-maker 的工作目錄):
+//   <job>/work/codex/      Codex 唯一能寫的專用工作目錄:recording.<ext>(複本)、INSTRUCTIONS.md(使用者原文)、
+//                          narration.txt / edit-plan.json(第一段 Codex)、narration.wav / narration.json(kit 配音)、
+//                          audio/(kit 配樂音效 + audio.json)、final.mp4 / caption.md(第二段 Codex)、tmp/(Codex 暫存)
+//   <job>/work/live.json   kit 的狀態(錄影指紋、目標長度、各段雜湊、停止原因);<job>/work/tts、audio-raw:kit 中間檔
+//   <job>/1/               交付:final.mp4(kit 響度正規化後)、caption.md、edit-plan.json、narration.txt、checks/
+//
+// 用法:
+//   node codex-live.mjs prepare  --job <job> --recording <錄影絕對路徑> --instructions <指令檔>
+//   node codex-live.mjs analyze  --job <job> --run <派工 id> [--ledger <累計檔>] [--timeout 1200]
+//   node codex-live.mjs validate --job <job>                         (第一段產出的格式與時間檢查;analyze 會自己跑)
+//   node codex-live.mjs narrate  --job <job> --voice-profile <voice.json>    (依 engine 分派:qwen3 = tts.mjs --voice-profile 逐句同聲音接成一段;
+//                                                                          bluemagpie = BlueMagpie-TTS V2 整篇一次送出,成品要標示「AI 合成語音」)
+//   node codex-live.mjs audio    --job <job> (--spec <audio-spec.json> | --no-comfy)
+//   node codex-live.mjs edit     --job <job> --run <派工 id> [--ledger <累計檔>] [--timeout 1800]
+//   node codex-live.mjs verify   --job <job>
+//   node codex-live.mjs ledger   [--ledger <累計檔>]                 (Codex 用量累計:次數、token)
+//
+// Codex 執行(game-art-kit codex.mjs 的 runCodexWorkspace):`codex login status` 必須是 ChatGPT 登入;子程序只拿環境白名單;
+//   沙箱 workspace-write、網路關、web search 關、不載入使用者 config.toml / rules、cwd = <job>/work/codex。
+//   事件白名單(逐筆即時檢查,違規立刻殺整個程序群組、整批停止,之後各步驟都拒絕):
+//     item 只允許 agent_message、reasoning、todo_list、error、command_execution、file_change、view_image;
+//     command_execution:出現網路存取(curl、wget、pip / npm / brew 安裝、git clone…、任何 http(s):// 網址、urllib / requests / socket)
+//       或工作目錄外的路徑(絕對路徑不在工作目錄或系統工具目錄、~、$HOME、$TMPDIR、..)→ 違規;
+//     file_change / view_image 的路徑要在工作目錄內;其他 item 類型(web_search、mcp_tool_call…)→ 違規。
+//   每段結束再比對 <job> 內工作目錄以外的檔案清單(多出檔案 = 寫出工作目錄 → 違規)。
+// 用量:每次呼叫在累計檔記一筆(kind live-analyze / live-edit,不設上限;預設 ${XDG_STATE_HOME:-~/.local/state}/short-video-kit/codex-ledger.json)。
+//
+// 結束碼:0 成功;1 產出 / 驗證不通過;2 用法 / 設定 / 不是 ChatGPT 登入 / 前一步沒做;3 Codex 失敗或沒產出("quota":true = 額度上限);
+//         4 逾時(已殺程序群組);5 ComfyUI 連不上(配音);7 Codex 違規(網路 / 寫出工作目錄 / 白名單外工具),整批停止。
+import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, readdirSync, statSync, rmSync, realpathSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { join, resolve, dirname, basename, extname, isAbsolute, relative, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const KIT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const GAK = resolve(KIT, '..', 'game-art-kit');
+const MVK = resolve(KIT, '..', 'motion-video-kit');
+const codexLib = await import(join(GAK, 'scripts', 'codex.mjs'));
+const { appendJsonItem, updateJsonItems } = await import(join(GAK, 'scripts', 'budget.mjs'));
+const { measureLoudness, loudnormFilter } = await import(join(KIT, 'scripts', '_mix.mjs'));
+
+class Fail extends Error { constructor(m, code = 1, extra) { super(m); this.code = code; this.extra = extra; } }
+const die = (m, code = 1, extra) => { throw new Fail(m, code, extra); };
+const sha = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
+const r3 = (x) => Math.round(x * 1000) / 1000;
+const VIDEO_EXT = ['.mp4', '.mov', '.m4v', '.mkv', '.webm'];
+
+// ---------- 小工具 ----------
+function run(cmd, argv, label, opts = {}) {
+  const r = spawnSync(cmd, argv, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...opts });
+  if (r.error) die(`${label}:跑不了 ${cmd}(${r.error.code})`, 2);
+  if (r.status !== 0 && !opts.allowFail) die(`${label}失敗:${(r.stderr || r.stdout || '').trim().split('\n').slice(-4).join(' ')}`, 1);
+  return r;
+}
+function probe(file) {
+  const r = run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], 'ffprobe ');
+  const j = JSON.parse(r.stdout);
+  const v = j.streams.find(s => s.codec_type === 'video'), a = j.streams.find(s => s.codec_type === 'audio');
+  const [fn, fd] = String(v?.avg_frame_rate ?? '0/1').split('/').map(Number);
+  return { duration: r3(Number(j.format.duration)), width: v?.width ?? null, height: v?.height ?? null, fps: fd ? Math.round(fn / fd * 100) / 100 : 0,
+    vcodec: v?.codec_name ?? null, pixFmt: v?.pix_fmt ?? null, hasVideo: !!v, hasAudio: !!a, acodec: a?.codec_name ?? null, sampleRate: a?.sample_rate ? Number(a.sample_rate) : null };
+}
+function faststart(file) {
+  const buf = readFileSync(file); const order = []; let off = 0;
+  while (off + 8 <= buf.length && order.length < 50) {
+    let len = buf.readUInt32BE(off); const type = buf.toString('latin1', off + 4, off + 8);
+    if (len === 1) len = Number(buf.readBigUInt64BE(off + 8)); else if (len === 0) len = buf.length - off;
+    if (len < 8) break; order.push(type); off += len;
+  }
+  return order.includes('moov') && order.includes('mdat') && order.indexOf('moov') < order.indexOf('mdat');
+}
+function loudness(file) {
+  const r = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-filter_complex', 'ebur128=peak=true', '-f', 'null', '-'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const L = (r.stderr || '').slice((r.stderr || '').lastIndexOf('Summary:'));
+  const num = (re) => { const m = L.match(re); return m ? Number(m[1]) : null; };
+  return { lufs: num(/I:\s+(-?[\d.]+) LUFS/), truePeak: num(/True peak:\s+Peak:\s+(-?[\d.]+) dBFS/) };
+}
+const frame = (src, t, out) => run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(t), '-i', src, '-frames:v', '1', out], '擷圖');
+
+function parseFlags(argv) {
+  const f = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--no-comfy') f['no-comfy'] = true;
+    else if (a.startsWith('--')) { const v = argv[i + 1]; if (v === undefined || v.startsWith('--')) die(`${a} 缺值`, 2); f[a.slice(2)] = v; i++; }
+    else f._.push(a);
+  }
+  return f;
+}
+
+// ---------- 路徑 / 狀態 ----------
+function paths(jobArg) {
+  if (!jobArg) die('缺 --job <工作目錄>', 2);
+  const job = resolve(jobArg), work = join(job, 'work');
+  return { job, work, ws: join(work, 'codex'), state: join(work, 'live.json'), deliver: join(job, '1') };
+}
+function loadState(p) {
+  if (!existsSync(p.state)) die(`找不到 ${p.state}:先跑 prepare`, 2);
+  const s = JSON.parse(readFileSync(p.state, 'utf8'));
+  if (s.stopped) die(`這一批已停止(${s.stopped}):不再繼續,刪掉 <job> 後重新派工`, 7, { stopped: s.stopped });
+  return s;
+}
+const saveState = (p, s) => writeFileSync(p.state, JSON.stringify(s, null, 1) + '\n');
+const wsRoots = (ws) => { const r = new Set([resolve(ws)]); try { r.add(realpathSync(ws)); } catch { /* */ } for (const x of [...r]) { if (x.startsWith('/private/')) r.add(x.slice(8)); else if (/^\/(tmp|var)\//.test(x)) r.add('/private' + x); } return [...r]; };
+const inside = (p, roots) => roots.some(r => p === r || p.startsWith(r + sep));
+
+// <job> 內工作目錄以外的檔案清單(偵測寫出工作目錄)
+function listOutside(p) {
+  const out = []; const wsAbs = resolve(p.ws);
+  const walk = (d) => { let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { const f = join(d, e.name); if (f === wsAbs) continue; out.push(relative(p.job, f) + (e.isDirectory() ? '/' : '')); if (e.isDirectory()) walk(f); } };
+  walk(p.job);
+  return out.sort();
+}
+
+// ---------- 目標長度(從使用者指令解析)----------
+export function targetFromInstructions(text) {
+  const t = String(text).replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));
+  let m = /(\d+(?:\.\d+)?)\s*(?:秒)?\s*[～~〜\-–—至到]\s*(\d+(?:\.\d+)?)\s*秒/.exec(t);
+  if (m) { const a = Number(m[1]), b = Number(m[2]); if (a > 0 && b >= a) return { min: a, max: b, source: m[0] }; }
+  m = /(\d+(?:\.\d+)?)\s*秒\s*(?:以內|內|以下)/.exec(t) ?? /(?:不超過|最多|最長|≤|<=)\s*(\d+(?:\.\d+)?)\s*秒/.exec(t);
+  if (m) return { min: 0, max: Number(m[1]), source: m[0] };
+  return { min: 0, max: 60, source: '指令沒寫長度:預設 ≤ 60 秒' };
+}
+// 驗證的容許範圍:min − 3 秒到 max + 3 秒(「約 30～40 秒」);沒寫長度時嚴格 ≤ 60
+export const allowedRange = (tg) => /預設/.test(tg.source) ? { lo: 0, hi: 60.05 } : { lo: Math.max(0, tg.min - 3), hi: tg.max + 3 };
+
+// ---------- 事件白名單 ----------
+const NET_RE = /\b(curl|wget|aria2c|ncat|netcat|telnet|ssh|scp|sftp|rsync|ftp|yt-dlp|youtube-dl|huggingface-cli|brew|apt-get|apt|gem\s+install|cargo\s+(?:install|add)|go\s+(?:get|install)|git\s+(?:clone|fetch|pull|push|ls-remote|submodule)|npm\s+(?:i|install|add|ci)|npx|pnpm|yarn|bun\s+(?:add|install|x)|pip3?\s+(?:install|download)|python3?\s+-m\s+(?:pip|http\.server|urllib)|uv\s+(?:pip|add|tool|run)|conda\s+install|nc)\b|\b(?:https?|ftp|wss?|rtmp|rtsp):\/\/|\burllib\b|\brequests\.(?:get|post|put|Session)|\bhttp\.client\b|\bsocket\.|\bfetch\(/i;
+const SYS_PREFIX = ['/bin/', '/usr/bin/', '/usr/sbin/', '/sbin/', '/usr/local/bin/', '/usr/local/Cellar/', '/usr/local/opt/', '/opt/homebrew/bin/', '/opt/homebrew/opt/', '/opt/homebrew/Cellar/', '/usr/lib/', '/System/Library/Fonts/', '/Library/Fonts/', '/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin'];
+export function checkCommand(cmd, roots) {
+  const c = Array.isArray(cmd) ? cmd.join(' ') : String(cmd ?? '');
+  if (NET_RE.test(c)) return `網路存取:${c}`;
+  if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR)\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(c)) return `工作目錄外的路徑:${c}`;
+  for (const m of c.matchAll(/(?:^|[\s'"=(:;&|<>,\[])(\/[^\s'";|&<>()\],]*)/g)) {
+    const pth = m[1];
+    if (pth === '/' || SYS_PREFIX.some(x => pth === x.replace(/\/$/, '') || pth.startsWith(x))) continue;
+    if (inside(resolve(pth), roots)) continue;
+    return `工作目錄外的路徑 ${pth}:${c}`;
+  }
+  return null;
+}
+const OK_ITEMS = new Set(['agent_message', 'reasoning', 'todo_list', 'error']);
+export function checkEvent(e, ws) {
+  const it = e?.item; if (!it || !it.type) return null;
+  const roots = wsRoots(ws), t = it.type;
+  if (OK_ITEMS.has(t)) return null;
+  if (t === 'command_execution') { const v = checkCommand(it.command, roots); return v ? { type: t, detail: v } : null; }
+  const pathOk = (x) => { if (!x) return true; const a = isAbsolute(x) ? resolve(x) : resolve(ws, x); return inside(a, roots); };
+  if (t === 'file_change') { const bad = (it.changes ?? []).map(c => c.path).filter(x => !pathOk(x)); return bad.length ? { type: t, detail: `寫出工作目錄:${bad.join(', ')}` } : null; }
+  if (/^(view_image|image_view)/.test(t)) return pathOk(it.path) ? null : { type: t, detail: `看工作目錄外的圖:${it.path}` };
+  return { type: t, detail: `白名單外的工具:${t}${it.query ? ` ${it.query}` : ''}${it.server ? ` ${it.server}` : ''}` };
+}
+
+// ---------- 用量累計 ----------
+const defaultLedger = () => join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'short-video-kit', 'codex-ledger.json');
+function ledgerSummary(file) {
+  let items = []; try { items = JSON.parse(readFileSync(file, 'utf8')).items ?? []; } catch { /* 沒有就是 0 */ }
+  const by = {}; let tokens = 0;
+  for (const e of items) { by[e.kind] = (by[e.kind] ?? 0) + 1; tokens += (e.usage?.input_tokens ?? 0) + (e.usage?.output_tokens ?? 0); }
+  return { ledger: file.replace(homedir(), '~'), calls: items.length, by_kind: by, tokens };
+}
+
+// ---------- 提示詞 ----------
+const RULES = (ext) => `規則(違反任何一條,整批作廢):
+1. 只用相對路徑,只讀寫目前目錄;暫存檔放 ./tmp/。不要 cd 到別處,不要用絕對路徑、~、$HOME、$TMPDIR、/tmp、..。
+2. 不能上網:不要用 curl、wget、pip / npm / brew 安裝、git clone,也不要在指令裡寫任何網址。只用本機已有的 ffmpeg、ffprobe、python3(標準函式庫)。
+3. 不要改或刪除 ./recording${ext}、./INSTRUCTIONS.md。`;
+function analyzePrompt(st) {
+  const r = st.recording;
+  return `STAGE: analyze
+你在一個專用工作目錄裡(目前目錄)。這是「Codex 實況」短影音的第一段:看懂錄影、寫旁白與剪輯計畫。
+${RULES(r.ext)}
+4. 錄影是 ./recording${r.ext}(長度 ${r.duration} 秒、${r.width}×${r.height}、${r.hasAudio ? '有' : '沒有'}音軌),是使用者自己的遊戲錄影。先分析完整過程:用 ffmpeg 抽格(例如 ffmpeg -ss 5 -i recording${r.ext} -frames:v 1 tmp/f005.png)並看圖,找精彩片段、分數變化、反差笑點、等待與重複的畫面、實際結算畫面。
+5. 所有分數與遊戲事件必須是你在錄影畫面上親眼看到的;看不清楚就不要寫數字。不可捏造。
+6. 這一段不要配音、不要剪輯、不要產生影片或音訊。
+7. 只輸出兩個檔案(放在目前目錄):
+   - narration.txt:整段旁白,一段連續的繁體中文(不分行、不加編號或角色名),照下面指令的口吻;念完的長度要符合指令的片長(中文約每秒 4.5 字,結尾結算畫面另外留 2–4 秒)。旁白提到的分數一律寫阿拉伯數字,而且每個數字都要出現在 edit-plan.json 的 scores 或 result_screen.score。
+   - edit-plan.json(UTF-8 JSON):
+     {"segments":[{"in":秒,"out":秒,"narration":"這段畫面配的旁白(narration.txt 的原文片段)","event":"畫面上發生什麼","score":"這段畫面上看得到的分數,沒有就 null"}],
+      "scores":[{"t":秒,"value":"畫面上顯示的分數(照畫面原樣)","where":"分數在畫面哪裡"}],
+      "result_screen":{"in":秒,"out":秒,"score":"結算畫面上的分數或 null"},
+      "hook":"前三秒用哪個畫面、為什麼吸引人"}
+     所有時間都是原始錄影的秒數(0 到 ${r.duration}),segments 依成片播放順序、去掉等待與重複畫面;segments 的 narration 依序串起來就是 narration.txt;最後一段之後接 result_screen。
+8. 下面是使用者的影片指令原文。配音、背景音樂、音效與成片由後續步驟處理,這一段只做分析、旁白與剪輯計畫,但計畫要照指令的要求安排(前三秒、節奏、結尾)。
+
+=== 使用者的影片指令(原文)===
+${st.instructions.text}
+`;
+}
+function editPrompt(st, narr, audio) {
+  const r = st.recording, tg = st.target;
+  const list = audio?.comfy ? [audio.bgm ? `- audio/${audio.bgm.file}:背景音樂(${audio.bgm.tags},${audio.bgm.duration} 秒)` : null, ...(audio.sfx ?? []).map(s => `- audio/${s.file}:音效「${s.name}」(${s.prompt},${s.duration} 秒)`)].filter(Boolean).join('\n') : '- 沒有背景音樂與音效(ComfyUI 不可用):不要自己合成或下載,成片只有旁白與錄影原聲(原聲要壓低)';
+  return `STAGE: edit
+你在同一個專用工作目錄裡(目前目錄)。這是「Codex 實況」短影音的第二段:依旁白節奏剪輯、混音,做出成片。
+${RULES(r.ext)}
+4. 不要改或刪除:edit-plan.json、narration.txt、narration.wav、narration.json、audio/ 裡的檔案。
+5. 素材:
+- recording${r.ext}:原始錄影(${r.duration} 秒、${r.width}×${r.height})
+- edit-plan.json:你在第一段寫的剪輯計畫(照它剪;時間是原始錄影的秒數)
+- narration.wav:整段旁白(${narr.duration} 秒,同一個聲音、連續生成),整段照原樣放,不要切開重排、不要變速、不要加停頓;narration.json 有每一句在 narration.wav 裡的起訖秒數(timing 是 estimated 時為依字數估計,必要時自己聽 / 看波形微調),讓畫面配合旁白節奏剪輯
+${list}
+6. 成片 ./final.mp4:1080×1920(9:16)、30 fps、H.264 yuv420p、AAC 48 kHz 立體聲、加 -movflags +faststart;長度要符合指令(目標 ${tg.min ? `${tg.min}–` : '≤ '}${tg.max} 秒,= 旁白長度 + 結尾結算畫面)。
+   - 遊戲畫面直接滿版:錄影是橫式時照指令處理(例如裁切或放大,保留分數區與重要操作介面);不要加外框、模糊背景、字幕、標題或額外的分數統計卡(除非下面的指令要求)。
+   - 混音:旁白最優先、全程清楚;背景音樂與音效明顯比旁白小(例如背景音樂比旁白低 18 dB 以上,說話時再壓低),不能蓋過旁白;錄影原聲若保留要壓低。
+   - 結尾直接用 edit-plan.json 的 result_screen(實際結算畫面)。
+7. ./caption.md:照指令寫貼文介紹與 Hashtag;內容只能用錄影裡真的發生的事與分數,不可捏造。旁白是 AI 合成的,貼文要有一行「本片配音為 AI 合成語音」。
+8. 下面是使用者的影片指令原文。配音已由 narration.wav 提供:指令裡指定的配音引擎、聲線由前一步處理,不要自己生成或替換配音。
+
+=== 使用者的影片指令(原文)===
+${st.instructions.text}
+`;
+}
+
+// ---------- 第一段產出驗證 ----------
+const norm = (s) => String(s ?? '').replace(/[\s\p{P}\p{S}]/gu, '');
+const digits = (s) => String(s ?? '').replace(/[,，\s]/g, '').match(/\d+(?:\.\d+)?/g) ?? [];
+export function validatePlan(ws, recDuration) {
+  const errs = [];
+  const nf = join(ws, 'narration.txt'), pf = join(ws, 'edit-plan.json');
+  if (!existsSync(nf)) errs.push('缺 narration.txt');
+  if (!existsSync(pf)) errs.push('缺 edit-plan.json');
+  if (errs.length) return { ok: false, errors: errs };
+  const narration = readFileSync(nf, 'utf8').trim();
+  if (!narration) errs.push('narration.txt 是空的');
+  let plan; try { plan = JSON.parse(readFileSync(pf, 'utf8')); } catch (e) { return { ok: false, errors: [`edit-plan.json 不是 JSON:${e.message}`] }; }
+  const num = (x) => typeof x === 'number' && Number.isFinite(x);
+  const inRange = (x) => num(x) && x >= 0 && x <= recDuration + 0.05;
+  const segs = plan?.segments;
+  if (!Array.isArray(segs) || !segs.length) errs.push('segments 要是非空陣列');
+  else segs.forEach((s, i) => {
+    const w = `segments[${i}]`;
+    if (!inRange(s?.in) || !inRange(s?.out)) errs.push(`${w} 的 in / out 要是 0 到 ${recDuration} 秒(錄影長度)內的數字(收到 ${s?.in} / ${s?.out})`);
+    else if (!(s.out > s.in)) errs.push(`${w} 的 out 要大於 in`);
+    if (typeof s?.narration !== 'string' || !s.narration.trim()) errs.push(`${w} 缺 narration`);
+    else if (!norm(narration).includes(norm(s.narration))) errs.push(`${w} 的 narration 不在 narration.txt 裡`);
+    if (typeof s?.event !== 'string' || !s.event.trim()) errs.push(`${w} 缺 event`);
+    if (!(s?.score === null || s?.score === undefined || typeof s.score === 'string' || num(s.score))) errs.push(`${w} 的 score 要是字串或 null`);
+  });
+  const scores = plan?.scores;
+  if (!Array.isArray(scores)) errs.push('scores 要是陣列(沒有分數就 [])');
+  else scores.forEach((s, i) => {
+    if (!inRange(s?.t)) errs.push(`scores[${i}].t 要在 0 到 ${recDuration} 秒內(收到 ${s?.t})`);
+    if (!(typeof s?.value === 'string' || num(s?.value)) || !String(s.value).trim()) errs.push(`scores[${i}].value 要有值`);
+  });
+  const rs = plan?.result_screen;
+  if (!rs || !inRange(rs.in) || !inRange(rs.out) || !(rs.out > rs.in)) errs.push(`result_screen 要有 in < out,都在 0 到 ${recDuration} 秒內`);
+  // 旁白裡的阿拉伯數字都要有可核對的分數時間點
+  if (!errs.length) {
+    const known = new Set([...(scores ?? []).flatMap(s => digits(s.value)), ...digits(rs.score)]);
+    const missing = [...new Set(digits(narration))].filter(d => !known.has(d));
+    if (missing.length) errs.push(`旁白提到的數字 ${missing.join('、')} 沒有對應的 scores 時間點(不能核對,可能是捏造)`);
+  }
+  if (errs.length) return { ok: false, errors: errs };
+  const used = segs.reduce((a, s) => a + (s.out - s.in), 0);
+  return { ok: true, narration_chars: [...norm(narration)].length, segments: segs.length, cut_seconds: r3(used), result_screen: rs,
+    scores: scores.map(s => ({ t: s.t, value: String(s.value), where: s.where ?? null })), hook: plan.hook ?? null };
+}
+
+// ---------- Codex 執行 ----------
+async function stage(kind, f) {
+  const p = paths(f.job), st = loadState(p);
+  if (!f.run) die('缺 --run <派工 id>', 2);
+  const timeout = Number(f.timeout ?? (kind === 'analyze' ? 1200 : 1800));
+  if (!(timeout > 0 && timeout <= 3600)) die('--timeout 要是 1–3600 秒', 2);
+  if (kind === 'edit') {
+    if (!st.analyze?.ok) die('第一段(analyze)還沒成功', 2);
+    if (!existsSync(join(p.ws, 'narration.wav')) || !st.narrate) die('還沒配音(narrate)', 2);
+    if (!st.audio) die('還沒處理配樂音效(audio;ComfyUI 不可用也要跑,會記 comfy:false)', 2);
+  } else if (st.analyze?.ok) die('第一段已經成功過:要重做請刪掉 <job> 重新開始(避免重複花額度)', 2);
+  let mode; try { mode = codexLib.loginMode(); } catch (e) { die(e.message, 2); }
+  if (mode !== 'chatgpt') die(codexLib.NOT_CHATGPT(mode), 2);
+
+  const before = listOutside(p);
+  const ledger = resolve(f.ledger ?? defaultLedger()), uid = randomUUID(), t0 = Date.now();
+  appendJsonItem(ledger, { uid, kind: `live-${kind}`, run: f.run, job: basename(p.job), at: new Date().toISOString(), status: 'pending', usage: null, seconds: null });
+  const finish = (status, usage) => { base.seconds = Math.round((Date.now() - t0) / 1000); try { updateJsonItems(ledger, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, { status, usage: usage ?? null, seconds: Math.round((Date.now() - t0) / 1000) }); return 1; }); } catch { /* 記帳失敗不影響結果 */ } base.ledger = ledgerSummary(ledger); };
+  const base = { stage: kind, usage: null, seconds: null, ledger: null };
+
+  const narr = kind === 'edit' ? JSON.parse(readFileSync(join(p.ws, 'narration.json'), 'utf8')) : null;
+  const input = kind === 'analyze' ? analyzePrompt(st) : editPrompt(st, narr, st.audio);
+  const guard = kind === 'edit' ? guardFiles(p.ws) : null;
+  let violation = null;
+  const r = await codexLib.runCodexWorkspace({ input, cwd: p.ws, timeoutSec: timeout,
+    onAbort: () => { finish('被中止'); st.stopped = `${kind} 被中止`; saveState(p, st); },
+    onEvent: (e) => { if (violation) return 'stop'; const v = checkEvent(e, p.ws); if (v) { violation = v; return 'stop'; } return null; } });
+  if (r.spawnError) { finish('跑不了 codex'); die(`跑不了 codex:${r.spawnError.message}`, 3); }
+  const ev = codexLib.parseEvents(r.out);
+  const after = listOutside(p).filter(x => !before.includes(x) && x !== 'work/live.json');
+  if (!violation && after.length) violation = { type: 'filesystem', detail: `工作目錄外多了:${after.slice(0, 10).join(', ')}` };
+  const usage = ev.usage; base.usage = usage;
+  if (violation) {
+    finish('違規', usage);
+    st.stopped = `Codex 違規(${violation.type}):${codexLib.redactSecrets(violation.detail).slice(0, 300)}`; saveState(p, st);
+    die(st.stopped, 7, { ...base, violation: { type: violation.type, detail: codexLib.redactSecrets(violation.detail).slice(0, 300) } });
+  }
+  if (r.timedOut) { finish('逾時', usage); die(`Codex ${kind} 超過 ${timeout} 秒,已殺掉程序群組`, 4, base); }
+  const errors = ev.errors.map(e => codexLib.scrubPaths(e).slice(0, 300));
+  const quota = errors.some(e => codexLib.QUOTA_RE.test(e));
+
+  if (kind === 'analyze') {
+    const v = validatePlan(p.ws, st.recording.duration);
+    if (!existsSync(join(p.ws, 'narration.txt')) && !existsSync(join(p.ws, 'edit-plan.json'))) { finish(quota ? '額度上限' : '沒有產出', usage); die(`Codex 沒有產出 narration.txt / edit-plan.json(結束碼 ${r.code})${errors.length ? ':' + errors.join(';') : ''}`, 3, { ...base, quota, errors }); }
+    if (!v.ok) { finish('產出不合格', usage); st.analyze = { ok: false, errors: v.errors }; saveState(p, st); die(`第一段產出不合格:${v.errors.join(';')}`, 1, { ...base, errors: v.errors }); }
+    finish('ok', usage);
+    st.analyze = { ok: true, at: new Date().toISOString(), hashes: { 'narration.txt': sha(join(p.ws, 'narration.txt')), 'edit-plan.json': sha(join(p.ws, 'edit-plan.json')) } };
+    saveState(p, st);
+    return { ok: true, ...base, plan: v, reply: codexLib.redactSecrets(r.reply).slice(0, 300) };
+  }
+  // edit:輸入不能被改、要有成片
+  const changed = guard();
+  if (changed.length) { finish('改了輸入', usage); st.stopped = `第二段改了輸入檔:${changed.join(', ')}`; saveState(p, st); die(st.stopped, 1, base); }
+  const fin = join(p.ws, 'final.mp4'), cap = join(p.ws, 'caption.md');
+  if (!existsSync(fin) || !existsSync(cap)) { finish(quota ? '額度上限' : '沒有產出', usage); die(`Codex 沒有產出${existsSync(fin) ? '' : ' final.mp4'}${existsSync(cap) ? '' : ' caption.md'}(結束碼 ${r.code})${errors.length ? ':' + errors.join(';') : ''}`, 3, { ...base, quota, errors }); }
+  finish('ok', usage);
+  const out = finalize(p, st, fin, cap);
+  st.edit = { ok: true, at: new Date().toISOString() }; saveState(p, st);
+  return { ok: true, ...base, deliver: out, reply: codexLib.redactSecrets(r.reply).slice(0, 300) };
+}
+// 第二段不能動的檔:錄影複本、指令、第一段產出、配音、配樂音效
+function guardFiles(ws) {
+  const list = ['INSTRUCTIONS.md', 'narration.txt', 'edit-plan.json', 'narration.wav', 'narration.json', ...readdirSync(ws).filter(n => n.startsWith('recording.')),
+    ...(existsSync(join(ws, 'audio')) ? readdirSync(join(ws, 'audio')).map(n => `audio/${n}`) : [])];
+  const h = Object.fromEntries(list.map(n => [n, sha(join(ws, n))]));
+  return () => list.filter(n => !existsSync(join(ws, n)) || sha(join(ws, n)) !== h[n]);
+}
+// Codex 的 final.mp4 → 交付:音訊兩階段響度正規化到 −14 LUFS(沿用 _mix.mjs)、faststart;影像符合規格就直接複製,否則只轉 30 fps / yuv420p / H.264(不縮放)
+function finalize(p, st, fin, cap) {
+  const pr = probe(fin);
+  if (!pr.hasVideo) die('Codex 的 final.mp4 沒有影像', 1);
+  if (!pr.hasAudio) die('Codex 的 final.mp4 沒有音軌', 1);
+  if (pr.width !== 1080 || pr.height !== 1920) die(`Codex 的 final.mp4 是 ${pr.width}×${pr.height},不是 1080×1920(kit 不替它縮放或加框)`, 1, { probe: pr });
+  mkdirSync(p.deliver, { recursive: true });
+  const runFf = (cmd, argv, label) => run(cmd, argv, label);
+  const ln = measureLoudness(fin, runFf).ln;
+  const vOk = pr.vcodec === 'h264' && pr.pixFmt === 'yuv420p' && Math.abs(pr.fps - 30) < 0.01;
+  const out = join(p.deliver, 'final.mp4');
+  run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', fin, '-filter_complex', loudnormFilter(ln, '[0:a]', '[a]'), '-map', '0:v:0', '-map', '[a]',
+    ...(vOk ? ['-c:v', 'copy'] : ['-vf', 'fps=30,format=yuv420p', '-c:v', 'libx264', '-crf', '18', '-preset', 'medium']),
+    '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', out], '響度正規化');
+  for (const n of ['caption.md', 'edit-plan.json', 'narration.txt']) copyFileSync(join(p.ws, n), join(p.deliver, n));
+  // 旁白一律是 AI 合成(BlueMagpie 另含官方浮水印):caption 沒有「AI 合成語音」就由 kit 補一行
+  const capOut = join(p.deliver, 'caption.md'), capText = readFileSync(capOut, 'utf8');
+  const labelAdded = !/AI\s*合成語音/.test(capText);
+  if (labelAdded) writeFileSync(capOut, capText.replace(/\s*$/, '') + '\n\n(本片配音為 AI 合成語音)\n');
+  return { final: out, caption: capOut, caption_label_added: labelAdded, video: vOk ? '直接複製' : `重新編碼(原 ${pr.vcodec} ${pr.pixFmt} ${pr.fps} fps)`, codex_probe: pr };
+}
+
+// ---------- 配音(依 voice.json 的 engine 分派)----------
+// 加新引擎 = 在 NARRATORS 加一個函式:回傳 { parts:[{text,file,duration}] }(kit 以固定間隔接成一段)
+// 或 { wav, sentences:[{i,text,start,end}], timing }(引擎自己一次生成整段);其他步驟不用改。
+export function splitNarration(text, max = 80) {
+  const clean = String(text).replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+  const sentences = clean.match(/[^。！？!?；;]+[。！？!?；;」』”]*|[^。！？!?；;]+$/g) ?? [];
+  const out = [];
+  for (let s of sentences.map(x => x.trim()).filter(Boolean)) {
+    while ([...s].length > max) {   // 太長:在 max 以內最後一個逗號切,沒有就硬切
+      const chars = [...s], head = chars.slice(0, max).join('');
+      const k = Math.max(head.lastIndexOf('，'), head.lastIndexOf(','), head.lastIndexOf('、'));
+      const cut = k > 10 ? k + 1 : max;
+      out.push(chars.slice(0, cut).join('').trim()); s = chars.slice(cut).join('').trim();
+    }
+    if (s) out.push(s);
+  }
+  return out;
+}
+const GAP = 0.12; // 句與句之間的固定間隔(秒):整段連續、不隨畫面停頓
+const NARRATORS = {
+  // Qwen3-TTS 聲音設計(motion-video-kit tts.mjs --voice-profile):逐句以同一個聲音設定與 seed 生成,再以固定 0.12 秒間隔接成一整段
+  qwen3({ text, profile, tmp }) {
+    const chunks = splitNarration(text);
+    if (!chunks.length) die('narration.txt 沒有可念的內容', 1);
+    const scenes = []; for (let i = 0; i < chunks.length; i += 8) scenes.push({ headline: [['旁白', '']], lines: chunks.slice(i, i + 8) });
+    if (scenes.length > 40) die(`旁白太長(${chunks.length} 句)`, 1);
+    const sb = join(tmp, 'narration-storyboard.json'); writeFileSync(sb, JSON.stringify({ scenes }, null, 1));
+    const ttsDir = join(tmp, 'tts');
+    const r = spawnSync('node', [join(MVK, 'scripts', 'tts.mjs'), sb, ttsDir, '--voice-profile', profile], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (r.status !== 0) die(`tts.mjs 結束碼 ${r.status}:${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`, r.status === 4 ? 4 : r.status === 5 ? 5 : r.status === 2 ? 2 : 1);
+    const list = JSON.parse(readFileSync(join(ttsDir, 'tts.json'), 'utf8'));
+    return { parts: list.map(x => ({ text: x.text, file: join(ttsDir, x.file), duration: x.duration })), meta: JSON.parse(readFileSync(join(ttsDir, 'tts-voice.json'), 'utf8')) };
+  },
+  // BlueMagpie-TTS V2(獨立 HTTP 服務,motion-video-kit bluemagpie.mjs):整篇一次送出(不逐句、不拼接),固定 seed 維持聲線;
+  // 句子起訖依字數比例估計(timing: estimated,只給 Codex 對節奏用)。輸出含官方浮水印 → 成品要標示「AI 合成語音」。
+  bluemagpie({ text, profile, tmp }) {
+    const vp = JSON.parse(readFileSync(profile, 'utf8'));
+    const bad = [];
+    if (!(Number.isInteger(vp.seed) && vp.seed >= 1 && vp.seed <= 4294967295)) bad.push('seed');
+    if (!(typeof vp.rate === 'number' && vp.rate >= 0.5 && vp.rate <= 2)) bad.push('rate');
+    if (![16000, 24000, 44100, 48000].includes(vp.sampleRate)) bad.push('sampleRate');
+    if (bad.length) die(`bluemagpie 聲音設定檔的 ${bad.join('、')} 不合格`, 2);
+    const whole = String(text).replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+    if (!whole) die('narration.txt 沒有可念的內容', 1);
+    const tf = join(tmp, 'narration-input.txt'); writeFileSync(tf, whole);
+    const raw = join(tmp, 'bluemagpie.wav');
+    const r = spawnSync('node', [join(MVK, 'scripts', 'bluemagpie.mjs'), 'tts', '--text-file', tf, '--out', raw, '--seed', String(vp.seed), '--rate', String(vp.rate), '--sample-rate', String(vp.sampleRate), '--timeout', '300'], { encoding: 'utf8' });
+    if (r.status !== 0) die(`BlueMagpie 失敗(結束碼 ${r.status}):${(r.stderr || '').trim().split('\n').pop()}`, [2, 4, 5].includes(r.status) ? r.status : 1);
+    const wav = join(tmp, 'bluemagpie-48k.wav');
+    run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-ar', '48000', '-ac', '1', wav], '旁白轉檔');
+    const dur = probe(wav).duration;
+    const mv = Number((/max_volume:\s*(-?[\d.]+) dB/.exec(spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', wav, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr) ?? [])[1] ?? -91);
+    if (!(dur > 0.5 && mv > -30)) die(`BlueMagpie 旁白不合格(${dur} 秒、max ${mv} dB)`, 1);
+    const chunks = splitNarration(whole), w = chunks.map(c => [...norm(c)].length || 1), tot = w.reduce((a, b) => a + b, 0);
+    let acc = 0; const sentences = chunks.map((c, i) => { const s0 = dur * acc / tot; acc += w[i]; return { i: i + 1, text: c, start: r3(s0), end: r3(dur * acc / tot) }; });
+    return { wav, sentences, timing: 'estimated', meta: { engine: 'bluemagpie', seed: vp.seed, rate: vp.rate, sampleRate: vp.sampleRate, maxVolume: mv, aiVoiceLabel: '成品要標示「AI 合成語音」(BlueMagpie 輸出含官方浮水印)' } };
+  },
+};
+function narrate(f) {
+  const p = paths(f.job), st = loadState(p);
+  if (!st.analyze?.ok) die('第一段(analyze)還沒成功', 2);
+  if (!f['voice-profile']) die('缺 --voice-profile <voice.json>(社群的聲音設定檔)', 2);
+  const vpPath = resolve(f['voice-profile']);
+  let vp; try { vp = JSON.parse(readFileSync(vpPath, 'utf8')); } catch (e) { die(`讀不到聲音設定檔 ${vpPath}:${e.message}`, 2); }
+  const fn = NARRATORS[vp.engine];
+  if (!fn) die(`聲音設定檔的 engine「${vp.engine}」還不支援(可用:${Object.keys(NARRATORS).join('、')});要在 codex-live.mjs 的 NARRATORS 加分派與對應 workflow`, 2);
+  if (sha(join(p.ws, 'narration.txt')) !== st.analyze.hashes['narration.txt']) die('narration.txt 在第一段之後被改過', 1);
+  const text = readFileSync(join(p.ws, 'narration.txt'), 'utf8');
+  const tmp = join(p.work, 'tts'); rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
+  const res = fn({ text, profile: vpPath, tmp }), meta = res.meta;
+  const wav = join(p.ws, 'narration.wav');
+  let sentences, timing;
+  if (res.wav) { copyFileSync(res.wav, wav); sentences = res.sentences; timing = res.timing ?? 'measured'; }
+  else {
+    // 接成一整段:48 kHz 單聲道,句間固定 GAP 秒
+    const parts = res.parts, args = ['-hide_banner', '-loglevel', 'error', '-y']; const fc = [];
+    parts.forEach((x, i) => { args.push('-i', x.file); fc.push(`[${i}:a]aresample=48000,aformat=channel_layouts=mono${i < parts.length - 1 ? `,apad=pad_dur=${GAP}` : ''}[p${i}]`); });
+    fc.push(`${parts.map((_, i) => `[p${i}]`).join('')}concat=n=${parts.length}:v=0:a=1[out]`);
+    run('ffmpeg', [...args, '-filter_complex', fc.join(';'), '-map', '[out]', '-ar', '48000', '-ac', '1', wav], '旁白接檔');
+    let t = 0; sentences = parts.map((x, i) => { const s = { i: i + 1, text: x.text, start: r3(t), end: r3(t + x.duration) }; t += x.duration + (i < parts.length - 1 ? GAP : 0); return s; });
+    timing = 'measured';
+  }
+  const duration = probe(wav).duration;
+  const nj = { engine: vp.engine, profile: { path: vpPath, sha256: sha(vpPath) }, duration, timing, ...(res.wav ? {} : { gap: GAP }), sentences };
+  writeFileSync(join(p.ws, 'narration.json'), JSON.stringify({ duration, timing, sentences }, null, 1));
+  st.narrate = { ...nj, voice: meta, at: new Date().toISOString() }; saveState(p, st);
+  const range = allowedRange(st.target);
+  const warn = duration > range.hi ? `旁白 ${duration} 秒已超過目標上限 ${st.target.max} 秒` : null;
+  return { ok: true, narration: wav, ...nj, modelMismatch: meta?.modelMismatch ?? null, ...(meta?.aiVoiceLabel ? { aiVoiceLabel: meta.aiVoiceLabel } : {}), ...(warn ? { warning: warn } : {}) };
+}
+
+// ---------- 配樂與音效(ComfyUI)----------
+function audio(f) {
+  const p = paths(f.job), st = loadState(p);
+  if (!st.narrate) die('還沒配音(narrate):配樂長度依旁白長度', 2);
+  const dir = join(p.ws, 'audio'); rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  const save = (a) => { writeFileSync(join(dir, 'audio.json'), JSON.stringify(a, null, 1)); st.audio = a; saveState(p, st); return { ok: true, ...a }; };
+  if (f['no-comfy']) return save({ comfy: false, reason: '派工指定不用 ComfyUI', bgm: null, sfx: [] });
+  if (!f.spec) die('缺 --spec <audio-spec.json>(或 --no-comfy)', 2);
+  let spec; try { spec = JSON.parse(readFileSync(f.spec, 'utf8')); } catch (e) { die(`讀不到 spec:${e.message}`, 2); }
+  const sfxSpec = spec.sfx ?? [];
+  if (!spec.bgm || typeof spec.bgm.tags !== 'string') die('spec.bgm 要有 tags(英文曲風)、bpm、timesignature、keyscale', 2);
+  if (!Array.isArray(sfxSpec) || sfxSpec.length < 2 || sfxSpec.length > 4) die('spec.sfx 要有 2–4 個', 2);
+  for (const s of sfxSpec) if (!/^[a-z0-9][a-z0-9-]*$/.test(s?.name ?? '') || typeof s.prompt !== 'string' || !(s.seconds > 0 && s.seconds <= 8)) die('每個 sfx 要有 name(小寫英數 -)、prompt(英文)、seconds(0–8)', 2);
+  const comfy = join(GAK, 'scripts', 'comfy.mjs'), audioJs = join(GAK, 'scripts', 'audio.mjs');
+  const ck = spawnSync('node', [comfy, 'check'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 180000 });
+  if (ck.status !== 0) return save({ comfy: false, reason: `comfy.mjs check 結束碼 ${ck.status}:${(ck.stderr || '').trim().split('\n').pop()}`, bgm: null, sfx: [] });
+  const c = JSON.parse(ck.stdout), d = c.defaults ?? {}, wa = c.workflows_available ?? {};
+  const raw = join(p.work, 'audio-raw'); mkdirSync(raw, { recursive: true });
+  const issues = [];
+  const gen = (wf, name, sets, timeout) => {
+    const r = spawnSync('node', [comfy, 'run', join(GAK, 'workflows', `${wf}.json`), '--out', raw, '--name', name, ...sets.flatMap(x => ['--set', x]), '--timeout', String(timeout), '--queue-timeout', '90'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (r.status !== 0) { issues.push(`${name}:comfy.mjs 結束碼 ${r.status} ${(r.stderr || '').trim().split('\n').pop()}`); return null; }
+    try { return JSON.parse(r.stdout.trim().split('\n').pop()).files.find(x => x.kind === 'audio')?.file ?? null; } catch { issues.push(`${name}:comfy.mjs 輸出看不懂`); return null; }
+  };
+  const proc = (file, type, dur, name) => {
+    const r = spawnSync('node', [audioJs, 'process', file, '--type', type, '--duration', String(dur), '--out', dir, '--name', name], { encoding: 'utf8' });
+    if (r.status !== 0) { issues.push(`${name}:audio.mjs ${(r.stderr || '').trim().split('\n').pop()}`); return null; }
+    const j = JSON.parse(r.stdout); rmSync(join(dir, `${name}.ogg`), { force: true });
+    return { file: `${name}.m4a`, duration: j.durationSec, lufs: j.lufs };
+  };
+  const seed = () => 1 + Math.floor(Math.random() * 2147483646);
+  let bgm = null;
+  if (!wa['ace-step-bgm']) issues.push('ace-step-bgm 不可用');
+  else {
+    const want = Math.ceil(st.narrate.duration + 5), s = seed();
+    const f1 = gen('ace-step-bgm', 'bgm', [`ckpt=${d.bgm_ckpt}`, `tags=${spec.bgm.tags}`, 'lyrics=[instrumental]', `seconds=${want}`, `bpm=${spec.bgm.bpm ?? 110}`, `timesignature=${spec.bgm.timesignature ?? 4}`, `keyscale=${spec.bgm.keyscale ?? 'C major'}`, `seed=${s}`, 'steps=8', 'cfg=1', 'shift=3', 'sampler=euler', 'scheduler=simple'], 300);
+    if (f1) { const dur = Math.min(want, Math.floor(probe(f1).duration)); const o = dur >= 1 ? proc(f1, 'bgm', dur, 'bgm') : null; if (o) bgm = { ...o, tags: spec.bgm.tags, seed: s, model: d.bgm_ckpt }; }
+  }
+  const sfx = [];
+  if (!wa['stable-audio-sfx']) issues.push('stable-audio-sfx 不可用');
+  else for (const x of sfxSpec) {
+    const s = seed();
+    const f1 = gen('stable-audio-sfx', `sfx-${x.name}`, [`ckpt=${d.sfx_ckpt}`, `clip=${d.sfx_clip}`, `prompt=${x.prompt}`, 'negative=music, speech, voice, singing', `seconds=${Math.ceil(x.seconds + 1)}`, `seed=${s}`, 'steps=50', 'cfg=6', 'sampler=dpmpp_3m_sde_gpu', 'scheduler=exponential'], 240);
+    if (f1) { const o = proc(f1, 'sfx', Math.min(x.seconds, probe(f1).duration), `sfx-${x.name}`); if (o) sfx.push({ ...o, name: x.name, prompt: x.prompt, seed: s, model: d.sfx_ckpt }); }
+  }
+  rmSync(raw, { recursive: true, force: true });
+  return save({ comfy: true, bgm, sfx, issues });
+}
+
+// ---------- 驗證 ----------
+function verify(f) {
+  const p = paths(f.job), st = loadState(p);
+  const fin = join(p.deliver, 'final.mp4');
+  if (!existsSync(fin)) die(`找不到 ${fin}:先跑 edit`, 2);
+  const failures = [];
+  const pr = probe(fin), ld = pr.hasAudio ? loudness(fin) : { lufs: null, truePeak: null };
+  const range = allowedRange(st.target);
+  if (pr.width !== 1080 || pr.height !== 1920) failures.push(`解析度 ${pr.width}x${pr.height}(應為 1080x1920)`);
+  if (Math.abs(pr.fps - 30) > 0.01) failures.push(`fps ${pr.fps}`);
+  if (pr.vcodec !== 'h264') failures.push(`vcodec ${pr.vcodec}`);
+  if (pr.pixFmt !== 'yuv420p') failures.push(`pix_fmt ${pr.pixFmt}`);
+  if (!pr.hasAudio) failures.push('沒有音軌');
+  else { if (pr.acodec !== 'aac') failures.push(`acodec ${pr.acodec}`); if (pr.sampleRate !== 48000) failures.push(`sampleRate ${pr.sampleRate}`); }
+  const fs_ = faststart(fin); if (!fs_) failures.push('沒有 faststart');
+  if (!(pr.duration >= range.lo && pr.duration <= range.hi)) failures.push(`長度 ${pr.duration} 秒不在指令範圍 ${range.lo}–${range.hi} 秒(${st.target.source})`);
+  if (ld.lufs === null || ld.lufs < -15 || ld.lufs > -13) failures.push(`響度 ${ld.lufs} LUFS`);
+  if (ld.truePeak === null || ld.truePeak > -1.0) failures.push(`true peak ${ld.truePeak}`);
+  if (st.narrate && pr.duration < st.narrate.duration - 0.3) failures.push(`成片 ${pr.duration} 秒比旁白 ${st.narrate.duration} 秒短(旁白被截掉)`);
+  // 原始錄影沒被改
+  const recNow = existsSync(st.recording.path) ? sha(st.recording.path) : null;
+  if (recNow !== st.recording.sha256) failures.push('原始錄影的 sha256 和 prepare 時不同(或不見了)');
+  // 擷圖:成片 6 張(含最後一格)+ 錄影上 edit-plan 宣稱的分數時間點與結算畫面(從原始錄影抽,不信 Codex 的檔)
+  const chk = join(p.deliver, 'checks'); rmSync(chk, { recursive: true, force: true }); mkdirSync(chk, { recursive: true });
+  const finalFrames = [];
+  for (let i = 0; i < 6; i++) { const t = i === 5 ? Math.max(0, pr.duration - 0.2) : r3(0.1 + (pr.duration - 0.3) * i / 5); const o = join(chk, `final-${i + 1}.png`); frame(fin, t, o); finalFrames.push({ t: r3(t), file: o }); }
+  const plan = JSON.parse(readFileSync(join(p.deliver, 'edit-plan.json'), 'utf8'));
+  const src = st.recording.path;
+  const claims = [];
+  (plan.scores ?? []).forEach((s, i) => { const o = join(chk, `score-${String(i + 1).padStart(2, '0')}.png`); frame(src, s.t, o); claims.push({ kind: 'score', t: s.t, value: String(s.value), where: s.where ?? null, file: o }); });
+  (plan.segments ?? []).forEach((s, i) => { if (s.score === null || s.score === undefined || !String(s.score).trim()) return; const t = r3((s.in + s.out) / 2); const o = join(chk, `segment-${String(i + 1).padStart(2, '0')}-score.png`); frame(src, t, o); claims.push({ kind: 'segment', t, value: String(s.score), event: s.event, file: o }); });
+  const rs = plan.result_screen; const rsFile = join(chk, 'result-screen.png'); frame(src, r3((rs.in + rs.out) / 2), rsFile);
+  claims.push({ kind: 'result_screen', t: r3((rs.in + rs.out) / 2), value: rs.score == null ? null : String(rs.score), file: rsFile, compare_with: finalFrames[5].file });
+  const out = { width: pr.width, height: pr.height, fps: pr.fps, vcodec: pr.vcodec, pixFmt: pr.pixFmt, acodec: pr.acodec, sampleRate: pr.sampleRate, faststart: fs_,
+    duration: pr.duration, target: st.target, range, lufs: ld.lufs, truePeak: ld.truePeak, narration: st.narrate?.duration ?? null,
+    finalFrames, claims, todo: '逐張 Read:final-*.png 滿版、沒有字幕 / 標題 / 外框 / 分數卡;每個 claims 的圖上真的看得到 value(看不到 = 捏造,判 ISSUES);result-screen.png 與 final-6.png 是同一個結算畫面',
+    ok: failures.length === 0, ...(failures.length ? { failures } : {}) };
+  st.verify = { ok: out.ok, at: new Date().toISOString(), failures }; saveState(p, st);
+  return out;
+}
+
+// ---------- prepare / validate ----------
+function prepare(f) {
+  const p = paths(f.job);
+  if (!f.recording || !isAbsolute(f.recording)) die('--recording 要是錄影的絕對路徑', 2);
+  if (!existsSync(f.recording) || !statSync(f.recording).isFile()) die(`找不到錄影 ${f.recording}`, 2);
+  const ext = extname(f.recording).toLowerCase();
+  if (!VIDEO_EXT.includes(ext)) die(`錄影副檔名要是 ${VIDEO_EXT.join(' ')}`, 2);
+  if (!f.instructions) die('缺 --instructions <指令檔>(社群 persona.md 的「Codex 影片指令」原文)', 2);
+  let text; try { text = readFileSync(f.instructions, 'utf8').trim(); } catch (e) { die(`讀不到指令檔:${e.message}`, 2); }
+  if (!text) die('指令檔是空的', 2);
+  if (existsSync(p.ws)) die(`${p.ws} 已存在:Codex 工作目錄要是新建的空目錄`, 2);
+  const pr = probe(f.recording);
+  if (!pr.hasVideo || !(pr.duration > 0)) die('錄影沒有影像', 2);
+  mkdirSync(join(p.ws, 'tmp'), { recursive: true });
+  copyFileSync(f.recording, join(p.ws, `recording${ext}`));
+  writeFileSync(join(p.ws, 'INSTRUCTIONS.md'), text + '\n');
+  const recSha = sha(f.recording);
+  if (sha(join(p.ws, `recording${ext}`)) !== recSha) die('錄影複本雜湊不符(磁碟滿?)', 1);
+  const target = targetFromInstructions(text);
+  const st = { version: 1, created: new Date().toISOString(), recording: { path: resolve(f.recording), sha256: recSha, ext, ...pr }, instructions: { file: resolve(f.instructions), sha256: createHash('sha256').update(text).digest('hex'), text }, target };
+  saveState(p, st);
+  return { ok: true, workspace: p.ws, recording: { sha256: recSha, duration: pr.duration, size: `${pr.width}x${pr.height}`, orientation: pr.width > pr.height ? 'landscape' : 'portrait', hasAudio: pr.hasAudio }, target, range: allowedRange(target) };
+}
+function validate(f) {
+  const p = paths(f.job), st = JSON.parse(readFileSync(p.state, 'utf8'));
+  const v = validatePlan(p.ws, st.recording.duration);
+  if (!v.ok) die(`不合格:${v.errors.join(';')}`, 1, v);
+  return v;
+}
+
+// ---------- main ----------
+const isMain = (() => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  try {
+    const f = parseFlags(rest);
+    let r;
+    if (cmd === 'prepare') r = prepare(f);
+    else if (cmd === 'analyze') r = await stage('analyze', f);
+    else if (cmd === 'validate') r = validate(f);
+    else if (cmd === 'narrate') r = narrate(f);
+    else if (cmd === 'audio') r = audio(f);
+    else if (cmd === 'edit') r = await stage('edit', f);
+    else if (cmd === 'verify') { r = verify(f); console.log(JSON.stringify(r)); process.exit(r.ok ? 0 : 1); }
+    else if (cmd === 'ledger') r = ledgerSummary(resolve(f.ledger ?? defaultLedger()));
+    else die('用法:codex-live.mjs prepare | analyze | validate | narrate | audio | edit | verify | ledger(見檔頭)', 2);
+    console.log(JSON.stringify(r));
+  } catch (e) {
+    if (e instanceof Fail) { console.log(JSON.stringify({ ok: false, error: e.message, code: e.code, ...(e.extra ?? {}) })); console.error(`錯誤:${e.message}`); process.exit(e.code); }
+    console.error(e?.stack || e); process.exit(1);
+  }
+}

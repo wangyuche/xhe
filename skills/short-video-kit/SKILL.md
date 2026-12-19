@@ -1,6 +1,6 @@
 ---
 name: short-video-kit
-description: 9:16 短影音的固定腳本:工具檢查、影片探測、whisper 轉文字、停頓偵測、macOS say 旁白、Chrome 渲染卡片與字幕(安全區檢查)、Chrome 錄網頁、ffmpeg 合成(剪段 / 模糊背景 / 疊字幕 / 混音 / 響度 −14 LUFS / AI 圖運鏡 / 音效)、ComfyUI 逐格輸出組成影片、成品規格驗證。short-video-maker 製作短片時使用;任何要把 repo 或影片做成直式短片的情境也可用。
+description: 9:16 短影音的固定腳本:工具檢查、影片探測、whisper 轉文字、停頓偵測、macOS say 旁白、Chrome 渲染卡片與字幕(安全區檢查)、Chrome 錄網頁、ffmpeg 合成(剪段 / 模糊背景 / 疊字幕 / 混音 / 響度 −14 LUFS / AI 圖運鏡 / 音效)、ComfyUI 逐格輸出組成影片、成品規格驗證;Codex 實況(codex-live.mjs:使用者自有遊戲錄影 + 社群的 Codex 影片指令 → Codex 在專用工作目錄分析與剪輯(沙箱、網路關、事件白名單即時停、用量累計),kit 依聲音設定檔配音(qwen3 / BlueMagpie)、ComfyUI 配樂音效、從原始錄影擷出分數畫面核對)。short-video-maker 製作短片時使用;任何要把 repo 或影片做成直式短片的情境也可用。
 ---
 
 # short-video-kit
@@ -20,7 +20,8 @@ node <kit>/scripts/record-web.mjs <本機網址> <actions.json> <out.mp4>       
 node <kit>/scripts/compose.mjs <timeline.json> [--dry-run]                  # final.mp4 + subtitles.srt;超過 60 秒結束碼 5
 bash <kit>/scripts/frames.sh <影格目錄> <名稱> <out.mp4> --frames <length> [--fps 24]   # comfy.mjs 下載的 <名稱>-1..N.png → MP4;一律給 --frames(這次的 length),同名重跑的舊格數才不會混入;缺格 / 尺寸不一結束碼 2
 bash <kit>/scripts/verify.sh <final.mp4> <checks 目錄> --boxes <boxes.json> --cover <cover.png> --scenes <scenes.json> [--size WxH] [--safe-json <safe.json>]
-bash <kit>/tests/run.sh                              # 自我測試(SKIP 不算通過)
+node <kit>/scripts/codex-live.mjs prepare|analyze|validate|narrate|audio|edit|verify|ledger …   # Codex 實況(付費例外,見下方)
+bash <kit>/tests/run.sh                              # 自我測試(SKIP 不算通過;codex-live 用假 codex、假 ComfyUI、假 BlueMagpie)
 ```
 
 ## cards.json(render.mjs)
@@ -132,3 +133,32 @@ ComfyUI 的連線、骨架、上傳、下載都用 game-art-kit 的 `comfy.mjs`(
 ## verify.sh 檢查項目
 
 尺寸(`--size`,預設 1080×1920;motion-video-kit 的 3:4 片用 `--size 1080x1440`)、30 fps、h264 + yuv420p、aac 48000 Hz、faststart、長度 ≤ 60 秒;響度 −15 ~ −13 LUFS、true peak ≤ −1.0;5 張擷圖(0.1 秒、25%、50%、75%、末 1 秒)最暗的平均亮度 > 5;boxes.json 全在安全區(找不到算失敗;沒給 `--safe-json` 用 x∈[60,930]、y∈[1300,1620];有給時 `safe.json` = `{"subtitle":[x0,y0,x1,y1],"headline":[x0,y0,x1,y1]}`,依每筆的 `kind` 比對,沒有 `kind` 當 `subtitle`);cover 與 `--size` 相同;`--scenes`(必填)的鏡頭從 0 首尾相接到片長,並在每個鏡頭中點與結尾前 0.2 秒各擷一張(`checks/scene-NN-mid.png`、`scene-NN-end.png`,列在 `sceneChecks`)。印一行 JSON,失敗時有 `failures`,結束碼 1。
+
+## Codex 實況(`codex-live.mjs`,付費例外)
+
+使用者自有的遊戲錄影 + 社群 persona.md `## 影片風格` → `### Codex 影片指令` 的原文 → 幽默實況短片。**用使用者 ChatGPT 方案的 Codex 額度**:只在簡報有「使用者同意用 Codex 額度」「錄影為使用者自有」時用。Codex 呼叫共用 game-art-kit `codex.mjs` 的 `runCodexWorkspace`(ChatGPT 登入檢查、環境白名單、逾時 / 中止殺程序群組)。
+
+```bash
+node <kit>/scripts/codex-live.mjs prepare  --job <job> --recording <錄影絕對路徑> --instructions <指令檔>
+node <kit>/scripts/codex-live.mjs analyze  --job <job> --run <派工 id> [--ledger <累計檔>] [--timeout 1200]   # Codex 第一段 → narration.txt、edit-plan.json(kit 驗證)
+node <kit>/scripts/codex-live.mjs narrate  --job <job> --voice-profile <voice.json>                          # kit 配音:整段旁白 → narration.wav + narration.json
+node <kit>/scripts/codex-live.mjs audio    --job <job> (--spec <audio-spec.json> | --no-comfy)               # ComfyUI 配樂 + 2–4 個音效 → codex/audio/
+node <kit>/scripts/codex-live.mjs edit     --job <job> --run <派工 id> [--ledger …] [--timeout 1800]          # Codex 第二段 → final.mp4、caption.md;kit 響度正規化後交付 <job>/1/
+node <kit>/scripts/codex-live.mjs verify   --job <job>                                                       # 規格 + 從原始錄影擷出分數 / 結算畫面
+node <kit>/scripts/codex-live.mjs ledger   [--ledger …]                                                      # Codex 用量累計
+```
+
+- **目錄**:Codex 唯一能寫的是 `<job>/work/codex/`(prepare 新建,只放 `recording.<ext>` 複本與 `INSTRUCTIONS.md` 使用者原文;已存在 → 結束碼 2)。kit 狀態 `<job>/work/live.json`;交付 `<job>/1/`(`final.mp4`、`caption.md`、`edit-plan.json`、`narration.txt`、`checks/`)。
+- **Codex 沙箱**:`codex exec --ignore-user-config --ignore-rules -s workspace-write -c sandbox_workspace_write.network_access=false -c sandbox_workspace_write.exclude_slash_tmp=true -c sandbox_workspace_write.exclude_tmpdir_env_var=true -c web_search="disabled" -C <job>/work/codex`。實測(codex 0.172 的 `codex sandbox -P :workspace`):網路與家目錄寫入被擋,但 `/tmp` 仍可寫,所以 kit 的偵測是必要的第二道。
+- **事件白名單(即時)**:item 只允許 `agent_message` / `reasoning` / `todo_list` / `error` / `command_execution` / `file_change` / `view_image`;指令出現網路存取(curl、wget、pip / npm / brew 安裝、git clone、`http(s)://`、urllib / requests / socket…)或工作目錄外的路徑(工作目錄與系統工具目錄以外的絕對路徑、`~`、`$HOME`、`$TMPDIR`、`..`)、`file_change` / `view_image` 路徑在工作目錄外、其他 item(`web_search`、`mcp_tool_call`…)→ 立刻殺程序群組、結束碼 7、`live.json` 記 `stopped`,之後每個步驟都結束碼 7(整批停止)。每段結束再比對 `<job>` 內工作目錄以外的檔案(多出 = 寫出工作目錄 → 7)。第二段改了錄影複本、指令、edit-plan、旁白、配樂音效 → 結束碼 1 並停止。
+- **edit-plan.json**(Codex 寫、kit 驗證):`segments[{in,out,narration,event,score}]`、`scores[{t,value,where}]`、`result_screen{in,out,score}`、`hook`;時間都是原始錄影秒數,要在 0–錄影長度內、in < out;每段 narration 要在 narration.txt 裡;**旁白裡每個阿拉伯數字都要在 scores / result_screen 有時間點**(不能核對的數字 → 結束碼 1)。
+- **配音分派**(`narrate`,依 `voice.json` 的 `engine`;加引擎 = 在 `NARRATORS` 加一個函式):
+  - `qwen3`:motion-video-kit `tts.mjs --voice-profile`(同一聲音設定與 seed,80 字內逐句)→ 句間固定 0.12 秒接成一整段,`timing: measured`。
+  - `bluemagpie`:BlueMagpie-TTS V2(motion-video-kit `bluemagpie.mjs`,獨立 HTTP 服務,位址 `BLUEMAGPIE_URL` 在 `~/.config/game-art-kit/config` 或環境變數,不寫進任何檔案)**整篇一次送出**(seed / rate / sampleRate 照 voice.json、不送 description),句子起訖依字數估計(`timing: estimated`)。輸出含官方浮水印,成品要標示「AI 合成語音」。
+- **配樂音效**(`audio`):spec `{"bgm":{"tags","bpm","timesignature","keyscale"},"sfx":[{"name","prompt","seconds"}]}`(音效 2–4 個,英文提示詞);`ace-step-bgm` 長度 = 旁白 + 5 秒、`stable-audio-sfx`,經 game-art-kit `audio.mjs process` 放進 `codex/audio/`。ComfyUI 不可用或派工不用 → `comfy:false` 附原因(不加配樂音效,回報 ISSUES)。
+- **交付**:Codex 的 final.mp4 必須是 1080×1920(不是 → 結束碼 1,kit 不替它縮放或加框);kit 只做音訊兩階段響度正規化(−14 LUFS,沿用 `_mix.mjs`)與 faststart,影像符合 H.264 / yuv420p / 30 fps 就直接複製。caption.md 沒有「AI 合成語音」就補一行(`caption_label_added`)。
+- **verify**:1080×1920、30 fps、H.264 yuv420p、AAC 48 kHz、faststart、有音軌、響度 −15 ~ −13 LUFS、true peak ≤ −1.0、長度在指令範圍(「約 30～40 秒」→ 27–43 秒;沒寫 → ≤ 60)、不短於旁白、原始錄影 sha256 不變。擷圖:成品 6 張(`final-1..6.png`,最後一張是結尾)、**原始錄影**上 edit-plan 宣稱的每個分數時間點(`score-NN.png`、`segment-NN-score.png`)與結算畫面(`result-screen.png`),列在 `claims`;agent 逐張 Read,看不到宣稱的分數 = 捏造。
+- **用量**:每次 Codex 呼叫在累計檔記一筆(kind `live-analyze` / `live-edit`、run、status、token、秒數),不設上限;預設 `${XDG_STATE_HOME:-~/.local/state}/short-video-kit/codex-ledger.json`。
+- **結束碼**:0 成功;1 產出 / 驗證不通過;2 用法 / 不是 ChatGPT 登入 / 前一步沒做;3 Codex 沒產出(`"quota":true` = 額度上限);4 逾時;5 配音服務 / ComfyUI 連不上;7 Codex 違規(整批停止)。
+- **離線測試假件**:`tests/fake-codex-live.mjs`(照規定在工作目錄真的跑 ffmpeg 寫出產出;模式 net / escape / escapefs / websearch / patchout / badplan / missing / fakenum / fakescore / tamper / wrongsize / slow / quota)、`tests/make-game.mjs`(drawbox 七段數字的假遊戲錄影,不需 drawtext)、game-art-kit `fake-comfy.mjs`、motion-video-kit `fake-bluemagpie.mjs`。
+

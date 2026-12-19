@@ -290,6 +290,142 @@ if bash "$S/check.sh" --video >/dev/null 2>&1; then
     && ok "transcribe.sh 中文轉文字" || bad "transcribe.sh" "$tr $(cat tr.json 2>/dev/null)"
 else skip "transcribe.sh(缺 whisper-cli 或模型檔)"; fi
 
+# 11. codex-live.mjs(Codex 實況:假 codex、假 ComfyUI,全部離線)
+GAKD="$KIT/../game-art-kit"; CL="$S/codex-live.mjs"
+if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
+  CPORT="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
+  node "$GAKD/tests/fake-comfy.mjs" "$CPORT" "$T/cl-req.log" > "$T/cl-fake.out" 2>&1 & CFPID=$!
+  trap 'kill $CFPID 2>/dev/null; cleanup' EXIT
+  sleep 0.5
+  mkdir -p "$T/cl" "$T/cl/fh"; cd "$T/cl"
+  node "$KIT/tests/make-game.mjs" "$T/cl/game.mp4" >/dev/null
+  printf '請做一支 Reels 幽默實況。影片約 3～8 秒。遊戲畫面直接滿版,不要字幕。\n' > instr.md
+  printf '請做一支 Reels 幽默實況。影片約 30～40 秒。\n' > instr-long.md
+  printf '請做一支 Reels 幽默實況。\n' > instr-none.md
+  echo '{"engine":"qwen3","design":"台灣男聲","ref":"大家好","designSeed":11,"seed":7,"models":{"design":"local:Qwen3-TTS-12Hz-1.7B-VoiceDesign","base":"local:Qwen3-TTS-12Hz-1.7B-Base"}}' > voice.json
+  echo '{"engine":"bluemagpie","seed":3,"rate":1.0,"sampleRate":48000,"sample":"voice-audition/x/1.wav","sampleSha256":"0","chosenAt":"2026-12-19T00:00:00Z"}' > voice-bm.json
+  echo '{"engine":"elevenlabs","seed":3}' > voice-x.json
+  echo '{"bgm":{"tags":"upbeat, funny","bpm":120,"timesignature":4,"keyscale":"C major"},"sfx":[{"name":"boing","prompt":"cartoon boing","seconds":1},{"name":"ding","prompt":"bell ding","seconds":1}]}' > spec.json
+  echo '{"bgm":{"tags":"x"},"sfx":[{"name":"one","prompt":"p","seconds":1}]}' > spec-bad.json
+  CLENV() { env CODEX_EXE="$KIT/tests/fake-codex-live.mjs" COMFYUI_URL="http://127.0.0.1:$CPORT" HOME="$T/cl/fh" GAK_CACHE_DIR="$T/cl/fh/cache" XDG_STATE_HOME="$T/cl/state" \
+    FAKE_CODEX_LOG="$T/cl/codex.log" OPENAI_API_KEY=sk-should-not-leak CODEX_API_KEY=x GH_TOKEN=y "$@"; }
+  CLN() { CLENV node "$CL" "$@"; }
+  chmod +x "$KIT/tests/fake-codex-live.mjs" 2>/dev/null
+  newjob() { rm -rf "$1"; CLN prepare --job "$1" --recording "$T/cl/game.mp4" --instructions "${2:-instr.md}" >/dev/null; }
+
+  # 單元:長度解析、指令檢查
+  node --input-type=module -e "
+    const m = await import('$CL'); const ws='/x/job/work/codex', roots=[ws];
+    const t = m.targetFromInstructions;
+    const ok1 = t('約 30～40 秒').min===30 && t('約30-40秒').max===40 && t('60 秒以內').max===60 && t('沒寫').max===60 && m.allowedRange(t('沒寫')).hi===60.05 && m.allowedRange(t('約 30～40 秒')).hi===43;
+    const pass = ['ffmpeg -ss 5 -i recording.mp4 -frames:v 1 tmp/f005.png', \"/bin/zsh -lc 'cd /x/job/work/codex && ffmpeg -i recording.mp4 out.mp4'\", '/opt/homebrew/bin/ffprobe -v error recording.mp4', 'python3 -c \"print(1)\"', 'ffmpeg -i a.mp4 -f null /dev/null'];
+    const block = ['pip install moviepy', \"python3 -c 'import urllib.request'\", 'curl -s https://x.y/a.mp3', 'cat ~/.ssh/id_rsa', 'ffmpeg -i recording.mp4 /tmp/out.mp4', 'cp a.mp4 ../b.mp4', 'echo \$HOME', 'git clone x', 'ffmpeg -i http://x/y.mp4 a.mp4', 'cat /Users/someone/.zshrc'];
+    const bad = [...pass.filter(c => m.checkCommand(c, roots)), ...block.filter(c => !m.checkCommand(c, roots))];
+    const ev = [m.checkEvent({item:{type:'web_search',query:'q'}}, ws), m.checkEvent({item:{type:'mcp_tool_call',server:'s'}}, ws), m.checkEvent({item:{type:'file_change',changes:[{path:'/etc/x'}]}}, ws)].every(Boolean)
+      && !m.checkEvent({item:{type:'file_change',changes:[{path:'narration.txt'}]}}, ws) && !m.checkEvent({item:{type:'reasoning'}}, ws);
+    const sp = m.splitNarration('一'.repeat(100)+'。短句。');
+    process.exit(ok1 && !bad.length && ev && sp.every(x=>[...x].length<=80) && sp.length===3 ? 0 : (console.error(JSON.stringify({ok1,bad,ev,sp})),1));
+  " && ok "codex-live:長度解析、指令白名單(網路 / 工作目錄外路徑擋下、工作目錄內 ffmpeg 放行)、事件白名單、旁白切句 ≤ 80 字" || bad "codex-live 單元"
+
+  # prepare 的限制
+  e="$(CLN prepare --job j0 --recording game.mp4 --instructions instr.md 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '絕對路徑' && ok "codex-live prepare:錄影不是絕對路徑 → 結束碼 2" || bad "prepare 相對路徑" "$e"
+  newjob j0; e="$(CLN prepare --job j0 --recording "$T/cl/game.mp4" --instructions instr.md 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '已存在' && ok "codex-live prepare:工作目錄已存在 → 結束碼 2(要新建的空目錄)" || bad "prepare 已存在" "$e"
+
+  # 不是 ChatGPT 登入 → 2,不送出、不記帳
+  newjob j1; e="$(CLENV FAKE_CODEX_LOGIN=apikey node "$CL" analyze --job j1 --run t 2>&1)"; rc=$?
+  [ $rc -eq 2 ] && echo "$e" | grep -q 'ChatGPT' && [ ! -s codex.log ] && [ ! -e state/short-video-kit/codex-ledger.json ] && ok "codex-live:不是 ChatGPT 登入 → 結束碼 2,沒有呼叫 exec、沒有記帳" || bad "codex-live 登入檢查" "rc=$rc $e"
+
+  # 一般流程
+  newjob jok
+  a="$(CLN analyze --job jok --run t1 2>/dev/null)"; r1=$?
+  n="$(CLN narrate --job jok --voice-profile "$T/cl/voice.json" 2>/dev/null)"; r2=$?
+  au="$(CLN audio --job jok --spec spec.json 2>/dev/null)"; r3=$?
+  ed="$(CLN edit --job jok --run t1 2>/dev/null)"; r4=$?
+  v="$(CLN verify --job jok 2>/dev/null)"; r5=$?
+  [ "$r1$r2$r3$r4$r5" = 00000 ] && ok "codex-live 一般流程:analyze → narrate → audio → edit → verify 全部結束碼 0" || bad "codex-live 一般流程" "rc=$r1$r2$r3$r4$r5 $(echo "$a$n$au$ed$v" | tail -c 600)"
+  node -e '
+    const fs=require("fs"); const L=fs.readFileSync("codex.log","utf8").trim().split("\n").map(JSON.parse);
+    const a=L.map(x=>x.argv.join(" ")); const ws=require("path").resolve("jok/work/codex");
+    const ok=L.length===2 && L.every(x=>!x.hasOpenAIKey&&!x.hasCodexKey&&!x.hasOtherToken&&x.hasUserInstr) && a.every(s=>/-s workspace-write/.test(s)&&/sandbox_workspace_write.network_access=false/.test(s)&&/web_search="disabled"/.test(s)&&/--ignore-user-config/.test(s)&&/exclude_slash_tmp=true/.test(s)) && L.every(x=>require("fs").realpathSync(x.cwd)===require("fs").realpathSync(ws)) && L[0].stage==="analyze" && L[1].stage==="edit";
+    process.exit(ok?0:1)' && ok "codex-live:兩段都在專用工作目錄、workspace-write + 網路關 + web search 關 + 不載入使用者設定;環境不含金鑰 / token;提示詞含使用者指令原文" || bad "codex-live argv / 環境" "$(head -c 600 codex.log)"
+  node -e '
+    const n=JSON.parse(process.argv[1]), au=JSON.parse(process.argv[2]), v=JSON.parse(process.argv[3]);
+    const nj=JSON.parse(require("fs").readFileSync("jok/work/codex/narration.json","utf8"));
+    const st=JSON.parse(require("fs").readFileSync("jok/work/live.json","utf8"));
+    const ok = n.engine==="qwen3" && n.sentences.length===3 && n.sentences[1].start===n.sentences[0].end+0.12 && nj.sentences.length===3 && st.narrate.voice.profile.sha256===n.profile.sha256
+      && au.comfy===true && au.bgm && au.sfx.length===2
+      && v.ok && v.width===1080 && v.height===1920 && v.lufs>=-15 && v.lufs<=-13 && v.claims.filter(c=>c.kind==="score").length===2 && v.claims.some(c=>c.kind==="result_screen"&&c.value==="780") && v.finalFrames.length===6
+      && v.claims.every(c=>require("fs").existsSync(c.file));
+    process.exit(ok?0:1)' "$n" "$au" "$v" && ok "codex-live:旁白依 voice.json(qwen3)逐句同聲音接成一整段(句間固定 0.12 秒);配樂 + 2 個音效進工作目錄;verify 1080×1920、響度 −14、分數 / 結算畫面從原始錄影擷圖" || bad "codex-live 一般流程內容" "$(echo "$v" | head -c 500)"
+  [ -f jok/1/final.mp4 ] && [ -f jok/1/caption.md ] && [ -f jok/1/edit-plan.json ] && ok "codex-live:交付 final.mp4、caption.md、edit-plan.json、narration.txt 到 <job>/1/" || bad "codex-live 交付檔" "$(ls jok/1)"
+  l="$(CLN ledger)"; node -e 'const l=JSON.parse(process.argv[1]);process.exit(l.calls===2&&l.by_kind["live-analyze"]===1&&l.by_kind["live-edit"]===1&&l.tokens===2400?0:1)' "$l" && ok "codex-live ledger:每次呼叫記一筆(kind live-analyze / live-edit、token),不設上限" || bad "codex-live ledger" "$l"
+  e="$(CLN analyze --job jok --run t1 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '已經成功' && ok "codex-live:第一段成功後重跑 analyze → 結束碼 2(不重複花額度)" || bad "analyze 重跑" "$e"
+
+  # 違規:網路、寫出工作目錄、白名單外工具 → 7,整批停止
+  for m in net escape escapefs websearch patchout; do
+    newjob "jv-$m"; e="$(CLENV FAKE_CODEX_MODE=$m node "$CL" analyze --job "jv-$m" --run t 2>/dev/null)"; rc=$?
+    e2="$(CLN narrate --job "jv-$m" --voice-profile "$T/cl/voice.json" 2>&1)"; rc2=$?
+    [ $rc -eq 7 ] && [ $rc2 -eq 7 ] && grep -q '"stopped"' "jv-$m/work/live.json" && ! echo "$e" | grep -q 'sk-should' && ok "codex-live 違規 $m → 結束碼 7、live.json 記停止原因、之後的步驟也拒絕(7)" || bad "codex-live 違規 $m" "rc=$rc/$rc2 $e"
+  done
+  grep -q '"status": "違規"' state/short-video-kit/codex-ledger.json && ok "codex-live:違規的那次也記在用量累計(status 違規)" || bad "違規記帳"
+
+  # 產出不合格
+  newjob jb; e="$(CLENV FAKE_CODEX_MODE=badplan node "$CL" analyze --job jb --run t 2>/dev/null)"; [ $? -eq 1 ] && echo "$e" | grep -q '錄影長度' && ok "codex-live:edit-plan 時間超出錄影長度 → 結束碼 1" || bad "badplan" "$e"
+  newjob jm; e="$(CLENV FAKE_CODEX_MODE=missing node "$CL" analyze --job jm --run t 2>/dev/null)"; [ $? -eq 1 ] && echo "$e" | grep -q '缺 narration.txt' && ok "codex-live:缺 narration.txt → 結束碼 1" || bad "missing" "$e"
+  newjob jf; e="$(CLENV FAKE_CODEX_MODE=fakenum node "$CL" analyze --job jf --run t 2>/dev/null)"; [ $? -eq 1 ] && echo "$e" | grep -q '5000' && ok "codex-live:旁白提到的分數沒有可核對的時間點(5000)→ 結束碼 1" || bad "fakenum" "$e"
+  newjob jq; e="$(CLENV FAKE_CODEX_MODE=quota node "$CL" analyze --job jq --run t 2>/dev/null)"; [ $? -eq 3 ] && echo "$e" | grep -q '"quota":true' && ok "codex-live:額度上限 → 結束碼 3、quota:true" || bad "quota" "$e"
+  newjob js; t0=$(date +%s); e="$(CLENV FAKE_CODEX_MODE=slow node "$CL" analyze --job js --run t --timeout 2 2>/dev/null)"; rc=$?; t1=$(date +%s)
+  [ $rc -eq 4 ] && [ $((t1 - t0)) -lt 20 ] && ok "codex-live:逾時 → 結束碼 4,殺掉程序群組(沒等 60 秒)" || bad "timeout" "rc=$rc $((t1 - t0))s $e"
+
+  # 捏造的分數:格式合法,verify 從原始錄影擷出宣稱的時間點給 agent 看
+  newjob jfs; CLENV FAKE_CODEX_MODE=fakescore node "$CL" analyze --job jfs --run t >/dev/null 2>&1
+  CLN narrate --job jfs --voice-profile "$T/cl/voice.json" >/dev/null 2>&1; CLN audio --job jfs --no-comfy >/dev/null; CLN edit --job jfs --run t >/dev/null 2>&1
+  v="$(CLN verify --job jfs 2>/dev/null)"
+  node -e 'const v=JSON.parse(process.argv[1]);const c=v.claims.find(x=>x.value==="999");process.exit(c&&c.t===8&&require("fs").existsSync(c.file)?0:1)' "$v" && ok "codex-live:捏造的分數(999)照格式通過,但 verify 會擷出錄影 8 秒的畫面列進 claims 給 agent 核對" || bad "fakescore" "$(echo "$v" | head -c 400)"
+  ffmpeg -hide_banner -loglevel error -y -ss 8 -i "$T/cl/game.mp4" -frames:v 1 "$T/cl/ref8.png"; [ "$(shasum < "$T/cl/ref8.png")" = "$(shasum < "$T/cl/jfs/1/checks/score-02.png")" ] && ok "codex-live:分數擷圖是原始錄影 8 秒的畫面(和直接從錄影擷的同一張)" || bad "score 擷圖"
+
+  # edit 段
+  newjob jt; CLN analyze --job jt --run t >/dev/null 2>&1; CLN narrate --job jt --voice-profile "$T/cl/voice.json" >/dev/null 2>&1; CLN audio --job jt --no-comfy >/dev/null
+  e="$(CLENV FAKE_CODEX_EDITMODE=tamper node "$CL" edit --job jt --run t 2>/dev/null)"; [ $? -eq 1 ] && echo "$e" | grep -q 'edit-plan.json' && ok "codex-live:第二段改了 edit-plan.json → 結束碼 1、整批停止" || bad "tamper" "$e"
+  newjob jw; CLN analyze --job jw --run t >/dev/null 2>&1; CLN narrate --job jw --voice-profile "$T/cl/voice.json" >/dev/null 2>&1; CLN audio --job jw --no-comfy >/dev/null
+  e="$(CLENV FAKE_CODEX_EDITMODE=wrongsize node "$CL" edit --job jw --run t 2>/dev/null)"; [ $? -eq 1 ] && echo "$e" | grep -q '不是 1080×1920' && ok "codex-live:成片不是 1080×1920 → 結束碼 1(kit 不替它縮放加框)" || bad "wrongsize" "$e"
+  newjob je; CLN analyze --job je --run t >/dev/null 2>&1
+  e="$(CLN edit --job je --run t 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '還沒配音' && ok "codex-live:沒配音就跑 edit → 結束碼 2" || bad "edit 前置" "$e"
+
+  # 配音分派:未支援的 engine;配樂音效
+  e="$(CLN narrate --job je --voice-profile "$T/cl/voice-x.json" 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'elevenlabs' && echo "$e" | grep -q 'NARRATORS' && ok "codex-live narrate:不支援的 engine → 結束碼 2,指出要加分派的位置" || bad "narrate engine" "$e"
+  CLN narrate --job je --voice-profile "$T/cl/voice.json" >/dev/null 2>&1
+  e="$(CLN audio --job je --spec spec-bad.json 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '2–4' && ok "codex-live audio:音效不是 2–4 個 → 結束碼 2" || bad "audio spec" "$e"
+  e="$(CLENV COMFYUI_URL=http://127.0.0.1:1 GAK_CACHE_DIR="$T/cl/fh/c9" node "$CL" audio --job je --spec spec.json 2>/dev/null)"; [ $? -eq 0 ] && node -e 'const j=JSON.parse(process.argv[1]);process.exit(j.comfy===false&&/check/.test(j.reason)?0:1)' "$e" && ok "codex-live audio:ComfyUI 連不上 → comfy:false 附原因(不加配樂音效,agent 回報 ISSUES)" || bad "audio 連不上" "$e"
+
+
+  # BlueMagpie 配音(假 HTTP 服務):整篇一次送出、同 seed;caption 補「AI 合成語音」
+  MVKT="$KIT/../motion-video-kit/tests/fake-bluemagpie.mjs"
+  if [ -f "$MVKT" ]; then
+    BPORT="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
+    node "$MVKT" "$BPORT" "$T/cl/bm.log" > "$T/cl/bm.out" 2>&1 & BPID=$!
+    trap 'kill $CFPID $BPID 2>/dev/null; cleanup' EXIT
+    sleep 0.4
+    newjob jbm; CLN analyze --job jbm --run t >/dev/null 2>&1
+    n="$(CLENV BLUEMAGPIE_URL="http://127.0.0.1:$BPORT" node "$CL" narrate --job jbm --voice-profile "$T/cl/voice-bm.json" 2>/dev/null)"; rc=$?
+    [ $rc -eq 0 ] && node -e 'const n=JSON.parse(process.argv[1]);const L=require("fs").readFileSync(process.argv[2],"utf8").trim().split("\n").map(JSON.parse);const txt=require("fs").readFileSync("jbm/work/codex/narration.txt","utf8").replace(/\s+/g," ").trim();
+      process.exit(L.length===1&&L[0].text===txt&&L[0].seed===3&&L[0].sample_rate===48000&&!L[0].hasDescription&&n.engine==="bluemagpie"&&n.timing==="estimated"&&n.sentences.length===3&&Math.abs(n.sentences[2].end-n.duration)<0.01&&/AI 合成語音/.test(n.aiVoiceLabel)?0:1)' "$n" "$T/cl/bm.log" \
+      && ok "codex-live narrate(bluemagpie):整段旁白一次送出(1 個請求、seed 3、48 kHz、不送 description),句子時間依字數估計並標 estimated" || bad "narrate bluemagpie" "rc=$rc $n"
+    CLN audio --job jbm --no-comfy >/dev/null; ed="$(CLN edit --job jbm --run t 2>/dev/null)"
+    grep -q 'AI 合成語音' jbm/1/caption.md && node -e 'process.exit(JSON.parse(process.argv[1]).deliver.caption_label_added===true?0:1)' "$ed" && ok "codex-live:caption.md 沒寫「AI 合成語音」→ kit 補一行(caption_label_added:true)" || bad "caption 標示" "$(cat jbm/1/caption.md)"
+    e="$(CLENV BLUEMAGPIE_URL=http://127.0.0.1:1 node "$CL" narrate --job je --voice-profile "$T/cl/voice-bm.json" 2>&1)"; [ $? -eq 5 ] && ok "codex-live narrate(bluemagpie):服務連不上 → 結束碼 5" || bad "narrate bluemagpie 連不上" "$e"
+    kill $BPID 2>/dev/null; wait $BPID 2>/dev/null
+  else skip "codex-live bluemagpie(找不到 motion-video-kit 的 fake-bluemagpie.mjs)"; fi
+
+  # 長度不符指令、錄影被改
+  newjob jl instr-long.md; CLN analyze --job jl --run t >/dev/null 2>&1; CLN narrate --job jl --voice-profile "$T/cl/voice.json" >/dev/null 2>&1; CLN audio --job jl --no-comfy >/dev/null; CLN edit --job jl --run t >/dev/null 2>&1
+  v="$(CLN verify --job jl 2>/dev/null)"; [ $? -eq 1 ] && echo "$v" | grep -q '不在指令範圍 27–43' && ok "codex-live verify:長度不符指令的「約 30～40 秒」→ 結束碼 1" || bad "verify 長度" "$(echo "$v" | tail -c 300)"
+  cp game.mp4 game.bak; printf 'x' >> game.mp4
+  v="$(CLN verify --job jok 2>/dev/null)"; [ $? -eq 1 ] && echo "$v" | grep -q '原始錄影的 sha256' && ok "codex-live verify:原始錄影被改 → 結束碼 1" || bad "verify 錄影指紋" "$(echo "$v" | tail -c 300)"
+  mv game.bak game.mp4
+  cd "$T"; kill $CFPID 2>/dev/null; wait $CFPID 2>/dev/null; trap cleanup EXIT
+else skip "codex-live(找不到 game-art-kit 的 fake-comfy.mjs)"; fi
+
 echo "結果:$PASS 通過,$FAIL 失敗,$SKIP 略過"
 [ $FAIL -eq 0 ] || exit 1
 [ $SKIP -eq 0 ] || exit 3
