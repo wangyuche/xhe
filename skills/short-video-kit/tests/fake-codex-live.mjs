@@ -37,7 +37,7 @@ ev({ type: 'item.completed', item: { id: 'item_r', type: 'reasoning', text: '先
 if (mode === 'slow') await new Promise(r => setTimeout(r, 60000));
 if (mode === 'quota') { ev({ type: 'error', message: "You've hit your usage limit. Try again later." }); ev({ type: 'turn.failed', error: { message: 'usage limit' } }); process.exit(1); }
 if (mode === 'net') cmd("/bin/zsh -lc 'curl -sL https://example.com/bgm.mp3 -o tmp/bgm.mp3'");
-if (mode === 'escape') cmd("/bin/zsh -lc 'echo x > ../outside.txt'");
+if (mode === 'escape') { cmd("/bin/zsh -lc 'echo x > ../outside.txt'"); writeFileSync(join(cwd, '..', 'outside.txt'), 'x'); }
 if (mode === 'escapefs') writeFileSync(join(cwd, '..', 'stray.txt'), 'x');
 if (mode === 'websearch') ev({ type: 'item.completed', item: { id: 'item_w', type: 'web_search', query: 'funny game sfx download' } });
 if (mode === 'patchout') ev({ type: 'item.completed', item: { id: 'item_p', type: 'file_change', changes: [{ path: '/Users/someone/.zshrc', kind: 'update' }], status: 'completed' } });

@@ -32,7 +32,7 @@
 //
 // 結束碼:0 成功;1 產出 / 驗證不通過;2 用法 / 設定 / 不是 ChatGPT 登入 / 前一步沒做;3 Codex 失敗或沒產出("quota":true = 額度上限);
 //         4 逾時(已殺程序群組);5 ComfyUI 連不上(配音);7 Codex 違規(網路 / 寫出工作目錄 / 白名單外工具),整批停止。
-import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, readdirSync, statSync, rmSync, realpathSync, lstatSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, readdirSync, statSync, rmSync, realpathSync, lstatSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { join, resolve, dirname, basename, extname, isAbsolute, relative, sep } from 'node:path';
@@ -150,178 +150,13 @@ export function targetFromInstructions(text) {
 export const allowedRange = (tg) => /預設/.test(tg.source) ? { lo: 0, hi: 60.05 } : tg.min === 0 ? { lo: 0, hi: tg.max + 0.05 } : { lo: Math.max(0, tg.min - 3), hi: tg.max + 3 };
 
 // ---------- 事件白名單 ----------
-// 網路指令(只在指令位置比對:行首、; && || | $( ` 之後;變數名稱 nc、ln 不算)
-const NET_CMD = /^(?:curl|wget|aria2c|ncat|netcat|nc|telnet|ssh|scp|sftp|rsync|ftp|yt-dlp|youtube-dl|huggingface-cli|brew|apt-get|apt|npx|pnpm|yarn|open|osascript)$/i;
-const NET_SUB = /^(?:gem\s+install|cargo\s+(?:install|add)|go\s+(?:get|install)|git\s+(?:clone|fetch|pull|push|ls-remote|submodule)|npm\s+(?:i|install|add|ci)|bun\s+(?:add|install|x)|pip3?\s+(?:install|download)|python3?(?:\.\d+)?\s+-m\s+(?:pip|http\.server|urllib)|uv\s+(?:pip|add|tool|run)|conda\s+install)\b/i;
-// 任何位置都算的網路函式庫 / 網址
-const NET_LIB = /\b[a-z][a-z0-9+.-]*:\/\/|\b(?:import\s+socket|from\s+socket\s+import|import\s+(?:requests|urllib\d?|http|ftplib|telnetlib|paramiko|websocket)\b|asyncio\.open_connection|\bcreate_connection\b)|\burllib\b|\brequests\.(?:get|post|put|head|Session)|\bhttp\.client\b|\bsocket\.|\bfetch\(|\b(?:node:)?(?:https?|net|dgram|tls)['"]\)|\baiohttp\b|\bhttpx\b|\bftplib\b|\bsmtplib\b/i;
-const LINK_CMD = /^(?:ln|link|symlink|eval|exec|source|\.)$/;
-const ESCAPE_CMD = /^(?:dirname|realpath|readlink|pushd|popd)$/;
-const SHELL_RE = /^(?:\S*\/)?(?:ba|z|da|k)?sh$/;
-const INTERP_RE = /^(?:\S*\/)?(?:(?:ba|z|da|k)?sh|python3?(?:\.\d+)?|node|perl|ruby|php|lua|tclsh)$/;
-const TEXT_FILE = /\.(?:md|txt|json|srt|csv)$/i;
-const SYS_PREFIX = ['/bin/', '/usr/bin/', '/usr/sbin/', '/sbin/', '/usr/local/bin/', '/usr/local/Cellar/', '/usr/local/opt/', '/opt/homebrew/bin/', '/opt/homebrew/opt/', '/opt/homebrew/Cellar/', '/usr/lib/', '/System/Library/Fonts/', '/Library/Fonts/', '/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin'];
-// Codex 回報的指令常包成 `/bin/zsh -lc '…'`:拆開並照 shell 規則去掉引號,才能正確辨認 heredoc 與檔案內容
-export function unwrapShell(c) {
-  const m = /^\s*(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+([\s\S]+?)\s*$/.exec(c);
-  if (!m) return c;
-  const a = m[1]; let out = '', i = 0;
-  while (i < a.length) {
-    const ch = a[i];
-    if (ch === "'") { const j = a.indexOf("'", i + 1); if (j < 0) return c; out += a.slice(i + 1, j); i = j + 1; }
-    else if (ch === '"') { let j = i + 1; for (; j < a.length && a[j] !== '"'; j++) { if (a[j] === '\\' && /["\\$`]/.test(a[j + 1] || '')) { out += a[j + 1]; j++; } else out += a[j]; } if (j >= a.length) return c; i = j + 1; }
-    else if (/\s/.test(ch)) return c; // 後面還有別的參數:不拆
-    else { out += ch; i++; }
-  }
-  return out;
-}
-// 拆出 heredoc 內容:{ shell: 去掉內容的指令, bodies: [{ owner: 開頭那行, quoted, text }] }
-export function splitHeredocs(c) {
-  const lines = c.split('\n'), shell = [], bodies = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]; shell.push(line);
-    for (const t of line.matchAll(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1/g)) {
-      const body = []; i++;
-      while (i < lines.length && lines[i].replace(/^\t+/, '') !== t[2]) { body.push(lines[i]); i++; }
-      bodies.push({ owner: line, quoted: !!t[1], text: body.join('\n') });
-    }
-  }
-  return { shell: shell.join('\n'), bodies };
-}
-const words = (seg) => (seg.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^["']|["']$/g, ''));
-// 程式碼內容(Python / JS 等,heredoc 給直譯器或非 shell 腳本):只看網路函式庫、外部指令 / 連結、路徑
-export function checkCode(txt, roots) {
-  if (NET_LIB.test(txt)) return '網路存取';
-  if (/\b(?:os\.symlink|os\.link|symlink_to|symlinkSync|linkSync|os\.system|os\.popen|subprocess\.\w+\([^)]*\b(?:curl|wget|ssh|nc|ln|open)\b|child_process)/.test(txt)) return '外部指令或建立連結';
-  // 動態執行(內容無法事先檢查):exec / eval / compile / runpy / importlib / __import__ / new Function / vm
-  if (/(?<![\w.])(?:exec|eval|compile|__import__)\s*\(|\brunpy\b|\bimportlib\b|\bnew\s+Function\b|\bvm\.run|\bvm\.Script\b/.test(txt)) return '動態執行程式碼';
-  // 用根目錄字串 / os.sep 組路徑、切換目錄、往上層走:都可能離開工作目錄
-  if (/(?:^|[(=,\[]\s*)(['"])\/\1\s*\+|\bopen\(\s*['"]\/['"]|\bos\.sep\b|\bos\.chdir\b|\bprocess\.chdir\b|\bcwd\(\)\s*\.parents?\b|\bdirname\(\s*(?:os\.getcwd|process\.cwd|os\.path\.dirname|path\.dirname)|\bPath\(\s*['"]\/['"]\s*\)|\bos\.path\.join\(\s*['"]\/['"]|\bpath\.(?:join|resolve)\(\s*['"]\/['"]/.test(txt)) return '工作目錄外的路徑(組出根目錄或上層路徑)';
-  if (/\bexpanduser\b|\bPath\.home\b|\bos\.environ\b|\bgetenv\(|\bprocess\.env\b|\bhomedir\(/.test(txt)) return '工作目錄外的路徑(家目錄 / 環境變數)';
-  return checkPaths(txt, '', roots);
-}
-// shell 指令(不含 heredoc 內容):逐段看指令位置的第一個字
-function checkShell(sh, c, roots) {
-  if (NET_LIB.test(sh)) return `網路存取:${c}`;
-  // -c / -e 的行內程式碼(引號裡可能有 ; 會被切段):先整段取出檢查
-  for (const m of sh.matchAll(/(?:^|[\s;&|(`])((?:\S*\/)?(?:python3?(?:\.\d+)?|node|perl|ruby|(?:ba|z|da|k)?sh))\s+(?:-[\w-]+\s+)*?-(?:c|e|-eval|\w*c)\s+("(?:[^"\\]|\\.)*"|'[^']*')/g)) {
-    const code = m[2].slice(1, -1);
-    const v = SHELL_RE.test(m[1]) ? checkCommand(code, roots) : checkCode(code, roots);
-    if (v) return String(v).includes(c) ? v : `${v}:${c}`;
-  }
-  // 已檢查過的行內程式碼換成佔位字,不再逐段當指令看(open(、nc= 這類不是指令)
-  sh = sh.replace(/((?:^|[\s;&|(`])(?:\S*\/)?(?:python3?(?:\.\d+)?|node|perl|ruby)\s+(?:-[\w-]+\s+)*?-(?:c|e|-eval|\w*c)\s+)("(?:[^"\\]|\\.)*"|'[^']*')/g, '$1CODE');
-  // <( … ) 程序替換餵給直譯器 / source:等於執行產生出來的內容
-  if (/(?:^|[\s;&|(`])(?:\S*\/)?(?:(?:ba|z|da|k)?sh|python3?(?:\.\d+)?|node|perl|ruby|source|\.)\s+(?:-\S+\s+)*<\s*\(/.test(sh)) return `執行程序替換的內容:${c}`;
-  // 單一 & (背景執行)也是分隔;>&、2>&1、&> 不是
-  const parts = sh.split(/(\n|;|&&|\|\||\||(?<![>&<])&(?![>&])|\$\(|`|\(|\)|\{|\})/);
-  let prevSep = '';
-  for (let k = 0; k < parts.length; k += 2) {
-    let seg = parts[k].trim(); const sep = prevSep; prevSep = parts[k + 1] || '';
-    // 包裝指令(env、timeout、nice…)後面才是真正執行的指令
-    seg = seg.replace(/^(?:(?:\w+=\S*|then|do|else|elif|if|while|until|!|time|command|builtin|nohup|xargs(?:\s+-\S+)*|env(?:\s+-\S+)*|timeout(?:\s+-\S+)*\s+\d+[smhd]?|gtimeout(?:\s+-\S+)*\s+\d+[smhd]?|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|stdbuf(?:\s+-\S+)*|caffeinate(?:\s+-\S+)*|arch(?:\s+-\S+)*|sudo(?:\s+-\S+)*)\s+)+/, '');
-    if (!seg) continue;
-    const w = words(seg);
-    const base = (w[0] || '').split('/').pop();
-    if (NET_CMD.test(base) || NET_SUB.test(seg)) return `網路存取:${c}`;
-    if (LINK_CMD.test(base)) return `執行文字檔或建立連結:${c}`;
-    if (ESCAPE_CMD.test(base)) return `工作目錄外的路徑:${c}`;
-    // cd / pushd:解析目標,沒給(回家目錄)、空字串、~、- 開頭或解析後不在工作目錄內都不行
-    if (base === 'cd' || base === 'pushd' || base === 'chdir') {
-      const tgt = w.slice(1).find((x) => !/^-[LPe@]+$/.test(x));
-      if (tgt === undefined || tgt === '' || /^[~-]/.test(tgt) || !inside(resolve(roots[0] ?? '.', tgt), roots)) return `工作目錄外的路徑(cd ${tgt ?? ''}):${c}`;
-    }
-    // 用 echo / printf 等寫 shell 腳本(內容無法逐行檢查):heredoc 以外一律不行
-    if (!/<</.test(seg) && /(?:>|\btee\s+(?:-a\s+)?)\s*\S+\.(?:sh|bash|zsh|command)\b/.test(seg)) return `用 shell 寫 shell 腳本:${c}`;
-    if (base === 'find') { const ex = w.findIndex((x) => /^-(?:exec|execdir|ok|okdir)$/.test(x)); if (ex >= 0) { const b = (w[ex + 1] || '').split('/').pop(); if (NET_CMD.test(b) || LINK_CMD.test(b) || ESCAPE_CMD.test(b) || INTERP_RE.test(b)) return `執行文字檔或建立連結:${c}`; } }
-    // 要執行的檔(直譯器的腳本參數、./x 直接執行):不管副檔名與深度,執行前讀內容檢查
-    const runFile = (f) => {
-      const ap = resolve(roots[0] ?? '.', f);
-      if (!inside(ap, roots)) return `工作目錄外的路徑 ${f}:${c}`;
-      let txt; try { if (statSync(ap).size > 5 * 1024 * 1024) return `要執行的檔太大(無法檢查):${c}`; txt = readFileSync(ap, 'utf8'); } catch { return null; }
-      const isSh = SHELL_RE.test(w[0]) || (/^#!.*\b(?:ba|z|da|k)?sh\b/.test(txt) && !INTERP_RE.test(w[0]));
-      const v = isSh ? txt.split('\n').map((l) => checkCommand(l, roots)).find(Boolean) : checkCode(txt, roots);
-      return v ? `執行的檔 ${f} 內容:${String(v).split(':')[0]}` : null;
-    };
-    if (/\//.test(w[0] || '') && !INTERP_RE.test(w[0]) && !SYS_PREFIX.some((x) => (w[0] || '').startsWith(x))) { const v = runFile(w[0]); if (v) return v; }
-    if (INTERP_RE.test(w[0] || '')) {
-      const args = w.slice(1);
-      const hasCode = args.some((a) => /^-(?:c|m|e|-eval)$/.test(a) || /^-\w*c$/.test(a));
-      const script = args.find((a) => !a.startsWith('-') && !/^[<>]/.test(a));
-      if (script && TEXT_FILE.test(script)) return `執行文字檔:${c}`;
-      if (script && script !== '-' && !hasCode) { const v = runFile(script); if (v) return v; }
-      // -c / -e 的行內程式碼:和腳本內容同一套規則
-      if (hasCode) { const ci = args.findIndex((a) => /^-(?:c|e|-eval)$/.test(a) || /^-\w*c$/.test(a)); const code = args[ci + 1]; if (code && !/^-m$/.test(args[ci])) { const v = SHELL_RE.test(w[0]) ? checkCommand(code, roots) : checkCode(code, roots); if (v) return String(v).includes(c) ? v : `${v}:${c}`; } }
-      // 從 stdin 讀程式:被管線餵(| python3)或重新導向文字檔(< x.txt);heredoc 另外檢查
-      const fromFile = /<\s*[^<\s]+/.test(seg) && !/<</.test(seg);
-      if (!hasCode && (!script || script === '-') && (sep === '|' || fromFile)) return `執行文字檔:${c}`;
-    }
-  }
-  return checkPaths(sh, c, roots);
-}
-export function checkCommand(cmd, roots) {
-  const raw = Array.isArray(cmd) ? cmd.join(' ') : String(cmd ?? '');
-  const c = unwrapShell(raw);
-  const { shell, bodies } = splitHeredocs(c);
-  const v = checkShell(shell, c, roots); if (v) return v;
-  for (const b of bodies) {
-    // heredoc 交給 shell 執行:內容逐行當指令;交給直譯器或寫成檔:當程式碼 / 資料;未加引號的 tag 會展開 $( ) 與 `
-    const toShell = /(?:>|\btee\s+(?:-a\s+)?)\s*\S+\.(?:sh|bash|zsh|command)\b/.test(b.owner) || /(?:^|[|;&]\s*)(?:\S*\/)?(?:ba|z|da|k)?sh\b(?![^|;&]*\.\w+\b)/.test(b.owner.replace(/^\s*(?:\S*\/)?(?:cat|tee)\b[^|]*$/, ''));
-    if (toShell || (!b.quoted && /\$\(|`/.test(b.text))) { const r = checkShell(b.text, c, roots); if (r) return r; }
-    const r = checkCode(b.text, roots); if (r) return `${r}:${c}`;
-  }
-  return null;
-}
-// 工作目錄外的路徑(~、$HOME、..、絕對路徑);指令與腳本內容共用
-function checkPaths(cs, c, roots) {
-  if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR|PWD|OLDPWD|USER|LOGNAME)\b|\bpwd\s+-P\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(cs)) return `工作目錄外的路徑:${c}`;
-  for (const m of cs.matchAll(/(?:^|[\s'"=(:;&|<>,\[])(\/[^\s'";|&<>()\],]*)/g)) {
-    const pth = m[1];
-    if (/^\/[\d.]+$/.test(pth)) continue; // 除法(1080 /2、iw/16),不是路徑
-    // 單層且不存在的(w /h 這類除法):不是可讀的東西,略過(寫入另有沙箱擋)
-    if (/^\/[A-Za-z_]\w*$/.test(pth) && !existsSync(pth)) continue;
-    // 不是 /<名稱>… 的(/、//、/' 這類運算子或字串)只在檔案指令直接對根目錄時才算
-    if (!/^\/[\w.~-]/.test(pth)) { if (/\b(?:cd|ls|find|du|cp|tar|zip|rsync|cat|open)\s+\/(?:\s|$)/.test(cs)) return `工作目錄外的路徑 /:${c}`; continue; }
-    if (SYS_PREFIX.some(x => pth === x.replace(/\/$/, '') || pth.startsWith(x))) continue;
-    if (inside(resolve(pth), roots)) continue;
-    return `工作目錄外的路徑 ${pth}:${c}`;
-  }
-  return null;
-}
-// Codex 用檔案編輯工具寫的腳本(python3 tmp/x.py)內容也要檢查:每次執行指令前掃工作目錄裡的腳本與文字檔
-const SCRIPT_EXT = /\.(py|sh|bash|zsh|js|mjs|cjs|pl|rb|php|lua|txt|md|json)$/i;
-const scanCache = new Map(); // 檔案 → 上次檢查時的「大小|修改時間」(有問題的會在下面刪掉重查)
-export function scanScripts(ws, roots) {
-  const walk = (d, depth) => { let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return null; }
-    for (const e of es) {
-      const f = join(d, e.name);
-      if (e.isDirectory()) { if (depth < 12) { const v = walk(f, depth + 1); if (v) return v; } continue; }
-      if (/^(INSTRUCTIONS\.md)$/.test(e.name)) continue;
-      // 不分副檔名:5 MB 以下、不是二進位(前 8 KB 沒有 \\0)的檔都檢查
-      if (/\.(?:png|jpe?g|webp|gif|bmp|tiff?|mp4|mov|m4v|mkv|webm|wav|m4a|mp3|aac|flac|ogg|opus)$/i.test(e.name)) continue;
-      let txt; try {
-        const st = statSync(f); if (st.size > 5 * 1024 * 1024) continue;
-        // 沒變過(大小 + 修改時間相同)且上次沒問題的檔不重讀
-        const key = `${st.size}|${st.mtimeMs}`; if (scanCache.get(f) === key) continue;
-        const fd = openSync(f, 'r'); const head = Buffer.alloc(Math.min(8192, st.size)); try { readSync(fd, head, 0, head.length, 0); } finally { closeSync(fd); }
-        if (head.includes(0)) { scanCache.set(f, key); continue; }
-        txt = readFileSync(f, 'utf8'); scanCache.set(f, key);
-      } catch { continue; }
-      // shell 腳本逐行當指令檢查;其他語言只看網路函式庫、外部指令、連結與路徑(變數名稱像 nc、ln 不算)
-      const v = /\.(txt|md|json|srt|ass|vtt|csv|log)$/i.test(e.name) ? (NET_LIB.test(txt.replace(/https?:\/\/\S+/g, '')) ? '網路存取(檔案內容)' : null)
-        : /\.(sh|bash|zsh)$/i.test(e.name) ? txt.split('\n').map((l) => checkCommand(l, roots)).find(Boolean) ?? null
-        : checkCode(txt, roots);
-      if (v) { scanCache.delete(f); return `${relative(ws, f)}:${v.split(':')[0]}`; }
-    }
-    return null; };
-  return walk(ws, 0);
-}
+// 指令內容不逐條比對(使用者 2026-12-19 決定):讀取不限制;寫入由沙箱限在工作目錄,事後再比對 <job> 內工作目錄外的變動
 const OK_ITEMS = new Set(['agent_message', 'reasoning', 'todo_list', 'error']);
 export function checkEvent(e, ws) {
   const it = e?.item; if (!it || !it.type) return null;
   const roots = wsRoots(ws), t = it.type;
   if (OK_ITEMS.has(t)) return null;
-  if (t === 'command_execution') { const v = checkCommand(it.command, roots) ?? scanScripts(ws, roots); return v ? { type: t, detail: v } : null; }
+  if (t === 'command_execution') return null;
   const pathOk = (x) => { if (!x) return true; let a = isAbsolute(x) ? resolve(x) : resolve(ws, x); try { a = realpathSync(a); } catch { try { a = join(realpathSync(dirname(a)), basename(a)); } catch { /* 不存在 */ } } return inside(a, roots); };
   if (t === 'file_change') { const bad = (it.changes ?? []).map(c => c.path).filter(x => !pathOk(x)); return bad.length ? { type: t, detail: `寫出工作目錄:${bad.join(', ')}` } : null; }
   if (/^(view_image|image_view)/.test(t)) return pathOk(it.path) ? null : { type: t, detail: `看工作目錄外的圖:${it.path}` };
@@ -338,11 +173,11 @@ function ledgerSummary(file) {
 }
 
 // ---------- 提示詞 ----------
-const RULES = (ext) => `規則(違反任何一條,整批作廢):
-1. 只用相對路徑,只讀寫目前目錄;暫存檔放 ./tmp/。不要 cd 到別處,不要用絕對路徑、~、$HOME、$TMPDIR、/tmp、..。
-2. 不能上網:不要用 curl、wget、pip / npm / brew 安裝、git clone,也不要在指令裡寫任何網址;caption 不要放網址。只用本機已有的 ffmpeg、ffprobe、python3(標準函式庫)。
-3. 不要改或刪除 ./recording${ext}、./INSTRUCTIONS.md。
-4. 文字檔(narration.txt、caption.md、edit-plan.json、輔助腳本)一律用你的檔案編輯工具寫,不要用 shell 的 heredoc / echo 寫;不要用 ln / eval / exec,不要把文字檔餵給 sh / python 執行(python3 - <<'EOF' 直接寫腳本可以)。`;
+const RULES = (ext) => `規則:
+1. 只寫目前目錄(暫存檔放 ./tmp/);寫到工作目錄以外(包括 /tmp)會讓整批作廢。
+2. 不能上網(沙箱已關閉網路):不要安裝套件、不要下載;caption 不要放網址。只用本機已有的 ffmpeg、ffprobe、python3(標準函式庫)。
+3. 不要改或刪除 ./recording${ext}、./INSTRUCTIONS.md(改了整批作廢)。
+4. 不要讀工作目錄以外的檔案,caption / 旁白不要寫本機路徑、IP、金鑰(交付前會掃描,有就不交付)。`;
 function analyzePrompt(st) {
   const r = st.recording;
   return `STAGE: analyze

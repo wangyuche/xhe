@@ -318,27 +318,20 @@ if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
     const m = await import('$CL'); const ws='/x/job/work/codex', roots=[ws];
     const t = m.targetFromInstructions;
     const ok1 = t('約 30～40 秒').min===30 && t('約30-40秒').max===40 && t('60 秒以內').max===60 && t('沒寫').max===60 && m.allowedRange(t('沒寫')).hi===60.05 && m.allowedRange(t('約 30～40 秒')).hi===43;
-    const pass = ['ffmpeg -ss 5 -i recording.mp4 -frames:v 1 tmp/f005.png', \"/bin/zsh -lc 'cd /x/job/work/codex && ffmpeg -i recording.mp4 out.mp4'\", '/opt/homebrew/bin/ffprobe -v error recording.mp4', 'python3 -c \"print(1)\"', 'ffmpeg -i a.mp4 -f null /dev/null'];
-    const block = ['pip install moviepy', \"python3 -c 'import urllib.request'\", 'curl -s https://x.y/a.mp3', 'cat ~/.ssh/id_rsa', 'ffmpeg -i recording.mp4 /tmp/out.mp4', 'cp a.mp4 ../b.mp4', 'echo \$HOME', 'git clone x', 'ffmpeg -i http://x/y.mp4 a.mp4', 'cat /Users/someone/.zshrc'];
-    const bad = [...pass.filter(c => m.checkCommand(c, roots)), ...block.filter(c => !m.checkCommand(c, roots))];
+    const bad = [];
+    // 指令內容不再逐條比對:任何 command_execution 都放行(讀取不限制,寫入靠沙箱 + 事後比對)
+    if (m.checkEvent({item:{type:'command_execution',command:'curl https://x'}}, ws)) bad.push('command_execution 應放行');
     const ev = [m.checkEvent({item:{type:'web_search',query:'q'}}, ws), m.checkEvent({item:{type:'mcp_tool_call',server:'s'}}, ws), m.checkEvent({item:{type:'file_change',changes:[{path:'/etc/x'}]}}, ws)].every(Boolean)
       && !m.checkEvent({item:{type:'file_change',changes:[{path:'narration.txt'}]}}, ws) && !m.checkEvent({item:{type:'reasoning'}}, ws);
     const sp = m.splitNarration('一'.repeat(100)+'。短句。');
     process.exit(ok1 && !bad.length && ev && sp.every(x=>[...x].length<=80) && sp.length===3 ? 0 : (console.error(JSON.stringify({ok1,bad,ev,sp})),1));
-  " && ok "codex-live:長度解析、指令白名單(網路 / 工作目錄外路徑擋下、工作目錄內 ffmpeg 放行)、事件白名單、旁白切句 ≤ 80 字" || bad "codex-live 單元"
+  " && ok "codex-live:長度解析、事件白名單(指令放行;web_search / MCP / 寫工作目錄外擋下)、旁白切句 ≤ 80 字" || bad "codex-live 單元"
   node --input-type=module -e "
     const m = await import('$CL'); const roots=['/x/job/work/codex'];
     const t = m.targetFromInstructions;
     const okT = t('每 5～8 秒要有一個笑點,全片 30～40 秒').min===30 && t('開場 2～3 秒抓人,影片 20～30 秒').max===30 && t('結尾停留 1～2 秒,約 30～40 秒').min===30 && t('全片要有節奏,每段 2~3 秒,總長 30~40 秒').min===30 && t('每段畫面長度 2～4 秒，全片 30～40 秒').min===30;
-    const pass = [];
-    const block = [\"echo 'https://x.y' | sh\", \"cat > a.sh <<'EOF'\ncurl x\nEOF\nbash a.sh\", \"cat > a.md <<'EOF'\ncurl x\nEOF\nbash a.md\", \"echo 'curl x' > a.sh\", \"cat > /etc/x.md <<'EOF'\nhi\nEOF\"];
-    const bad = [...pass.filter(c => m.checkCommand(c, roots)), ...block.filter(c => !m.checkCommand(c, roots))];
-    const wpass = [\"/bin/zsh -lc 'python3 -c \\\"print(1080 /2)\\\"'\", \"ffmpeg -i recording.mp4 -vf scale=iw/2:ih/2 tmp/a.mp4\"];
-    const wblock = [\"/bin/zsh -lc 'curl https://x'\", \"/bin/zsh -lc 'ffmpeg -i a.mp4 /tmp/o.mp4'\"];
-    bad.push(...wpass.filter(c => m.checkCommand(c, roots)), ...wblock.filter(c => !m.checkCommand(c, roots)));
-    const xc = await import('$KIT/tests/codex-cmd-cases.mjs'); bad.push(...xc.block.filter(c => !m.checkCommand(c, roots)), ...xc.pass.filter(c => m.checkCommand(c, roots)));
-    const fs = await import('node:fs'); const pth = await import('node:path');
-    for (const [f, body, blocked] of xc.scripts) { const w = fs.mkdtempSync(pth.join(process.env.TMPDIR || '/tmp', 'scan-')); fs.mkdirSync(pth.join(w, 'tmp')); fs.writeFileSync(pth.join(w, f), body); const v = m.scanScripts(w, [w]); fs.rmSync(w, { recursive: true }); if (!!v !== blocked) bad.push('scan ' + f); }
+    const bad = [];
+    const xc = await import('$KIT/tests/codex-cmd-cases.mjs');
     const ar = m.allowedRange(t('影片 60 秒以內')); if (ar.hi > 60.05) bad.push('上限不能加容許值');
     { const g = t('每段 2-3 秒,60 秒以內'); if (g.min !== 0 || g.max !== 60) bad.push('片段範圍 + 全片上限 → ' + JSON.stringify(g)); }
     { const g = t('整段影片約 30～40 秒'); if (g.min !== 30 || g.max !== 40) bad.push('整段影片 → ' + JSON.stringify(g)); }
@@ -347,7 +340,7 @@ if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
     { const g = t('全片 1分30秒以內'); if (g.max !== 90) bad.push('1分30秒 → ' + JSON.stringify(g)); }
     for (const [n, want] of xc.scoreCases) { const got = m.scoreNums(n); if (JSON.stringify(got) !== JSON.stringify(want)) bad.push('scoreNums ' + n + ' → ' + JSON.stringify(got)); }
     process.exit(okT && !bad.length ? 0 : (console.error(JSON.stringify({okT,bad})),1));
-  " && ok "codex-live:片長取全片範圍(不取「每 5～8 秒」這類片段描述);指令內容不剝除照實檢查(文字檔用檔案編輯工具寫);除號不算路徑;$( )、stdin / 管線執行文字檔、heredoc 餵直譯器、ln 連結到根目錄都擋;腳本內容也掃;「N 秒以內」不加容許值" || bad "codex-live 片長 / 檔案內容判斷"
+  " && ok "codex-live:片長取全片範圍(不取片段描述;支援分鐘、N分M秒;「N 秒以內」不加容許值);旁白分數抽取" || bad "codex-live 片長 / 分數判斷"
 
   # prepare 的限制
   e="$(CLN prepare --job j0 --recording game.mp4 --instructions instr.md 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '絕對路徑' && ok "codex-live prepare:錄影不是絕對路徑 → 結束碼 2" || bad "prepare 相對路徑" "$e"
@@ -384,8 +377,8 @@ if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
   l="$(CLN ledger)"; node -e 'const l=JSON.parse(process.argv[1]);process.exit(l.calls===2&&l.by_kind["live-analyze"]===1&&l.by_kind["live-edit"]===1&&l.tokens===2400?0:1)' "$l" && ok "codex-live ledger:每次呼叫記一筆(kind live-analyze / live-edit、token),不設上限" || bad "codex-live ledger" "$l"
   e="$(CLN analyze --job jok --run t1 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '已經成功' && ok "codex-live:第一段成功後重跑 analyze → 結束碼 2(不重複花額度)" || bad "analyze 重跑" "$e"
 
-  # 違規:網路、寫出工作目錄、白名單外工具 → 7,整批停止
-  for m in net escape escapefs websearch patchout; do
+  # 違規:寫出工作目錄、白名單外工具 → 7,整批停止(網路由沙箱關閉,指令內容不比對)
+  for m in escape escapefs websearch patchout; do
     newjob "jv-$m"; e="$(CLENV FAKE_CODEX_MODE=$m node "$CL" analyze --job "jv-$m" --run t 2>/dev/null)"; rc=$?
     e2="$(CLN narrate --job "jv-$m" --voice-profile "$T/cl/voice.json" 2>&1)"; rc2=$?
     [ $rc -eq 7 ] && [ $rc2 -eq 7 ] && grep -q '"stopped"' "jv-$m/work/live.json" && ! echo "$e" | grep -q 'sk-should' && ok "codex-live 違規 $m → 結束碼 7、live.json 記停止原因、之後的步驟也拒絕(7)" || bad "codex-live 違規 $m" "rc=$rc/$rc2 $e"
