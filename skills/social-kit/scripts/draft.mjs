@@ -6,8 +6,8 @@
 //   node draft.mjs instructions <草稿目錄>             codex-gameplay:把 persona 的「### Codex 影片指令」原文(一字不改)寫成 codex-instructions.md,
 //                                                     更新 video-brief.json 的 instruction(絕對路徑)與 instruction_sha256
 //   node draft.mjs attach <草稿目錄> <mp4>             影片(9:16、≤ 90 秒)複製到 media/video.mp4,加進 media、移除 video_pending(主 agent 用)
-import { existsSync, mkdirSync, copyFileSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, copyFileSync, readFileSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
+import { join, resolve, dirname, isAbsolute } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { loadConfig, workspace, accountDir, parseDraftDir, checkId, checkDate, today, out, fail, imageSize, videoInfo, mediaType, inside } from './_lib.mjs';
@@ -59,12 +59,19 @@ if (cmd === 'next') {
   const m = persona.match(/^###[ \t]+Codex 影片指令[ \t]*\r?\n([\s\S]*?)(?=^#{2,3}[ \t]|(?![\s\S]))/m);
   const body = (m?.[1] || '').replace(/^\s*\n/, '').replace(/\s+$/, '');
   if (!body) fail('persona.md 的 ### Codex 影片指令 是空的', 1);
+  // 錄影與聲音設定檔只能是本帳號的(brief 可被 social-editor 改寫:主 agent 用這裡輸出的路徑派工,不用 brief 的)
+  const ad = accountDir(ws, d.id);
+  const recDir = realpathSync(join(ad, 'recordings'));
+  let rec; try { rec = realpathSync(String(brief.recording || '')); } catch { fail('brief 的 recording 不存在', 1); }
+  if (!isAbsolute(String(brief.recording)) || dirname(rec) !== recDir) fail('brief 的 recording 要是本帳號 recordings/ 底下的檔', 1);
+  const voice = join(ad, 'voice.json');
+  if (brief.voice_profile && resolve(String(brief.voice_profile)) !== voice) fail('brief 的 voice_profile 要是本帳號的 voice.json', 1);
   const file = join(d.dir, 'codex-instructions.md');
   writeFileSync(file, body + '\n');
   brief.instruction = file;
   brief.instruction_sha256 = createHash('sha256').update(body + '\n').digest('hex');
   writeFileSync(bp, JSON.stringify(brief, null, 1) + '\n');
-  out({ instruction: file, instruction_sha256: brief.instruction_sha256, chars: body.length });
+  out({ instruction: file, instruction_sha256: brief.instruction_sha256, chars: body.length, recording: rec, voice_profile: voice });
 } else if (cmd === 'attach') {
   const d = parseDraftDir(a1 || fail('缺草稿目錄', 2), ws);
   guardPublished(d.dir);

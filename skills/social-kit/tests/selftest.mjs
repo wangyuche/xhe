@@ -3,7 +3,7 @@
 //   node tests/selftest.mjs [--keep]      結束碼 0 = 全部通過;--keep 保留暫存目錄方便除錯
 // 需要:node 22+、ffmpeg / ffprobe、sips、Google Chrome(文字卡)。
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync, readdirSync, realpathSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -168,8 +168,15 @@ try {
     t('template brief 不能抽 Codex 指令', r.code === 2, r.out + r.err);
     const pp = join(acct('cat'), 'persona.md'), keepPer = readFileSync(pp, 'utf8');
     writeFileSync(pp, keepPer.replace(/## 影片風格\n/, '## 影片風格\n實況。\n### Codex 影片指令\n第一行指令。\n\n  第二行 保留空白 ✓\n'));
-    writeFileSync(bp, JSON.stringify({ ...JSON.parse(keepB), mode: 'codex-gameplay' }));
+    mkdirSync(join(acct('cat'), 'recordings'), { recursive: true }); const recF = join(acct('cat'), 'recordings', 'r1.mp4'); const hadRec = existsSync(recF); if (!hadRec) writeFileSync(recF, 'x');
+    writeFileSync(bp, JSON.stringify({ ...JSON.parse(keepB), mode: 'codex-gameplay', recording: join(root, 'private.mov') }));
+    writeFileSync(join(root, 'private.mov'), 'x');
     r = run('draft.mjs', ['instructions', d4]);
+    t('brief 的 recording 指到帳號外 → 拒絕', r.code === 1, r.out + r.err);
+    writeFileSync(bp, JSON.stringify({ ...JSON.parse(keepB), mode: 'codex-gameplay', recording: recF, voice_profile: join(acct('cat'), 'voice.json') }));
+    r = run('draft.mjs', ['instructions', d4]);
+    t('draft instructions 輸出驗證過的錄影與聲音路徑', r.code === 0 && r.json?.recording === realpathSync(recF) && r.json?.voice_profile === join(acct('cat'), 'voice.json'), r.out + r.err);
+    if (!hadRec) rmSync(recF);
     const got = existsSync(join(d4, 'codex-instructions.md')) ? readFileSync(join(d4, 'codex-instructions.md'), 'utf8') : '';
     const b = JSON.parse(readFileSync(bp, 'utf8'));
     t('draft instructions 原文一字不改抽出、brief 補路徑與 sha256', r.code === 0 && got === '第一行指令。\n\n  第二行 保留空白 ✓\n輕快。\n' && b.instruction === join(d4, 'codex-instructions.md') && /^[0-9a-f]{64}$/.test(b.instruction_sha256), r.out + r.err + JSON.stringify(got));

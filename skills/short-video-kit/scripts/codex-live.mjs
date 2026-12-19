@@ -89,7 +89,7 @@ function parseFlags(argv) {
   const f = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--no-comfy') f['no-comfy'] = true;
+    if (a === '--no-comfy' || a === '--allow-bad-tts') f[a.slice(2)] = true;
     else if (a.startsWith('--')) { const v = argv[i + 1]; if (v === undefined || v.startsWith('--')) die(`${a} 缺值`, 2); f[a.slice(2)] = v; i++; }
     else f._.push(a);
   }
@@ -339,7 +339,7 @@ const norm = (s) => String(s ?? '').replace(/[\s\p{P}\p{S}]/gu, '');
 const toAscii = (s) => String(s ?? '').replace(/[０-９．]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));
 const digits = (s) => toAscii(s).replace(/[,，\s]/g, '').match(/\d+(?:\.\d+)?/g) ?? [];
 // 旁白裡像分數的數字:後面接 分 / 點 / 萬 / 千 / k,或三位數以上(「前 3 秒」這類不算)
-export const scoreNums = (s) => { const t = toAscii(s).replace(/(\d)[,，](?=\d{3})/g, '$1').replace(/\d+(?:\.\d+)?\s*(?:分鐘|分半|點(?:鐘|多|半|整))/g, ' '); return [...t.matchAll(/(\d+(?:\.\d+)?)\s*(分|點|萬|千|[kK])|(\d{3,}(?:\.\d+)?)/g)].map((m) => m[1] ?? m[3]); };
+export const scoreNums = (s) => { const t = toAscii(s).replace(/(\d)[,，](?=\d{3})/g, '$1').replace(/\d+(?:\.\d+)?\s*(?:分鐘|分半|點(?:鐘|多|半|整))/g, ' '); return [...t.matchAll(/(\d+(?:\.\d+)?)\s*(分|點|萬|千|[kK])(?![鐘球半之差享析開數秒])|(\d{3,}(?:\.\d+)?)(?!\s*(?:年|月|日|號|秒|次|個|人|幀|[fF][pP][sS]|[pP]\b|%|％|[xX×]|倍|元|塊|萬|千|[kK]|\d))/g)].map((m) => m[1] ?? m[3]).filter(Boolean); };
 export function validatePlan(ws, recDuration) {
   const errs = [];
   const nf = join(ws, 'narration.txt'), pf = join(ws, 'edit-plan.json');
@@ -375,7 +375,8 @@ export function validatePlan(ws, recDuration) {
     const known = new Set([...(scores ?? []).flatMap(s => digits(s.value)), ...digits(rs.score)]);
     const missing = [...new Set(scoreNums(narration))].filter(d => !known.has(d));
     if (missing.length) errs.push(`旁白提到的分數 ${missing.join('、')} 沒有對應的 scores 時間點(不能核對,可能是捏造)`);
-    if (/[零〇一二三四五六七八九十百千萬兩]+\s*分/.test(narration.replace(/(?:幾|部|十足|百分之|萬分|十分|一分鐘|分鐘|分享|分析|分開|分數)/g, ''))) errs.push('旁白的分數要用阿拉伯數字寫(中文數字無法核對)');
+    // 中文數字的分數無法核對:「三百五十分」這類(三分球、一分一秒、百分百、十分好看、分鐘 / 分差 等不算)
+    if (/[零〇一二三四五六七八九十百千萬兩]{2,}\s*分(?![鐘球半之差享析開數秒心別配])|[零〇一二三四五六七八九兩][十百千萬]\s*分(?![鐘球半之差享析開數秒心別配])/.test(narration.replace(/百分百|一分一秒|百分之|萬分|十分|部分|幾分|分分秒秒/g, ''))) errs.push('旁白的分數要用阿拉伯數字寫(中文數字無法核對)');
   }
   if (errs.length) return { ok: false, errors: errs };
   const used = segs.reduce((a, s) => a + (s.out - s.in), 0);
@@ -454,7 +455,7 @@ function inputsChanged(p, st) {
   const rec = join(p.ws, `recording${st.recording.ext}`);
   if (!existsSync(rec) || sha(rec) !== st.recording.sha256) bad.push(basename(rec));
   const ins = join(p.ws, 'INSTRUCTIONS.md');
-  if (!existsSync(ins) || !readFileSync(ins, 'utf8').includes(st.instructions.text)) bad.push('INSTRUCTIONS.md');
+  if (!existsSync(ins) || sha(ins) !== createHash('sha256').update(st.instructions.text + '\n').digest('hex')) bad.push('INSTRUCTIONS.md');
   return bad;
 }
 // 第二段不能動的檔:錄影複本、指令、第一段產出、配音、配樂音效
@@ -511,7 +512,7 @@ export function splitNarration(text, max = 80) {
 const GAP = 0.12; // 句與句之間的固定間隔(秒):整段連續、不隨畫面停頓
 const NARRATORS = {
   // Qwen3-TTS 聲音設計(motion-video-kit tts.mjs --voice-profile):逐句以同一個聲音設定與 seed 生成,再以固定 0.12 秒間隔接成一整段
-  qwen3({ text, profile, tmp }) {
+  qwen3({ text, profile, tmp, allowBad }) {
     const chunks = splitNarration(text);
     if (!chunks.length) die('narration.txt 沒有可念的內容', 1);
     const scenes = []; for (let i = 0; i < chunks.length; i += 8) scenes.push({ headline: [['旁白', '']], lines: chunks.slice(i, i + 8) });
@@ -519,9 +520,11 @@ const NARRATORS = {
     const sb = join(tmp, 'narration-storyboard.json'); writeFileSync(sb, JSON.stringify({ scenes }, null, 1));
     const ttsDir = join(tmp, 'tts');
     const r = spawnSync('node', [join(MVK, 'scripts', 'tts.mjs'), sb, ttsDir, '--voice-profile', profile], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    if (r.status !== 0) die(`tts.mjs 結束碼 ${r.status}:${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`, r.status === 4 ? 4 : r.status === 5 ? 5 : r.status === 2 ? 2 : 1);
+    // 結束碼 1 = 有句子重生 2 次仍不合格(tts.json 已寫):加 --allow-bad-tts 時照用,回報 badTts
+    const badOk = r.status === 1 && allowBad && existsSync(join(ttsDir, 'tts.json'));
+    if (r.status !== 0 && !badOk) die(`tts.mjs 結束碼 ${r.status}${r.status === 1 ? '(有句子不合格;可加 --allow-bad-tts 照做,結果算 ISSUES)' : ''}:${(r.stderr || '').trim().split('\n').slice(-3).join(' ')}`, r.status === 4 ? 4 : r.status === 5 ? 5 : r.status === 2 ? 2 : 1);
     const list = JSON.parse(readFileSync(join(ttsDir, 'tts.json'), 'utf8'));
-    return { parts: list.map(x => ({ text: x.text, file: join(ttsDir, x.file), duration: x.duration })), meta: JSON.parse(readFileSync(join(ttsDir, 'tts-voice.json'), 'utf8')) };
+    return { badTts: list.filter(x => !x.ok).map(x => ({ i: x.i, text: x.text, duration: x.duration, maxVolume: x.maxVolume })), parts: list.map(x => ({ text: x.text, file: join(ttsDir, x.file), duration: x.duration })), meta: JSON.parse(readFileSync(join(ttsDir, 'tts-voice.json'), 'utf8')) };
   },
   // BlueMagpie-TTS V2(獨立 HTTP 服務,motion-video-kit bluemagpie.mjs):整篇一次送出(不逐句、不拼接),固定 seed 維持聲線;
   // 句子起訖依字數比例估計(timing: estimated,只給 Codex 對節奏用)。輸出含官方浮水印 → 成品要標示「AI 合成語音」。
@@ -559,7 +562,7 @@ function narrate(f) {
   if (sha(join(p.ws, 'narration.txt')) !== st.analyze.hashes['narration.txt']) die('narration.txt 在第一段之後被改過', 1);
   const text = readFileSync(join(p.ws, 'narration.txt'), 'utf8');
   const tmp = join(p.work, 'tts'); rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
-  const res = fn({ text, profile: vpPath, tmp }), meta = res.meta;
+  const res = fn({ text, profile: vpPath, tmp, allowBad: !!f['allow-bad-tts'] }), meta = res.meta;
   const wav = join(p.ws, 'narration.wav');
   let sentences, timing;
   if (res.wav) { copyFileSync(res.wav, wav); sentences = res.sentences; timing = res.timing ?? 'measured'; }
@@ -578,7 +581,9 @@ function narrate(f) {
   st.narrate = { ...nj, voice: meta, at: new Date().toISOString() }; saveState(p, st);
   const range = allowedRange(st.target);
   const warn = duration > range.hi ? `旁白 ${duration} 秒已超過目標上限 ${st.target.max} 秒` : null;
-  return { ok: true, narration: wav, ...nj, modelMismatch: meta?.modelMismatch ?? null, ...(meta?.aiVoiceLabel ? { aiVoiceLabel: meta.aiVoiceLabel } : {}), ...(warn ? { warning: warn } : {}) };
+  const badTts = res.badTts?.length ? res.badTts : null;
+  if (badTts) { st.narrate.badTts = badTts; saveState(p, st); }
+  return { ok: true, narration: wav, ...nj, ...(badTts ? { badTts } : {}), modelMismatch: meta?.modelMismatch ?? null, ...(meta?.aiVoiceLabel ? { aiVoiceLabel: meta.aiVoiceLabel } : {}), ...(warn ? { warning: warn } : {}) };
 }
 
 // ---------- 配樂與音效(ComfyUI)----------
