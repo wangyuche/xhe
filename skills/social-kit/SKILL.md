@@ -81,7 +81,7 @@ node <kit>/tests/selftest.mjs [--keep]                         # 離線自我測
 
 ## 發布的檢查順序(`publish.mjs`)
 
-排他鎖 `<ws>/.publish.lock` → 每則:① 已有 `published.json` 略過 ② draft-hash = 核准的 sha256,且核准時看的那版總覽頁(`reviewGeneratedAt`)上這則 hash 相同、狀態可核准 ③ 有使用者原話 ④ 重跑 lint 必須 pass ⑤ 帳號啟用、token、配額 ⑥ IG / Threads 先上傳 GCS(1 小時簽名網址)→ 建容器 → 輪詢 → 發布;FB 直接上傳 ⑦ GCS 物件 finally 刪除。失敗重試 1 次。
+排他鎖 `<ws>/.publish.lock` → 每則:① 已有 `published.json` 略過 ② draft-hash = 核准的 sha256,且核准時看的那版總覽頁(`reviewGeneratedAt`)上這則 hash 相同、狀態可核准 ③ 有使用者原話 ④ 重跑 lint 必須 pass ⑤ 帳號啟用、token、配額 ⑥ IG / Threads 先上傳 GCS(1 小時簽名網址)→ 建容器 → 輪詢 → 發布;FB 直接上傳 ⑦ GCS 物件 finally 刪除。準備階段(上傳、建容器)失敗或明確被拒(4xx)重試 1 次;發文請求送出後失敗(逾時、斷線、5xx)可能已發出 → 不重試、狀態 `unknown`、寫草稿 `publish-unknown.json`,之後一律拒絕發布直到使用者確認並刪掉它(避免重複發文)。轉分享的原文連結一律寫在內文(IG / Threads 不帶 link 欄位)。
 
 ## 守門(`scripts/guard.mjs`,social-editor 的 PreToolUse hook)
 

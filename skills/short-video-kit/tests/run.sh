@@ -326,6 +326,15 @@ if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
     const sp = m.splitNarration('一'.repeat(100)+'。短句。');
     process.exit(ok1 && !bad.length && ev && sp.every(x=>[...x].length<=80) && sp.length===3 ? 0 : (console.error(JSON.stringify({ok1,bad,ev,sp})),1));
   " && ok "codex-live:長度解析、指令白名單(網路 / 工作目錄外路徑擋下、工作目錄內 ffmpeg 放行)、事件白名單、旁白切句 ≤ 80 字" || bad "codex-live 單元"
+  node --input-type=module -e "
+    const m = await import('$CL'); const roots=['/x/job/work/codex'];
+    const t = m.targetFromInstructions;
+    const okT = t('每 5～8 秒要有一個笑點,全片 30～40 秒').min===30 && t('開場 2～3 秒抓人,影片 20～30 秒').max===30 && t('結尾停留 1～2 秒,約 30～40 秒').min===30;
+    const pass = [\"cat > caption.md <<'EOF'\nhttps://game.example/ 用 apt 裝\nEOF\", \"cat <<'EOF' > caption.md\nhttps://g.x/\nEOF\", \"echo '官網 https://x.y' > caption.md\"];
+    const block = [\"echo 'https://x.y' | sh\", \"cat > a.sh <<'EOF'\ncurl x\nEOF\nbash a.sh\", \"cat > a.md <<'EOF'\ncurl x\nEOF\nbash a.md\", \"echo 'curl x' > a.sh\", \"cat > /etc/x.md <<'EOF'\nhi\nEOF\"];
+    const bad = [...pass.filter(c => m.checkCommand(c, roots)), ...block.filter(c => !m.checkCommand(c, roots))];
+    process.exit(okT && !bad.length ? 0 : (console.error(JSON.stringify({okT,bad})),1));
+  " && ok "codex-live:片長取全片範圍(不取「每 5～8 秒」這類片段描述);寫進文字檔的網址不算連網,寫進腳本或執行文字檔照擋" || bad "codex-live 片長 / 檔案內容判斷"
 
   # prepare 的限制
   e="$(CLN prepare --job j0 --recording game.mp4 --instructions instr.md 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '絕對路徑' && ok "codex-live prepare:錄影不是絕對路徑 → 結束碼 2" || bad "prepare 相對路徑" "$e"

@@ -7,7 +7,7 @@
 // 失敗重試 1 次。結果寫草稿 published.json 與帳號 published.jsonl。
 import { existsSync, openSync, closeSync, writeSync, readFileSync, rmSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { loadConfig, workspace, accountDir, checkId, checkDate, readJSON, writeJSON, out, fail, tokenGet, redact, sleep } from './_lib.mjs';
+import { loadConfig, workspace, accountDir, checkId, checkDate, readJSON, writeJSON, out, fail, tokenGet, redact, sleep, GraphError } from './_lib.mjs';
 import { draftHash, loadPost, mediaAbs } from './_draft.mjs';
 import { lintDraft } from './_lint.mjs';
 import { historyPage } from './_review.mjs';
@@ -59,6 +59,7 @@ try {
     results.push(r);
     if (!/^\d{8}\/\d+$/.test(a.draft) || !a.draft.startsWith(`${date}/`)) { r.status = 'rejected'; r.reason = '核准條目格式不對'; continue; }
     if (existsSync(join(dir, 'published.json'))) { r.status = 'skipped'; r.reason = '已發布'; r.permalink = readJSON(join(dir, 'published.json')).permalink; continue; }
+    if (existsSync(join(dir, 'publish-unknown.json'))) { r.status = 'rejected'; r.reason = '上次發布結果不明(可能已發出):請使用者到平台確認;沒發出的話刪掉 publish-unknown.json 再核准'; continue; }
     let h; try { h = draftHash(dir); } catch (e) { r.status = 'rejected'; r.reason = e.message; continue; }
     if (h !== a.sha256) { r.status = 'rejected'; r.reason = '雜湊不一致(核准後草稿被改過)'; continue; }
     const hp = historyPage(ws, date, a.reviewGeneratedAt);
@@ -72,7 +73,7 @@ try {
     const mod = platform(post.platform);
     const tok = tokenGet(id, post.platform);
     if (!tok?.token) { r.status = 'rejected'; r.reason = `缺 ${post.platform} token`; continue; }
-    const ctx = { cfg, token: tok.token, account };
+    const ctx = { cfg, token: tok.token, account, phase: 'prepare' };
     try {
       if (!(post.platform in quotaLeft)) { const q = await mod.quota(ctx); quotaLeft[post.platform] = q ? q.limit - q.used : Infinity; }
     } catch (e) { r.status = 'failed'; r.reason = `查配額失敗:${redact(e.message)}`; continue; }
@@ -93,17 +94,24 @@ try {
         lastErr = null;
       } catch (e) {
         lastErr = e;
+        // 發文請求送出後失敗(逾時、斷線、5xx):平台可能已發出,不重試,標「不明」等使用者確認(避免重複發文)。
+        // 明確被拒(4xx)或還在準備階段(建容器、上傳)才可重試。
+        if (ctx.phase === 'final' && !(e instanceof GraphError && e.status >= 400 && e.status < 500)) {
+          r.status = 'unknown'; r.reason = `發文請求送出後失敗,可能已發出,請到 ${mod.label} 確認:${redact(e.message)}`;
+          writeJSON(join(dir, 'publish-unknown.json'), { at: new Date().toISOString(), sha256: h, error: redact(e.message) });
+        }
       } finally {
         for (const o of uploaded) { try { storage.remove(o); } catch (e) { r.cleanupError = redact(e.message); } }
       }
-      if (!lastErr) break;
+      if (!lastErr || r.status === 'unknown') break;
+      ctx.phase = 'prepare';
       if (attempt === 1) await sleep(Number(process.env.SK_RETRY_MS || 3000));
     }
-    if (lastErr) { r.status = 'failed'; r.reason = redact(lastErr.message); }
+    if (lastErr && r.status !== 'unknown') { r.status = 'failed'; r.reason = redact(lastErr.message); }
   }
 } finally { storage.close(); }
 
 let leftover = null;
 { const st = new Storage(cfg); try { leftover = st.list().length; } catch { leftover = 'unknown'; } finally { st.close(); } }
 out({ date, account: id, results, gcsLeftover: leftover });
-process.exit(results.some((r) => r.status === 'failed') ? 1 : 0);
+process.exit(results.some((r) => ['failed', 'unknown'].includes(r.status)) ? 1 : 0);

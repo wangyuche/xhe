@@ -77,7 +77,7 @@ const data = { date, generatedAt, items: items.filter((i) => !i.error).map((i) =
   account: i.account, n: i.n, draft: `${i.account}:${i.n}`, platform: i.post.platform, sha256: i.hash, digest: digestOf(i.post),
   status: i.published ? 'published' : !i.enabled ? 'disabled' : i.lint.status })) };
 const rows = items.map((i) => {
-  if (i.error) return `<section class="bad"><h3>${esc(i.account)} #${i.n}</h3><p>讀取失敗:${esc(i.error)}</p></section>`;
+  if (i.error) return `<section class="bad"><h3>${esc(i.account)} #${i.n}</h3><p>讀取失敗:${esc(String(i.error).split(ws).join('<ws>'))}</p></section>`;
   const st = i.published ? '已發布' : !i.enabled ? '帳號未啟用' : { pass: '可核准', pending: '等影片(不可核准)', fail: '檢查未過(不可核准)' }[i.lint.status];
   const cls = i.published ? 'done' : i.lint.status === 'pass' && i.enabled ? 'ok' : 'bad';
   const media = (i.post.media || []).map((m) => { try { return thumb(i.dir, m); } catch (e) { return `<small>${esc(e.message)}</small>`; } }).join('');

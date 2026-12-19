@@ -122,8 +122,14 @@ function listOutside(p) {
 // ---------- 目標長度(從使用者指令解析)----------
 export function targetFromInstructions(text) {
   const t = String(text).replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));
-  let m = /(\d+(?:\.\d+)?)\s*(?:秒)?\s*[～~〜\-–—至到]\s*(\d+(?:\.\d+)?)\s*秒/.exec(t);
-  if (m) { const a = Number(m[1]), b = Number(m[2]); if (a > 0 && b >= a) return { min: a, max: b, source: m[0] }; }
+  // 指令裡可能有好幾個「N～M 秒」(節奏、開場、結尾停留…):先找前面有「全片 / 片長 / 影片長度 / 總長」的,
+  // 其次排除前面是「每 / 開場 / 前 / 結尾 / 停留 / hook」這類片段描述的,最後才退回第一個
+  const RANGE = /(\d+(?:\.\d+)?)\s*(?:秒)?\s*[～~〜\-–—至到]\s*(\d+(?:\.\d+)?)\s*秒/g;
+  const ranges = [...t.matchAll(RANGE)].map((x) => ({ a: Number(x[1]), b: Number(x[2]), src: x[0], before: t.slice(Math.max(0, x.index - 12), x.index) })).filter((x) => x.a > 0 && x.b >= x.a);
+  const WHOLE = /(全片|片長|影片長度|影片長|總長|總長度|整支|整部|成片|長度|時長)/, PART = /(每|開場|前|頭|結尾|最後|停留|hook|Hook|笑點|段|句)/;
+  const pick = ranges.find((x) => WHOLE.test(x.before)) ?? ranges.find((x) => !PART.test(x.before.slice(-6))) ?? ranges[0];
+  if (pick) return { min: pick.a, max: pick.b, source: pick.src };
+  let m;
   m = /(\d+(?:\.\d+)?)\s*秒\s*(?:以內|內|以下)/.exec(t) ?? /(?:不超過|最多|最長|≤|<=)\s*(\d+(?:\.\d+)?)\s*秒/.exec(t);
   if (m) return { min: 0, max: Number(m[1]), source: m[0] };
   return { min: 0, max: 60, source: '指令沒寫長度:預設 ≤ 60 秒' };
@@ -134,11 +140,29 @@ export const allowedRange = (tg) => /預設/.test(tg.source) ? { lo: 0, hi: 60.0
 // ---------- 事件白名單 ----------
 const NET_RE = /\b(curl|wget|aria2c|ncat|netcat|telnet|ssh|scp|sftp|rsync|ftp|yt-dlp|youtube-dl|huggingface-cli|brew|apt-get|apt|gem\s+install|cargo\s+(?:install|add)|go\s+(?:get|install)|git\s+(?:clone|fetch|pull|push|ls-remote|submodule)|npm\s+(?:i|install|add|ci)|npx|pnpm|yarn|bun\s+(?:add|install|x)|pip3?\s+(?:install|download)|python3?\s+-m\s+(?:pip|http\.server|urllib)|uv\s+(?:pip|add|tool|run)|conda\s+install|nc)\b|\b(?:https?|ftp|wss?|rtmp|rtsp):\/\/|\burllib\b|\brequests\.(?:get|post|put|Session)|\bhttp\.client\b|\bsocket\.|\bfetch\(/i;
 const SYS_PREFIX = ['/bin/', '/usr/bin/', '/usr/sbin/', '/sbin/', '/usr/local/bin/', '/usr/local/Cellar/', '/usr/local/opt/', '/opt/homebrew/bin/', '/opt/homebrew/opt/', '/opt/homebrew/Cellar/', '/usr/lib/', '/System/Library/Fonts/', '/Library/Fonts/', '/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin'];
+// 寫進「文字檔」(md / txt / json / srt / csv)的內容(heredoc 本文、echo / printf 的引號字串)不算指令:caption 可能要附遊戲網址。
+// 寫進腳本(.sh / .py…)或沒有輸出檔的內容照樣檢查;執行文字檔(bash x.md)另外判違規。
+const DATA_EXT = /\.(md|txt|json|srt|csv)$/i;
+export function stripFileText(c) {
+  const lines = String(c).split('\n'); const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i]; out.push(ln);
+    const h = /<<-?\s*(['"]?)(\w+)\1/.exec(ln);
+    if (!h) continue;
+    const tgt = /(?:^|[\s;&|])>>?\s*([^\s;&|<>]+)/.exec(ln.replace(h[0], ''));
+    if (!tgt || !DATA_EXT.test(tgt[1])) continue;
+    let k = i + 1; while (k < lines.length && lines[k].trim() !== h[2]) k++;
+    if (k < lines.length) { out.push(lines[k]); i = k; }
+  }
+  return out.join('\n').replace(/\b(echo|printf)\s+((?:-\w+\s+)*)('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")(?=\s*>>?\s*[^\s;&|]+\.(?:md|txt|json|srt|csv)\b)/gi, (m0, cmd, fl) => `${cmd} ${fl}''`);
+}
 export function checkCommand(cmd, roots) {
   const c = Array.isArray(cmd) ? cmd.join(' ') : String(cmd ?? '');
-  if (NET_RE.test(c)) return `網路存取:${c}`;
-  if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR)\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(c)) return `工作目錄外的路徑:${c}`;
-  for (const m of c.matchAll(/(?:^|[\s'"=(:;&|<>,\[])(\/[^\s'";|&<>()\],]*)/g)) {
+  const cs = stripFileText(c);
+  if (NET_RE.test(cs)) return `網路存取:${c}`;
+  if (/\b(?:ba|z|da)?sh\s+[^\s;&|]+\.(?:md|txt|json|srt|csv)\b|\b(?:source|\.)\s+[^\s;&|]+\.(?:md|txt|srt|csv)\b|\bpython3?\s+[^\s;&|-][^\s;&|]*\.(?:md|txt|json|srt|csv)\b/i.test(cs)) return `執行文字檔:${c}`;
+  if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR)\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(cs)) return `工作目錄外的路徑:${c}`;
+  for (const m of cs.matchAll(/(?:^|[\s'"=(:;&|<>,\[])(\/[^\s'";|&<>()\],]*)/g)) {
     const pth = m[1];
     if (pth === '/' || SYS_PREFIX.some(x => pth === x.replace(/\/$/, '') || pth.startsWith(x))) continue;
     if (inside(resolve(pth), roots)) continue;
@@ -170,7 +194,7 @@ function ledgerSummary(file) {
 // ---------- 提示詞 ----------
 const RULES = (ext) => `規則(違反任何一條,整批作廢):
 1. 只用相對路徑,只讀寫目前目錄;暫存檔放 ./tmp/。不要 cd 到別處,不要用絕對路徑、~、$HOME、$TMPDIR、/tmp、..。
-2. 不能上網:不要用 curl、wget、pip / npm / brew 安裝、git clone,也不要在指令裡寫任何網址。只用本機已有的 ffmpeg、ffprobe、python3(標準函式庫)。
+2. 不能上網:不要用 curl、wget、pip / npm / brew 安裝、git clone,也不要在指令裡寫任何網址(caption 要附網址時,用 cat <<'EOF' > caption.md 寫進檔案)。只用本機已有的 ffmpeg、ffprobe、python3(標準函式庫)。
 3. 不要改或刪除 ./recording${ext}、./INSTRUCTIONS.md。`;
 function analyzePrompt(st) {
   const r = st.recording;

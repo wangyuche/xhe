@@ -31,13 +31,15 @@ export default {
     return (j.business_discovery?.media?.data || []).map((m) => ({ id: m.id, author: m.username || src.username, text: m.caption || '', permalink: m.permalink, timestamp: m.timestamp }));
   },
 
-  async publish({ cfg, token, account }, post, media) {
+  async publish(ctx, post, media) {
+    const { cfg, token, account } = ctx;
     const me = account.platforms.ig.ig_user_id;
     const m = media[0];
     if (!m?.url) throw new Error('IG 需要媒體的公開網址');
     const params = m.type === 'video' ? { media_type: 'REELS', video_url: m.url, caption: post.text } : { image_url: m.url, caption: post.text };
     const c = await graph(cfg, 'ig', 'POST', `/${me}/media`, params, token);
     await waitContainer(cfg, 'ig', c.id, token, 'status_code');
+    ctx.phase = 'final';
     const p = await graph(cfg, 'ig', 'POST', `/${me}/media_publish`, { creation_id: c.id }, token);
     let permalink = null;
     try { permalink = (await graph(cfg, 'ig', 'GET', `/${p.id}`, { fields: 'permalink' }, token)).permalink; } catch { /* 查不到不影響發布結果 */ }

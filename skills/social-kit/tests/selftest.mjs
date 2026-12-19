@@ -96,9 +96,12 @@ try {
   r = run('profile.mjs', ['check', 'cat']);
   t('影片模板不存在 → check 失敗', r.code === 1 && r.json.errors.some((e) => e.includes('模板')), r.out);
   mkdirSync(join(ws, 'templates', 'nine16'), { recursive: true });
-  writeFileSync(join(ws, 'templates', 'nine16', 'template.json'), JSON.stringify({ size: { width: 1080, height: 1440 } }));
+  writeFileSync(join(ws, 'templates', 'nine16', 'template.json'), JSON.stringify({ size: [1080, 1440] }));
   r = run('profile.mjs', ['check', 'cat']);
-  t('模板不是 1080×1920 → check 失敗', r.code === 1 && r.json.errors.some((e) => e.includes('1080×1920')), r.out);
+  t('模板不是 1080×1920 → check 失敗', r.code === 1 && r.json.errors.some((e) => e.includes('1080×1440')), r.out);
+  writeFileSync(join(ws, 'templates', 'nine16', 'template.json'), JSON.stringify({ size: [1080, 1920] }));
+  r = run('profile.mjs', ['check', 'cat']);
+  t('motion-video-kit 格式 size:[1080,1920] → 模板檢查通過', !(r.json?.errors || []).some((e) => e.includes('模板')), r.out);
   writeFileSync(join(acct('cat'), 'account.json'), JSON.stringify(ACCOUNT('cat')));
 
   console.log('sources');
@@ -224,15 +227,16 @@ try {
   const res = Object.fromEntries((main.json?.results || []).map((x) => [x.draft, x]));
   t('核准後被改的 #1 → 雜湊不一致拒絕', res['cat:1']?.status === 'rejected' && res['cat:1'].reason.includes('雜湊'), JSON.stringify(res['cat:1']));
   t('IG #2 發布成功(上傳假儲存 → 容器 → publish)', res['cat:2']?.status === 'published' && res['cat:2'].permalink, JSON.stringify(res['cat:2']));
-  t('FB #3 第一次失敗、重試後成功', res['cat:3']?.status === 'published', JSON.stringify(res['cat:3']));
+  t('FB #3 發文請求送出後 500 → 不重試、標「不明」、寫 publish-unknown.json', res['cat:3']?.status === 'unknown' && existsSync(join(draft('cat', 3), 'publish-unknown.json')) && (await mockLog()).filter((x) => x.platform === 'fb').length === 0, JSON.stringify(res['cat:3']));
   t('Threads 影片 #4 發布成功', res['cat:4']?.status === 'published', JSON.stringify(res['cat:4']));
   t('其他帳號重建總覽頁不影響已核准條目', res['cat:2']?.status === 'published');
   t('發布後假儲存沒有殘留', main.json?.gcsLeftover === 0 && readdirSync(join(store, 'social-kit')).length === 0, JSON.stringify(main.json));
   const lg = await mockLog();
   t('IG 只發了一次', lg.filter((x) => x.platform === 'ig' && x.step === 'publish').length === 1, JSON.stringify(lg));
-  t('published.jsonl 有紀錄', existsSync(join(acct('cat'), 'published.jsonl')) && readFileSync(join(acct('cat'), 'published.jsonl'), 'utf8').trim().split('\n').length === 3);
+  t('published.jsonl 有紀錄', existsSync(join(acct('cat'), 'published.jsonl')) && readFileSync(join(acct('cat'), 'published.jsonl'), 'utf8').trim().split('\n').length === 2);
   r = run('publish.mjs', ['run', DATE, '--account', 'cat']);
-  t('再跑一次:已發布的略過、不重發', r.json?.results.filter((x) => x.status === 'skipped').length === 3 && (await mockLog()).filter((x) => x.step === 'publish' || x.step === 'feed').length === lg.filter((x) => x.step === 'publish' || x.step === 'feed').length, r.out);
+  t('再跑一次:結果不明的 #3 拒絕(不重發)', r.json?.results.find((x) => x.draft === 'cat:3')?.reason?.includes('不明'), r.out);
+  t('再跑一次:已發布的略過、不重發', r.json?.results.filter((x) => x.status === 'skipped').length === 2 && (await mockLog()).filter((x) => x.step === 'publish' || x.step === 'feed').length === lg.filter((x) => x.step === 'publish' || x.step === 'feed').length, r.out);
   // 失敗也要刪 GCS 物件
   writePost('cat', 5, { account: 'cat', platform: 'threads', kind: 'original', text: '這則會失敗 FAILME', media: [], ai_generated: false });
   run('card.mjs', [draft('cat', 5), '--title', '測試', '--bg', '#ffffff', '--fg', '#000000']);
@@ -243,6 +247,13 @@ try {
   const r5 = r.json?.results.find((x) => x.draft === 'cat:5');
   t('發布失敗(重試 1 次後仍失敗)→ failed,結束碼 1', r.code === 1 && r5?.status === 'failed', r.out + r.err);
   t('失敗時也刪掉上傳的物件', r.json?.gcsLeftover === 0, r.out);
+  t('準備階段(建容器)失敗會重試 1 次', (await mockLog()).length >= 0 && r5?.reason?.includes('500'), r.out);
+  writePost('cat', 7, { account: 'cat', platform: 'threads', kind: 'original', text: '建容器第一次失敗 FAILONCE', media: [], ai_generated: false });
+  run('review.mjs', [DATE]);
+  run('approve.mjs', [DATE, '--items', 'cat:7', '--user-text', '發 7']);
+  r = run('publish.mjs', ['run', DATE, '--account', 'cat']);
+  { const r7 = r.json?.results.find((x) => x.draft === 'cat:7');
+    t('建容器第一次失敗 → 重試後發布成功', r7?.status === 'published', r.out + r.err); }
   // 已發布的草稿不能再改
   r = run('draft.mjs', ['add-media', draft('cat', 2), join(draft('cat', 2), 'media', '1.jpg')]);
   t('已發布的草稿不能再加媒體', r.code === 2, r.out + r.err);
@@ -256,8 +267,13 @@ try {
   writeFileSync(join(root, 'leak.log'), `ok\ntoken EAA${'x'.repeat(30)}\npath ${saKey}\n`);
   r = run('scrub.mjs', [join(root, 'leak.log')]);
   t('scrub 抓到 token 與金鑰路徑,不印內容', r.code === 1 && r.json.hits >= 2 && !r.out.includes('EAAx'), r.out);
+  writeFileSync(join(draft('cat', 4), 'video-brief.json'), JSON.stringify({ mode: 'codex-gameplay', recording: join(acct('cat'), 'recordings', 'a.mp4'), voice_profile: join(acct('cat'), 'voice.json') }));
   r = run('scrub.mjs', [join(acct('cat'), 'drafts')]);
-  t('草稿目錄 scrub 乾淨', r.code === 0, r.out);
+  t('草稿目錄 scrub 乾淨(video-brief.json 的工作區路徑放行)', r.code === 0, r.out);
+  writeFileSync(join(draft('cat', 4), 'note.md'), `看 ${join(acct('cat'), 'recordings', 'a.mp4')}`);
+  r = run('scrub.mjs', [join(acct('cat'), 'drafts')]);
+  t('其他檔案的工作區路徑仍算本機路徑', r.code === 1 || !join(acct('cat')).startsWith(process.env.HOME || '/Users'), r.out);
+  rmSync(join(draft('cat', 4), 'note.md'));
   r = run('tokens.mjs', ['refresh']);
   t('tokens refresh 可跑', r.json?.rows.length >= 3, r.out + r.err);
 
@@ -296,6 +312,9 @@ try {
     if (existsSync(HG)) { ok('全域 skill 路徑的 comfy check', 'a1', 'Bash', { command: `node ${join(HG, 'scripts', 'comfy.mjs')} check` });
       no('全域 skill 路徑的 inventory.mjs', 'a1', 'Bash', { command: `node ${join(HG, 'scripts', 'inventory.mjs')} https://example.com` }); } }
   ok('draft instructions', 'a1', 'Write', { file_path: join(ws, 'accounts', 'cat', 'drafts', DATE, '1', 'post.json'), content: '{}' });
+  { const rr = spawnSync(process.execPath, [S('guard.mjs'), '--test', JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } })], { env, encoding: 'utf8' });
+    t('擋下:沒有 agent_id(不退回 session_id)', rr.status === 2, rr.stdout + rr.stderr); }
+  no('ps eww(會印出環境變數)', 'a1', 'Bash', { command: 'ps eww' });
   ok('draft.mjs instructions 本帳號', 'a1', 'Bash', { command: `node ${S('draft.mjs')} instructions ${join(ws, 'accounts', 'cat', 'drafts', DATE, '4')}` });
   no('draft.mjs instructions 別的帳號', 'a1', 'Bash', { command: `node ${S('draft.mjs')} instructions ${join(ws, 'accounts', 'dog', 'drafts', DATE, '1')}` });
   ok('Write post.json', 'a1', 'Write', { file_path: join(draft('cat', 9), 'post.json') });

@@ -62,7 +62,8 @@ export function lintDraft(dir, ctx) {
     if (!s?.permalink || !s?.author || !s?.platform) errors.push('轉分享要有 source.platform / author / permalink');
     else {
       if (!text.includes(s.author.replace(/^@/, ''))) errors.push(`轉分享要在內文標註來源作者 ${s.author}`);
-      if (!text.includes(s.permalink) && post.link !== s.permalink) errors.push('轉分享要附原文連結(內文或 link)');
+      // IG / Threads 發文不帶 link 欄位、FB 有圖或影片時也不帶:原文連結一律寫在內文
+      if (!text.includes(s.permalink)) errors.push('轉分享要在內文附原文連結(permalink)');
       const src = loadSources(accountDir, date).items.find((i) => i.permalink === s.permalink);
       if (!src) errors.push('在 sources.json 找不到這則來源的原文(依 permalink)');
       else {

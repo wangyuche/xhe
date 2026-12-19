@@ -86,7 +86,7 @@
 ### 發布模式
 - 核准檔 `approvals/<date>.json`:`{reviewGeneratedAt, items:[{account, draft:"<date>/<n>", sha256}], user_text:"<使用者原話>"}`,由主 agent 在使用者說「核准 xx 的 1、3」後寫入。`reviewGeneratedAt` = 使用者看的總覽頁產生時間。
 - `publish.mjs run <date> --account <id>`(social-editor 發布模式):**整段在排他鎖內**(`<ws>/.publish.lock`,`flock`;拿不到 → 略過並回報「發布進行中」,不等待),每則依序 ① 有 `published.json` → 略過(已發布);② 重算 draft-hash,不一致 → 拒絕;總覽頁每次產生都另存歷史版 `review/<date>-<generatedAt>.html`,核准檔的 `reviewGeneratedAt` 指向使用者看的那一版;該版頁面上這則的 hash 必須等於核准的 sha256(其他帳號重建總覽頁不影響已核准的條目);③ 核准檔的 `user_text` 不可為空;④ 自己重跑 lint(不讀 `lint.json`),必須通過;⑤ 平台配額;⑥ IG / Threads 媒體上傳 GCS(前綴 `social-kit/`)取 1 小時簽名網址 → 建容器 → 輪詢 FINISHED → publish;FB 直接上傳;⑦ **GCS 物件在 finally 刪除,成功或失敗都刪**;bucket 另有 1 天 lifecycle 刪除規則(`check.mjs` 驗證)。
-- 結果寫 `published.jsonl` 與草稿 `published.json`(平台貼文 ID、permalink、時間)。失敗記原始錯誤,只重試 1 次。
+- 結果寫 `published.jsonl` 與草稿 `published.json`(平台貼文 ID、permalink、時間)。失敗記原始錯誤;只在發文請求送出前的失敗或明確被拒時重試 1 次,送出後失敗標 `unknown`(可能已發出,寫 `publish-unknown.json`,使用者確認前不再發)。
 
 ### 每日的主 agent 流程(手動觸發)
 使用者說「今天的貼文」→ 主 agent:① `node <kit>/scripts/tokens.mjs refresh`(Threads 長效 token 續期、到期 7 天內警示;不輸出 token)② 依序或最多 4 個平行派 social-editor 每日模式(多帳號時簡報寫「平行」)③ 每份 `video-brief.json` 派 short-video-maker(模板模式 + 聲音設定檔 + 模板絕對路徑)→ `draft.mjs attach` → `lint.mjs` ④ `review.mjs <date>` 重建總覽頁,把路徑給使用者。

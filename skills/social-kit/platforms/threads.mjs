@@ -16,7 +16,8 @@ export default {
     return (j.data || []).map((p) => ({ id: p.id, author: p.username || src.username, text: p.text || '', permalink: p.permalink, timestamp: p.timestamp }));
   },
 
-  async publish({ cfg, token, account }, post, media) {
+  async publish(ctx, post, media) {
+    const { cfg, token, account } = ctx;
     const me = account.platforms.threads.user_id;
     const m = media[0];
     const params = { text: post.text };
@@ -26,6 +27,7 @@ export default {
     if (m && !m.url) throw new Error('Threads 的媒體需要公開網址');
     const c = await graph(cfg, 'threads', 'POST', `/${me}/threads`, params, token);
     if (m) await waitContainer(cfg, 'threads', c.id, token, 'status');
+    ctx.phase = 'final';
     const p = await graph(cfg, 'threads', 'POST', `/${me}/threads_publish`, { creation_id: c.id }, token);
     let permalink = null;
     try { permalink = (await graph(cfg, 'threads', 'GET', `/${p.id}`, { fields: 'permalink' }, token)).permalink; } catch { /* 同上 */ }

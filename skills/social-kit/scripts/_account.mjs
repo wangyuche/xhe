@@ -52,7 +52,8 @@ export function checkAccount(ws, id) {
           else {
             try {
               const t = JSON.parse(readFileSync(tj, 'utf8'));
-              const w = t.size?.width ?? t.width, h = t.size?.height ?? t.height;
+              // motion-video-kit 的 template.json:"size": [w, h]
+              const [w, h] = Array.isArray(t.size) ? t.size : [t.size?.width ?? t.width, t.size?.height ?? t.height];
               if (!(w === 1080 && h === 1920)) errors.push(`模板 ${v.template} 尺寸是 ${w}×${h},要 1080×1920`);
             } catch { errors.push(`模板 ${v.template} 的 template.json 不是合法 JSON`); }
           }

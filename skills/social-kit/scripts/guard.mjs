@@ -8,7 +8,7 @@
 //   Bash:只准「單一允許入口 + 參數」;引號外不得有 shell 特殊字元;雙引號內不得有 $ ` \;不得換行。
 //   Write / Edit:只准鎖定帳號的 account.json、persona.md、inbox.txt、drafts/<date>/<n>/post.json(已發布不可)、video-brief.json。
 //   Read / Grep / Glob / cat / ls:拒絕 social-kit 設定目錄、SA 金鑰、gcloud / codex 設定、鑰匙圈、.env、其他帳號目錄。
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, basename, dirname, isAbsolute, relative, sep } from 'node:path';
 
@@ -37,9 +37,13 @@ const ws = workspace(cfg);
 const accountsDir = join(ws, 'accounts');
 
 // ---------- 帳號鎖定 ----------
-const key = String(input.agent_id || input.session_id || 'nosession').replace(/[^\w-]/g, '_');
+// 鎖定以 subagent 的 agent_id 為單位(每次派工不同);沒有 agent_id 就拒絕,不退回 session_id(同一主 session 的多次派工會共用)
+if (!input.agent_id) deny('缺 agent_id:social-kit 守門只用在 social-editor subagent');
+const key = String(input.agent_id).replace(/[^\w-]/g, '_');
 const lockDir = process.env.SK_GUARD_STATE && lib.testMode() ? process.env.SK_GUARD_STATE : join(homedir(), '.cache', 'social-kit', 'guard');
 const lockFile = join(lockDir, key);
+// 清掉 3 天以上的舊鎖定檔
+try { for (const f of readdirSync(lockDir)) { const p = join(lockDir, f); if (Date.now() - statSync(p).mtimeMs > 3 * 864e5) rmSync(p, { force: true }); } } catch { /* 目錄不存在 */ }
 let locked = existsSync(lockFile) ? readFileSync(lockFile, 'utf8').trim() : null;
 function lockTo(id) {
   if (locked && locked !== id) deny(`這個 agent 已鎖定帳號 ${locked},不能改操作 ${id}`);
@@ -105,7 +109,7 @@ function checkBash(cmd) {
   const t = tokenize(cmd);
   if (!t.length) deny('空指令');
   const [prog, ...rest] = t;
-  const RO = ['ls', 'cat', 'head', 'tail', 'wc', 'shasum', 'file', 'date', 'ps', 'pwd'];
+  const RO = ['ls', 'cat', 'head', 'tail', 'wc', 'shasum', 'file', 'date', 'pwd'];
   if (RO.includes(prog)) {
     for (const a of rest) {
       if (a.startsWith('-')) { if (prog === 'ls' && /R/.test(a)) deny('ls 不能遞迴'); continue; }

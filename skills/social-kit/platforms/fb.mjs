@@ -17,9 +17,11 @@ export default {
     return (j.data || []).map((p) => ({ id: p.id, author: p.from?.name || src.page_id, text: p.message || '', permalink: p.permalink_url, timestamp: p.created_time }));
   },
 
-  async publish({ cfg, token, account }, post, media) {
+  async publish(ctx, post, media) {
+    const { cfg, token, account } = ctx;
     const pageId = account.platforms.fb.page_id;
     let j;
+    ctx.phase = 'final'; // 以下任一 POST 送出後失敗都可能已發出
     if (!media.length) {
       j = await graph(cfg, 'fb', 'POST', `/${pageId}/feed`, { message: post.text, link: post.link }, token);
     } else {

@@ -74,7 +74,7 @@ hooks:
 
 1. `profile.mjs check <id>`;`publish.mjs run <日期> --account <id>`。
 2. 結束碼 4(發布進行中)→ 回報 ISSUES「發布進行中,稍後重派」,不要重試迴圈;3(沒核准檔)→ BLOCKED。
-3. 逐則照 kit 輸出回報:已發布 + permalink / 略過:已發布 / 拒絕 + 原因 / 失敗 + 原始錯誤;回報附 `gcsLeftover`;不是 0 → ISSUES 並跑 `check.mjs gcs-ls` 附結果。不要為了讓它發出去而修改草稿(改了雜湊就不符,要使用者重新核准)。
+3. 逐則照 kit 輸出回報:已發布 + permalink / 略過:已發布 / 拒絕 + 原因 / 失敗 + 原始錯誤 / **不明**(發文請求送出後失敗,可能已發出:ISSUES,請使用者到平台確認;沒發出的話使用者刪掉草稿的 `publish-unknown.json` 再重新核准,不要自己重發);回報附 `gcsLeftover`;不是 0 → ISSUES 並跑 `check.mjs gcs-ls` 附結果。不要為了讓它發出去而修改草稿(改了雜湊就不符,要使用者重新核准)。
 
 ## 輸出格式
 
