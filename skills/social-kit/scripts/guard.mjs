@@ -151,6 +151,15 @@ function checkBash(cmd) {
   // --out=/x 這類寫法:把 = 後面的值也當參數檢查
   const args = rest.slice(1).flatMap((a) => (/^--?[\w-]+=/.test(a) ? [a.split('=')[0], a.slice(a.indexOf('=') + 1)] : [a]));
   const absArgs = args.filter((a) => isAbsolute(a));
+  // 同一個參數不能出現兩次(腳本取最後一個、這裡可能只檢查第一個);路徑參數一定要絕對路徑
+  const seenFlags = new Set();
+  const PATH_FLAGS = new Set(['--out', '--record', '--frames-dir', '--dir', '--file', '--input', '--image', '--ref', '--workflow', '--deliver']);
+  for (const [k, a] of args.entries()) {
+    if (!/^--?[\w-]+$/.test(a)) continue;
+    if (seenFlags.has(a)) deny(`參數 ${a} 重複`);
+    seenFlags.add(a);
+    if (PATH_FLAGS.has(a) && !isAbsolute(args[k + 1] || '')) deny(`${a} 要寫絕對路徑`);
+  }
   // 相對路徑參數:含 .. 或指到實際存在的檔案 / 目錄都不行(一律寫絕對路徑,才能檢查是否在本帳號內)
   // 文字參數(標題、提示詞、顏色…)不是路徑:不套相對路徑規則
   const TEXT_FLAGS = new Set(['--title', '--sub', '--set', '--name', '--seeds', '--seed', '--text', '--prompt', '--bg', '--fg', '--note', '--size', '--width', '--height', '--lang']);

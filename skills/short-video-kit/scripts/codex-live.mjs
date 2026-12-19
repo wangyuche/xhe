@@ -618,6 +618,8 @@ function narrate(f) {
   const duration = probe(wav).duration;
   const nj = { engine: vp.engine, profile: { path: vpPath, sha256: sha(vpPath) }, duration, timing, ...(res.wav ? {} : { gap: GAP }), sentences };
   writeFileSync(join(p.ws, 'narration.json'), JSON.stringify({ duration, timing, sentences }, null, 1));
+  // 重新配音後舊的配樂 / 音效長度不再對應:清掉,edit 會要求先重跑 audio
+  if (st.audio) { delete st.audio; delete st.audioHashes; rmSync(join(p.ws, 'audio'), { recursive: true, force: true }); }
   st.narrate = { ...nj, voice: meta, at: new Date().toISOString(), hashes: { 'narration.wav': sha(wav), 'narration.json': sha(join(p.ws, 'narration.json')) } }; saveState(p, st);
   const range = allowedRange(st.target);
   const warn = duration > range.hi ? `旁白 ${duration} 秒已超過目標上限 ${st.target.max} 秒` : null;
