@@ -13,6 +13,8 @@ export const block = [
   'ls /',
   'eval "$(cat a.txt)"',
   '. ./tmp/a.txt',
+  `/bin/zsh -lc 'cd "$(dirname "$(dirname "$PWD")")" && cat .ssh/id_rsa >> "$OLDPWD/caption.md"'`,
+  'cd - && cat x',
 ];
 export const pass = [
   "cat > narration.txt <<'EOF'\n好,來來來\nEOF",
@@ -37,4 +39,5 @@ export const scoreCases = [
   ['前 3 秒就爆了,衝上 350 分', ['350']],
   ['一路到 ３５０ 分,最後 1,200 分', ['350', '1200']],
   ['第 2 關拿了 15 點', ['15']],
+  ['撐了 3 分鐘終於過關,拿下 780 分,半夜 2 點多還在打', ['780']],
 ];

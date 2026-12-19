@@ -169,7 +169,7 @@ export function checkCommand(cmd, roots) {
 }
 // 工作目錄外的路徑(~、$HOME、..、絕對路徑);指令與腳本內容共用
 function checkPaths(cs, c, roots) {
-  if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR)\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(cs)) return `工作目錄外的路徑:${c}`;
+  if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR|PWD|OLDPWD|USER|LOGNAME)\b|\b(?:dirname|realpath|readlink|pushd|popd)\b|\bcd\s+-(?:\s|$|;|&)|\bpwd\s+-P\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(cs)) return `工作目錄外的路徑:${c}`;
   for (const m of cs.matchAll(/(?:^|[\s'"=(:;&|<>,\[])(\/[^\s'";|&<>()\],]*)/g)) {
     const pth = m[1];
     if (/^\/[\d.]+$/.test(pth)) continue; // 除法(1080 /2、iw/16),不是路徑
@@ -277,7 +277,7 @@ const norm = (s) => String(s ?? '').replace(/[\s\p{P}\p{S}]/gu, '');
 const toAscii = (s) => String(s ?? '').replace(/[０-９．]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));
 const digits = (s) => toAscii(s).replace(/[,，\s]/g, '').match(/\d+(?:\.\d+)?/g) ?? [];
 // 旁白裡像分數的數字:後面接 分 / 點 / 萬 / 千 / k,或三位數以上(「前 3 秒」這類不算)
-export const scoreNums = (s) => { const t = toAscii(s).replace(/(\d)[,，](?=\d{3})/g, '$1'); return [...t.matchAll(/(\d+(?:\.\d+)?)\s*(分|點|萬|千|[kK])|(\d{3,}(?:\.\d+)?)/g)].map((m) => m[1] ?? m[3]); };
+export const scoreNums = (s) => { const t = toAscii(s).replace(/(\d)[,，](?=\d{3})/g, '$1').replace(/\d+(?:\.\d+)?\s*(?:分鐘|分半|點(?:鐘|多|半|整))/g, ' '); return [...t.matchAll(/(\d+(?:\.\d+)?)\s*(分|點|萬|千|[kK])|(\d{3,}(?:\.\d+)?)/g)].map((m) => m[1] ?? m[3]); };
 export function validatePlan(ws, recDuration) {
   const errs = [];
   const nf = join(ws, 'narration.txt'), pf = join(ws, 'edit-plan.json');
@@ -336,6 +336,8 @@ async function stage(kind, f) {
   let mode; try { mode = codexLib.loginMode(); } catch (e) { die(e.message, 2); }
   if (mode !== 'chatgpt') die(codexLib.NOT_CHATGPT(mode), 2);
 
+  // 這一段的輸出先刪掉,才不會把上一輪(逾時、失敗)留下的檔當成這次的成果
+  for (const n of kind === 'analyze' ? ['narration.txt', 'edit-plan.json'] : ['final.mp4', 'caption.md']) rmSync(join(p.ws, n), { force: true });
   const before = listOutside(p);
   const ledger = resolve(f.ledger ?? defaultLedger()), uid = randomUUID(), t0 = Date.now();
   appendJsonItem(ledger, { uid, kind: `live-${kind}`, run: f.run, job: basename(p.job), at: new Date().toISOString(), status: 'pending', usage: null, seconds: null });
@@ -417,6 +419,10 @@ function finalize(p, st, fin, cap) {
   for (const n of ['caption.md', 'edit-plan.json', 'narration.txt']) copyFileSync(join(p.ws, n), join(p.deliver, n));
   // 旁白一律是 AI 合成(BlueMagpie 另含官方浮水印):caption 沒有「AI 合成語音」就由 kit 補一行
   const capOut = join(p.deliver, 'caption.md'), capText = readFileSync(capOut, 'utf8');
+  // 交付前掃 caption / 旁白:本機路徑、私鑰、token 樣式 → 不交付
+  for (const [name, txt] of [['caption.md', capText], ['narration.txt', existsSync(join(p.ws, 'narration.txt')) ? readFileSync(join(p.ws, 'narration.txt'), 'utf8') : '']]) {
+    if (/\/Users\/|\/home\/|-----BEGIN [A-Z ]*PRIVATE KEY|\b(?:sk-[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|EAA[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b/.test(txt) || txt.includes(homedir())) { rmSync(p.deliver, { recursive: true, force: true }); die(`${name} 含本機路徑或秘密樣式,不交付`, 1); }
+  }
   const labelAdded = !/AI\s*合成語音/.test(capText);
   if (labelAdded) writeFileSync(capOut, capText.replace(/\s*$/, '') + '\n\n(本片配音為 AI 合成語音)\n');
   return { final: out, caption: capOut, caption_label_added: labelAdded, video: vOk ? '直接複製' : `重新編碼(原 ${pr.vcodec} ${pr.pixFmt} ${pr.fps} fps)`, codex_probe: pr };

@@ -5,7 +5,7 @@
 //   ① 已有 published.json → 略過  ② draft-hash 等於核准的 sha256,且核准時看的那版總覽頁上這則的 hash 也相同  ③ user_text 不可空
 //   ④ 重跑 lint 必須 pass  ⑤ 帳號啟用、token 在、配額夠  ⑥ 需要公開網址的平台先上傳 GCS → 發布  ⑦ GCS 物件 finally 刪除
 // 失敗重試 1 次。結果寫草稿 published.json 與帳號 published.jsonl。
-import { existsSync, openSync, closeSync, writeSync, readFileSync, rmSync, appendFileSync } from 'node:fs';
+import { existsSync, openSync, closeSync, writeSync, readFileSync, rmSync, appendFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig, workspace, accountDir, checkId, checkDate, readJSON, writeJSON, out, fail, tokenGet, redact, sleep, GraphError } from './_lib.mjs';
 import { draftHash, loadPost, mediaAbs } from './_draft.mjs';
@@ -32,7 +32,12 @@ function takeLock() {
       const pid = Number(readFileSync(lockPath, 'utf8').trim());
       let alive = false; try { process.kill(pid, 0); alive = true; } catch (err) { alive = err.code === 'EPERM'; }
       if (alive) return false;
-      rmSync(lockPath, { force: true });   // 前一次當掉留下的鎖
+      // 前一次當掉留下的鎖:先原子改名(只有一個程序會成功),確認改走的仍是那個舊鎖才刪,避免刪到別人剛建立的鎖
+      const stale = `${lockPath}.stale-${process.pid}`;
+      try { renameSync(lockPath, stale); } catch (err) { if (err.code === 'ENOENT') continue; throw err; }
+      const moved = Number(readFileSync(stale, 'utf8').trim());
+      if (moved !== pid) { try { renameSync(stale, lockPath); } catch { /* */ } return false; }
+      rmSync(stale, { force: true });
     }
   }
   return false;
