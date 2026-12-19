@@ -156,14 +156,30 @@ export function stripFileText(c) {
   }
   return out.join('\n').replace(/\b(echo|printf)\s+((?:-\w+\s+)*)('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")(?=\s*>>?\s*[^\s;&|]+\.(?:md|txt|json|srt|csv)\b)/gi, (m0, cmd, fl) => `${cmd} ${fl}''`);
 }
+// Codex 回報的指令常包成 `/bin/zsh -lc '…'`:拆開並照 shell 規則去掉引號,才能正確辨認 heredoc 與檔案內容
+export function unwrapShell(c) {
+  const m = /^\s*(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+([\s\S]+?)\s*$/.exec(c);
+  if (!m) return c;
+  const a = m[1]; let out = '', i = 0;
+  while (i < a.length) {
+    const ch = a[i];
+    if (ch === "'") { const j = a.indexOf("'", i + 1); if (j < 0) return c; out += a.slice(i + 1, j); i = j + 1; }
+    else if (ch === '"') { let j = i + 1; for (; j < a.length && a[j] !== '"'; j++) { if (a[j] === '\\' && /["\\$`]/.test(a[j + 1] || '')) { out += a[j + 1]; j++; } else out += a[j]; } if (j >= a.length) return c; i = j + 1; }
+    else if (/\s/.test(ch)) return c; // 後面還有別的參數:不拆
+    else { out += ch; i++; }
+  }
+  return out;
+}
 export function checkCommand(cmd, roots) {
-  const c = Array.isArray(cmd) ? cmd.join(' ') : String(cmd ?? '');
+  const raw = Array.isArray(cmd) ? cmd.join(' ') : String(cmd ?? '');
+  const c = unwrapShell(raw);
   const cs = stripFileText(c);
   if (NET_RE.test(cs)) return `網路存取:${c}`;
   if (/\b(?:ba|z|da)?sh\s+[^\s;&|]+\.(?:md|txt|json|srt|csv)\b|\b(?:source|\.)\s+[^\s;&|]+\.(?:md|txt|srt|csv)\b|\bpython3?\s+[^\s;&|-][^\s;&|]*\.(?:md|txt|json|srt|csv)\b/i.test(cs)) return `執行文字檔:${c}`;
   if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR)\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(cs)) return `工作目錄外的路徑:${c}`;
   for (const m of cs.matchAll(/(?:^|[\s'"=(:;&|<>,\[])(\/[^\s'";|&<>()\],]*)/g)) {
     const pth = m[1];
+    if (/^\/[\d.]+$/.test(pth)) continue; // 除法(1080 /2、iw/16),不是路徑
     if (pth === '/' || SYS_PREFIX.some(x => pth === x.replace(/\/$/, '') || pth.startsWith(x))) continue;
     if (inside(resolve(pth), roots)) continue;
     return `工作目錄外的路徑 ${pth}:${c}`;

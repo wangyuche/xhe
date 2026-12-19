@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parsePersona, bannedWords, readJSON, scanText, imageSize, videoInfo, mediaType } from './_lib.mjs';
-import { loadPost, mediaAbs, POST_KEYS, loadSources } from './_draft.mjs';
+import { loadPost, mediaAbs, POST_KEYS, sourcesFile } from './_draft.mjs';
 import { PLATFORM_MODULES } from '../platforms/index.mjs';
 
 const MAX_COMMON = 30;
@@ -32,7 +32,10 @@ export function lintDraft(dir, ctx) {
   let post;
   try { post = loadPost(dir); } catch (e) { return { status: 'fail', errors: [e.message], warnings }; }
   for (const k of Object.keys(post)) if (!POST_KEYS.includes(k)) errors.push(`post.json 有未知欄位 ${k}`);
-  const account = readJSON(join(accountDir, 'account.json'));
+  // 不用 readJSON(壞檔會 process.exit):一個檔壞掉只讓這則草稿 fail,不中斷總覽頁或發布
+  const safeJSON = (p, fb, label) => { if (!existsSync(p)) { if (fb === undefined) errors.push(`找不到 ${label}`); return fb ?? {}; } try { return JSON.parse(readFileSync(p, 'utf8')); } catch { errors.push(`${label} 不是合法 JSON`); return fb ?? {}; } };
+  const account = safeJSON(join(accountDir, 'account.json'), undefined, 'account.json');
+  if (errors.length) return { status: 'fail', errors, warnings };
   const persona = parsePersona(readFileSync(join(accountDir, 'persona.md'), 'utf8'));
   const mod = PLATFORM_MODULES[post.platform];
   if (!mod) return { status: 'fail', errors: [`不支援的平台 ${post.platform}`], warnings };
@@ -49,7 +52,7 @@ export function lintDraft(dir, ctx) {
   for (const w of bannedWords(persona)) if (text.includes(w)) errors.push(`含禁用詞「${w}」`);
   if (typeof post.ai_generated !== 'boolean') errors.push('ai_generated 必填(true / false)');
   // 實況影片(codex-gameplay)畫面是真實錄影,只有配音是 AI:標「AI 合成語音」即可,不要求 persona 的(圖片)AI 標示語
-  const brief = readJSON(join(dir, 'video-brief.json'), null);
+  const brief = safeJSON(join(dir, 'video-brief.json'), null, 'video-brief.json');
   const voiceOnlyAi = brief?.mode === 'codex-gameplay' && !(post.media || []).some((m) => m?.type === 'image');
   if (post.ai_generated && !L.aiLabelApi && !voiceOnlyAi) {
     const label = (persona['AI 標示語'] || '').split('\n').map((s) => s.trim()).find(Boolean);
@@ -64,7 +67,7 @@ export function lintDraft(dir, ctx) {
       if (!text.includes(s.author.replace(/^@/, ''))) errors.push(`轉分享要在內文標註來源作者 ${s.author}`);
       // IG / Threads 發文不帶 link 欄位、FB 有圖或影片時也不帶:原文連結一律寫在內文
       if (!text.includes(s.permalink)) errors.push('轉分享要在內文附原文連結(permalink)');
-      const src = loadSources(accountDir, date).items.find((i) => i.permalink === s.permalink);
+      const src = (safeJSON(sourcesFile(accountDir, date), { items: [] }, 'sources.json').items || []).find((i) => i.permalink === s.permalink);
       if (!src) errors.push('在 sources.json 找不到這則來源的原文(依 permalink)');
       else {
         const lc = longestCommon(text, src.text);

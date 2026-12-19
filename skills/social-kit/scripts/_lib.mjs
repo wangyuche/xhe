@@ -141,8 +141,11 @@ export function secretGet(account) {
 export function secretSet(account, value) {
   const fk = fakeKeychain();
   if (fk) { mkdirSync(fk, { recursive: true }); writeFileSync(join(fk, encodeURIComponent(account)), value, { mode: 0o600 }); return; }
-  const r = spawnSync('/usr/bin/security', ['add-generic-password', '-U', '-s', SERVICE, '-a', account, '-w', value], { encoding: 'utf8' });
-  if (r.status !== 0) fail(`寫入鑰匙圈失敗(${account})`, 3);
+  // 秘密不放進 argv(ps 看得到):用 security -i 從 stdin 讀指令,值以十六進位(-X)傳,寫完讀回比對
+  if (!/^[\w.@/-]+$/.test(account)) fail(`鑰匙圈帳號名稱不合法:${account}`, 2);
+  const hex = Buffer.from(String(value), 'utf8').toString('hex');
+  spawnSync('/usr/bin/security', ['-i'], { input: `add-generic-password -U -s ${SERVICE} -a ${account} -X ${hex}\n`, encoding: 'utf8' });
+  if (secretGet(account) !== String(value)) fail(`寫入鑰匙圈失敗(${account})`, 3);
 }
 /** 讀帳號平台的 token JSON:{token, expires_at, scopes[]};沒有回 null。 */
 export function tokenGet(id, platform) {

@@ -72,7 +72,8 @@ export function checkAccount(ws, id) {
     }
     if (a?.video) {
       const v = per['聲音'] || '';
-      if (!/^\s*-\s*描述[::]\s*\S/m.test(v)) errors.push('## 聲音 缺「- 描述:」');
+      // BlueMagpie(Codex 實況)伺服器聲音描述固定,描述只是紀錄:缺了只警告
+      if (!/^\s*-\s*描述[::]\s*\S/m.test(v)) (a.video.kind === 'codex-gameplay' ? warnings : errors).push('## 聲音 缺「- 描述:」');
       if (!/^\s*-\s*參考句[::]\s*\S/m.test(v)) errors.push('## 聲音 缺「- 參考句:」');
       if (a.video.kind === 'codex-gameplay' && !/^###\s+Codex 影片指令\s*$/m.test(per['影片風格'] || '')) errors.push('video.kind 是 codex-gameplay,## 影片風格 底下要有 ### Codex 影片指令');
       if (!existsSync(join(dir, 'voice.json'))) warnings.push('還沒有 voice.json(先跑聲音試聽、使用者選定)');

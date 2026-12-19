@@ -102,6 +102,12 @@ try {
   writeFileSync(join(ws, 'templates', 'nine16', 'template.json'), JSON.stringify({ size: [1080, 1920] }));
   r = run('profile.mjs', ['check', 'cat']);
   t('motion-video-kit 格式 size:[1080,1920] → 模板檢查通過', !(r.json?.errors || []).some((e) => e.includes('模板')), r.out);
+  { const pp = join(acct('cat'), 'persona.md'), keep = readFileSync(pp, 'utf8');
+    writeFileSync(join(acct('cat'), 'account.json'), JSON.stringify(ACCOUNT('cat', { video: { kind: 'codex-gameplay' } })));
+    writeFileSync(pp, keep.replace(/## 影片風格\n/, '## 影片風格\n實況。\n### Codex 影片指令\n照錄影做。\n').replace(/## 聲音\n[\s\S]*?(?=\n## )/, '## 聲音\n- 參考句:大家好\n'));
+    r = run('profile.mjs', ['check', 'cat']);
+    t('codex-gameplay(BlueMagpie)聲音缺描述 → 只警告', !(r.json?.errors || []).some((e) => e.includes('描述')) && (r.json?.warnings || []).some((e) => e.includes('描述')), r.out);
+    writeFileSync(pp, keep); }
   writeFileSync(join(acct('cat'), 'account.json'), JSON.stringify(ACCOUNT('cat')));
 
   console.log('sources');
@@ -166,6 +172,11 @@ try {
     const b = JSON.parse(readFileSync(bp, 'utf8'));
     t('draft instructions 原文一字不改抽出、brief 補路徑與 sha256', r.code === 0 && got === '第一行指令。\n\n  第二行 保留空白 ✓\n輕快。\n' && b.instruction === join(d4, 'codex-instructions.md') && /^[0-9a-f]{64}$/.test(b.instruction_sha256), r.out + r.err + JSON.stringify(got));
     writeFileSync(pp, keepPer); writeFileSync(bp, keepB); rmSync(join(d4, 'codex-instructions.md'), { force: true }); }
+  { const bp = join(draft('cat', 4), 'video-brief.json'), keepB = readFileSync(bp, 'utf8');
+    writeFileSync(bp, '{壞掉');
+    r = run('lint.mjs', [draft('cat', 4)]);
+    t('video-brief.json 壞掉 → 只有這則 fail,不中斷(結束碼 1、有 results)', r.code === 1 && r.json?.results?.[0]?.errors.some((e) => e.includes('video-brief.json')), r.out + r.err);
+    writeFileSync(bp, keepB); }
   r = run('lint.mjs', ['cat', DATE]);
   t('影片待補 → pending、其他通過', r.code === 0 && r.json.summary.pending === 1 && r.json.summary.fail === 0, r.out);
   r = run('sources.mjs', ['commit', 'cat', DATE]);

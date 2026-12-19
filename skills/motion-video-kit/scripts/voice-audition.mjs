@@ -20,6 +20,7 @@
 // ComfyUI 位址由 game-art-kit comfy.mjs 自己讀本機設定,本腳本不碰。
 // 結束碼:0 成功;1 有樣本重生 2 次仍不合格(audition.json 照寫,ok:false)或其他;2 參數 / persona / 路徑不合法;
 //         3 ComfyUI 沒有 qwen3-tts-design;4 ComfyUI 逾時;5 連不上。
+import { fileURLToPath } from 'node:url';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync, lstatSync, realpathSync, statSync, copyFileSync, renameSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve, sep, relative } from 'node:path';
@@ -28,7 +29,7 @@ import * as bm from './bluemagpie.mjs';
 
 const USAGE = '用法:node voice-audition.mjs --account <社群目錄> [--seeds 11,23,37]\n      node voice-audition.mjs --account <社群目錄> --engine bluemagpie [--seeds 1,2,3] [--rate 1.0]\n      node voice-audition.mjs --choose <n> --account <社群目錄>';
 const SEED = 7;   // 逐句 seed(同 tts.mjs 預設);寫進 voice.json,影片每句都用它
-const TTS = new URL('./tts.mjs', import.meta.url).pathname;
+const TTS = fileURLToPath(new URL('./tts.mjs', import.meta.url));
 
 main(async () => {
   const a = parseArgs(process.argv.slice(2), { '--account': 'v', '--choose': 'v', '--seeds': 'v', '--engine': 'v', '--rate': 'v' }, USAGE);

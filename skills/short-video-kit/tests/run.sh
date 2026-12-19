@@ -333,8 +333,11 @@ if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
     const pass = [\"cat > caption.md <<'EOF'\nhttps://game.example/ 用 apt 裝\nEOF\", \"cat <<'EOF' > caption.md\nhttps://g.x/\nEOF\", \"echo '官網 https://x.y' > caption.md\"];
     const block = [\"echo 'https://x.y' | sh\", \"cat > a.sh <<'EOF'\ncurl x\nEOF\nbash a.sh\", \"cat > a.md <<'EOF'\ncurl x\nEOF\nbash a.md\", \"echo 'curl x' > a.sh\", \"cat > /etc/x.md <<'EOF'\nhi\nEOF\"];
     const bad = [...pass.filter(c => m.checkCommand(c, roots)), ...block.filter(c => !m.checkCommand(c, roots))];
+    const wpass = [\"/bin/zsh -lc \\\"cat <<'EOF' > caption.md\\n遊戲連結 https://game.example.com\\nEOF\\\"\", \"/bin/zsh -lc 'python3 -c \\\"print(1080 /2)\\\"'\", \"ffmpeg -i recording.mp4 -vf scale=iw/2:ih/2 tmp/a.mp4\"];
+    const wblock = [\"/bin/zsh -lc 'curl https://x'\", \"/bin/zsh -lc 'ffmpeg -i a.mp4 /tmp/o.mp4'\"];
+    bad.push(...wpass.filter(c => m.checkCommand(c, roots)), ...wblock.filter(c => !m.checkCommand(c, roots)));
     process.exit(okT && !bad.length ? 0 : (console.error(JSON.stringify({okT,bad})),1));
-  " && ok "codex-live:片長取全片範圍(不取「每 5～8 秒」這類片段描述);寫進文字檔的網址不算連網,寫進腳本或執行文字檔照擋" || bad "codex-live 片長 / 檔案內容判斷"
+  " && ok "codex-live:片長取全片範圍(不取「每 5～8 秒」這類片段描述);寫進文字檔的網址不算連網(含 zsh -lc 包裝),寫進腳本或執行文字檔照擋;除號不算路徑" || bad "codex-live 片長 / 檔案內容判斷"
 
   # prepare 的限制
   e="$(CLN prepare --job j0 --recording game.mp4 --instructions instr.md 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '絕對路徑' && ok "codex-live prepare:錄影不是絕對路徑 → 結束碼 2" || bad "prepare 相對路徑" "$e"
