@@ -204,11 +204,22 @@ function checkShell(sh, c, roots) {
     // 用 echo / printf 等寫 shell 腳本(內容無法逐行檢查):heredoc 以外一律不行
     if (!/<</.test(seg) && /(?:>|\btee\s+(?:-a\s+)?)\s*\S+\.(?:sh|bash|zsh|command)\b/.test(seg)) return `用 shell 寫 shell 腳本:${c}`;
     if (base === 'find') { const ex = w.findIndex((x) => /^-(?:exec|execdir|ok|okdir)$/.test(x)); if (ex >= 0) { const b = (w[ex + 1] || '').split('/').pop(); if (NET_CMD.test(b) || LINK_CMD.test(b) || ESCAPE_CMD.test(b) || INTERP_RE.test(b)) return `執行文字檔或建立連結:${c}`; } }
+    // 要執行的檔(直譯器的腳本參數、./x 直接執行):不管副檔名與深度,執行前讀內容檢查
+    const runFile = (f) => {
+      const ap = resolve(roots[0] ?? '.', f);
+      if (!inside(ap, roots)) return `工作目錄外的路徑 ${f}:${c}`;
+      let txt; try { if (statSync(ap).size > 5 * 1024 * 1024) return `要執行的檔太大(無法檢查):${c}`; txt = readFileSync(ap, 'utf8'); } catch { return null; }
+      const isSh = SHELL_RE.test(w[0]) || (/^#!.*\b(?:ba|z|da|k)?sh\b/.test(txt) && !INTERP_RE.test(w[0]));
+      const v = isSh ? txt.split('\n').map((l) => checkCommand(l, roots)).find(Boolean) : checkCode(txt, roots);
+      return v ? `執行的檔 ${f} 內容:${String(v).split(':')[0]}` : null;
+    };
+    if (/\//.test(w[0] || '') && !INTERP_RE.test(w[0]) && !SYS_PREFIX.some((x) => (w[0] || '').startsWith(x))) { const v = runFile(w[0]); if (v) return v; }
     if (INTERP_RE.test(w[0] || '')) {
       const args = w.slice(1);
       const hasCode = args.some((a) => /^-(?:c|m|e|-eval)$/.test(a) || /^-\w*c$/.test(a));
       const script = args.find((a) => !a.startsWith('-') && !/^[<>]/.test(a));
       if (script && TEXT_FILE.test(script)) return `執行文字檔:${c}`;
+      if (script && script !== '-' && !hasCode) { const v = runFile(script); if (v) return v; }
       // 從 stdin 讀程式:被管線餵(| python3)或重新導向文字檔(< x.txt);heredoc 另外檢查
       const fromFile = /<\s*[^<\s]+/.test(seg) && !/<</.test(seg);
       if (!hasCode && (!script || script === '-') && (sep === '|' || fromFile)) return `執行文字檔:${c}`;
@@ -249,9 +260,9 @@ export function scanScripts(ws, roots) {
   const walk = (d, depth) => { let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return null; }
     for (const e of es) {
       const f = join(d, e.name);
-      if (e.isDirectory()) { if (depth < 3) { const v = walk(f, depth + 1); if (v) return v; } continue; }
+      if (e.isDirectory()) { if (depth < 12) { const v = walk(f, depth + 1); if (v) return v; } continue; }
       if (!SCRIPT_EXT.test(e.name) || /^(INSTRUCTIONS\.md)$/.test(e.name)) continue;
-      let txt; try { const st = statSync(f); if (st.size > 512 * 1024) continue; txt = readFileSync(f, 'utf8'); } catch { continue; }
+      let txt; try { const st = statSync(f); if (st.size > 5 * 1024 * 1024) continue; txt = readFileSync(f, 'utf8'); } catch { continue; }
       // shell 腳本逐行當指令檢查;其他語言只看網路函式庫、外部指令、連結與路徑(變數名稱像 nc、ln 不算)
       const v = /\.(txt|md|json)$/i.test(e.name) ? (NET_LIB.test(txt.replace(/https?:\/\/\S+/g, '')) ? '網路存取(檔案內容)' : null)
         : /\.(sh|bash|zsh)$/i.test(e.name) ? txt.split('\n').map((l) => checkCommand(l, roots)).find(Boolean) ?? null
@@ -409,7 +420,9 @@ async function stage(kind, f) {
 
   const narr = kind === 'edit' ? JSON.parse(readFileSync(join(p.ws, 'narration.json'), 'utf8')) : null;
   const input = kind === 'analyze' ? analyzePrompt(st) : editPrompt(st, narr, st.audio);
-  const guard = kind === 'edit' ? guardFiles(p.ws) : null;
+  const expected = kind === 'edit' ? { ...st.analyze.hashes, ...(st.narrate?.hashes ?? {}), ...(st.audioHashes ?? {}), [`recording${st.recording.ext}`]: st.recording.sha256, 'INSTRUCTIONS.md': createHash('sha256').update(st.instructions.text + '\n').digest('hex') } : null;
+  const guard = kind === 'edit' ? guardFiles(p.ws, expected) : null;
+  if (guard) { const pre = guard(); if (pre.length) { st.stopped = `第二段開始前輸入檔已和先前階段不同:${pre.join(', ')}`; saveState(p, st); die(st.stopped, 1); } }
   let violation = null;
   const r = await codexLib.runCodexWorkspace({ input, cwd: p.ws, timeoutSec: timeout,
     onAbort: () => { finish('被中止'); st.stopped = `${kind} 被中止`; saveState(p, st); },
@@ -427,6 +440,7 @@ async function stage(kind, f) {
     st.stopped = `Codex 違規(${violation.type}):${codexLib.redactSecrets(violation.detail).slice(0, 300)}`; saveState(p, st);
     die(st.stopped, 7, { ...base, violation: { type: violation.type, detail: codexLib.redactSecrets(violation.detail).slice(0, 300) } });
   }
+  if (guard) { const changed = guard(); if (changed.length) { finish('改了輸入', usage); st.stopped = `第二段改了輸入檔:${changed.join(', ')}`; saveState(p, st); die(st.stopped, 1, base); } }
   if (r.timedOut) { finish('逾時', usage); die(`Codex ${kind} 超過 ${timeout} 秒,已殺掉程序群組`, 4, base); }
   const errors = ev.errors.map(e => codexLib.scrubPaths(e).slice(0, 300));
   const quota = errors.some(e => codexLib.QUOTA_RE.test(e));
@@ -441,8 +455,6 @@ async function stage(kind, f) {
     return { ok: true, ...base, plan: v, reply: codexLib.redactSecrets(r.reply).slice(0, 300) };
   }
   // edit:輸入不能被改、要有成片
-  const changed = guard();
-  if (changed.length) { finish('改了輸入', usage); st.stopped = `第二段改了輸入檔:${changed.join(', ')}`; saveState(p, st); die(st.stopped, 1, base); }
   const fin = join(p.ws, 'final.mp4'), cap = join(p.ws, 'caption.md');
   if (!existsSync(fin) || !existsSync(cap)) { finish(quota ? '額度上限' : '沒有產出', usage); die(`Codex 沒有產出${existsSync(fin) ? '' : ' final.mp4'}${existsSync(cap) ? '' : ' caption.md'}(結束碼 ${r.code})${errors.length ? ':' + errors.join(';') : ''}`, 3, { ...base, quota, errors }); }
   finish('ok', usage);
@@ -459,11 +471,12 @@ function inputsChanged(p, st) {
   return bad;
 }
 // 第二段不能動的檔:錄影複本、指令、第一段產出、配音、配樂音效
-function guardFiles(ws) {
+function guardFiles(ws, expected) {
   const list = ['INSTRUCTIONS.md', 'narration.txt', 'edit-plan.json', 'narration.wav', 'narration.json', ...readdirSync(ws).filter(n => n.startsWith('recording.')),
     ...(existsSync(join(ws, 'audio')) ? readdirSync(join(ws, 'audio')).map(n => `audio/${n}`) : [])];
-  const h = Object.fromEntries(list.map(n => [n, sha(join(ws, n))]));
-  return () => list.filter(n => !existsSync(join(ws, n)) || sha(join(ws, n)) !== h[n]);
+  // 基準用各階段當時記下的雜湊(analyze / narrate / audio),不用 edit 開始時磁碟上的內容(上次逾時的 edit 可能已改過)
+  const h = Object.fromEntries(list.map(n => [n, expected[n] ?? null]));
+  return () => list.filter(n => !h[n] || !existsSync(join(ws, n)) || sha(join(ws, n)) !== h[n]);
 }
 // Codex 的 final.mp4 → 交付:音訊兩階段響度正規化到 −14 LUFS(沿用 _mix.mjs)、faststart;影像符合規格就直接複製,否則只轉 30 fps / yuv420p / H.264(不縮放)
 function finalize(p, st, fin, cap) {
@@ -578,7 +591,7 @@ function narrate(f) {
   const duration = probe(wav).duration;
   const nj = { engine: vp.engine, profile: { path: vpPath, sha256: sha(vpPath) }, duration, timing, ...(res.wav ? {} : { gap: GAP }), sentences };
   writeFileSync(join(p.ws, 'narration.json'), JSON.stringify({ duration, timing, sentences }, null, 1));
-  st.narrate = { ...nj, voice: meta, at: new Date().toISOString() }; saveState(p, st);
+  st.narrate = { ...nj, voice: meta, at: new Date().toISOString(), hashes: { 'narration.wav': sha(wav), 'narration.json': sha(join(p.ws, 'narration.json')) } }; saveState(p, st);
   const range = allowedRange(st.target);
   const warn = duration > range.hi ? `旁白 ${duration} 秒已超過目標上限 ${st.target.max} 秒` : null;
   const badTts = res.badTts?.length ? res.badTts : null;
@@ -591,7 +604,7 @@ function audio(f) {
   const p = paths(f.job), st = loadState(p);
   if (!st.narrate) die('還沒配音(narrate):配樂長度依旁白長度', 2);
   const dir = join(p.ws, 'audio'); rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
-  const save = (a) => { writeFileSync(join(dir, 'audio.json'), JSON.stringify(a, null, 1)); st.audio = a; saveState(p, st); return { ok: true, ...a }; };
+  const save = (a) => { writeFileSync(join(dir, 'audio.json'), JSON.stringify(a, null, 1)); st.audio = a; st.audioHashes = Object.fromEntries(readdirSync(dir).map(n => [`audio/${n}`, sha(join(dir, n))])); saveState(p, st); return { ok: true, ...a }; };
   if (f['no-comfy']) return save({ comfy: false, reason: '派工指定不用 ComfyUI', bgm: null, sfx: [] });
   if (!f.spec) die('缺 --spec <audio-spec.json>(或 --no-comfy)', 2);
   let spec; try { spec = JSON.parse(readFileSync(f.spec, 'utf8')); } catch (e) { die(`讀不到 spec:${e.message}`, 2); }

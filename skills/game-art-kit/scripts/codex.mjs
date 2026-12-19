@@ -88,7 +88,9 @@ function spawnCodex({ argv, input, timeoutSec, onAbort, onEvent, work, last }) {
       for (const l of lines) {
         if (!l.trim().startsWith('{')) continue;
         let e; try { e = JSON.parse(l); } catch { continue; }
-        if (onEvent(e) === 'stop') { stopped = true; hardKill(); break; }
+        // 檢查本身丟例外也當違規停止(否則 node 結束、Codex 程序群組會留在背景繼續跑)
+        let v; try { v = onEvent(e); } catch { v = 'stop'; }
+        if (v === 'stop') { stopped = true; hardKill(); break; }
       }
     });
     p.stderr.on('data', d => err += d);
@@ -96,7 +98,7 @@ function spawnCodex({ argv, input, timeoutSec, onAbort, onEvent, work, last }) {
     p.on('error', (e) => { clearTimeout(timer); unhook(); rmSync(work, { recursive: true, force: true }); done({ spawnError: e }); });
     p.on('close', (code) => {
       // 最後一行沒有換行時也要過白名單
-      if (onEvent && !stopped && buf.trim().startsWith('{')) { try { if (onEvent(JSON.parse(buf)) === 'stop') stopped = true; } catch { /* 不是完整 JSON */ } }
+      if (onEvent && !stopped && buf.trim().startsWith('{')) { let e = null; try { e = JSON.parse(buf); } catch { /* 不是完整 JSON */ } if (e) { let v; try { v = onEvent(e); } catch { v = 'stop'; } if (v === 'stop') stopped = true; } }
       clearTimeout(timer); if (killer) clearTimeout(killer);
       unhook();
       const reply = existsSync(last) ? readFileSync(last, 'utf8').trim() : '';
