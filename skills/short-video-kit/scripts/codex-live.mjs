@@ -32,7 +32,7 @@
 //
 // 結束碼:0 成功;1 產出 / 驗證不通過;2 用法 / 設定 / 不是 ChatGPT 登入 / 前一步沒做;3 Codex 失敗或沒產出("quota":true = 額度上限);
 //         4 逾時(已殺程序群組);5 ComfyUI 連不上(配音);7 Codex 違規(網路 / 寫出工作目錄 / 白名單外工具),整批停止。
-import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, readdirSync, statSync, rmSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, readdirSync, statSync, rmSync, realpathSync, lstatSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { join, resolve, dirname, basename, extname, isAbsolute, relative, sep } from 'node:path';
@@ -114,7 +114,8 @@ const inside = (p, roots) => roots.some(r => p === r || p.startsWith(r + sep));
 // <job> 內工作目錄以外的檔案清單(偵測寫出工作目錄)
 function listOutside(p) {
   const out = []; const wsAbs = resolve(p.ws);
-  const walk = (d) => { let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { const f = join(d, e.name); if (f === wsAbs) continue; out.push(relative(p.job, f) + (e.isDirectory() ? '/' : '')); if (e.isDirectory()) walk(f); } };
+  // 名稱 + 大小 + 修改時間:新增、修改、刪除都看得出來
+  const walk = (d) => { let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { const f = join(d, e.name); if (f === wsAbs) continue; let st = null; try { st = lstatSync(f); } catch { /* */ } out.push(relative(p.job, f) + (e.isDirectory() ? '/' : `|${st?.size}|${st?.mtimeMs}`)); if (e.isDirectory()) walk(f); } };
   walk(p.job);
   return out.sort();
 }
@@ -135,7 +136,8 @@ export function targetFromInstructions(text) {
   return { min: 0, max: 60, source: '指令沒寫長度:預設 ≤ 60 秒' };
 }
 // 驗證的容許範圍:min − 3 秒到 max + 3 秒(「約 30～40 秒」);沒寫長度時嚴格 ≤ 60
-export const allowedRange = (tg) => /預設/.test(tg.source) ? { lo: 0, hi: 60.05 } : { lo: Math.max(0, tg.min - 3), hi: tg.max + 3 };
+// 「60 秒以內 / 不超過 45 秒」這類上限不加容許值
+export const allowedRange = (tg) => /預設/.test(tg.source) ? { lo: 0, hi: 60.05 } : tg.min === 0 ? { lo: 0, hi: tg.max + 0.05 } : { lo: Math.max(0, tg.min - 3), hi: tg.max + 3 };
 
 // ---------- 事件白名單 ----------
 const NET_RE = /\b(curl|wget|aria2c|ncat|netcat|telnet|ssh|scp|sftp|rsync|ftp|yt-dlp|youtube-dl|huggingface-cli|brew|apt-get|apt|gem\s+install|cargo\s+(?:install|add)|go\s+(?:get|install)|git\s+(?:clone|fetch|pull|push|ls-remote|submodule)|npm\s+(?:i|install|add|ci)|npx|pnpm|yarn|bun\s+(?:add|install|x)|pip3?\s+(?:install|download)|python3?\s+-m\s+(?:pip|http\.server|urllib)|uv\s+(?:pip|add|tool|run)|conda\s+install|nc)\b|\b(?:https?|ftp|wss?|rtmp|rtsp):\/\/|\burllib\b|\brequests\.(?:get|post|put|Session)|\bhttp\.client\b|\bsocket\.|\bfetch\(/i;
@@ -161,7 +163,7 @@ export function checkCommand(cmd, roots) {
   if (NET_RE.test(cs)) return `網路存取:${c}`;
   const TX = '[^\\s;&|<>]+\\.(?:md|txt|json|srt|csv)\\b', INTERP = '(?:(?:ba|z|da|k)?sh|python3?(?:\\.\\d+)?|node|perl|ruby|osascript|php|lua|tclsh)';
   if (new RegExp(`\\b${INTERP}\\b[^;&|\\n]*<\\s*${TX}|${TX}[^;\\n]*\\|\\s*(?:\\S*\\/)?${INTERP}\\b|\\b(?:eval|exec)\\b|\\b(?:ln|link)\\b|\\bsymlink\\b`, 'i').test(cs)) return `執行文字檔或建立連結:${c}`;
-  if (/\b(?:ba|z|da)?sh\s+[^\s;&|]+\.(?:md|txt|json|srt|csv)\b|\b(?:source|\.)\s+[^\s;&|]+\.(?:md|txt|srt|csv)\b|\bpython3?\s+[^\s;&|-][^\s;&|]*\.(?:md|txt|json|srt|csv)\b/i.test(cs)) return `執行文字檔:${c}`;
+  if (/\b(?:ba|z|da)?sh\s+[^\s;&|]+\.(?:md|txt|json|srt|csv)\b|(?:^|[\s;&|(])(?:source|\.)\s+[^\s;&|]+|\bpython3?\s+[^\s;&|-][^\s;&|]*\.(?:md|txt|json|srt|csv)\b/i.test(cs)) return `執行文字檔:${c}`;
   if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR)\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(cs)) return `工作目錄外的路徑:${c}`;
   for (const m of cs.matchAll(/(?:^|[\s'"=(:;&|<>,\[])(\/[^\s'";|&<>()\],]*)/g)) {
     const pth = m[1];
@@ -173,12 +175,27 @@ export function checkCommand(cmd, roots) {
   }
   return null;
 }
+// Codex 用檔案編輯工具寫的腳本(python3 tmp/x.py)內容也要檢查:每次執行指令前掃工作目錄裡的腳本與文字檔
+const SCRIPT_EXT = /\.(py|sh|bash|zsh|js|mjs|cjs|pl|rb|php|lua|txt|md|json)$/i;
+export function scanScripts(ws, roots) {
+  const walk = (d, depth) => { let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return null; }
+    for (const e of es) {
+      const f = join(d, e.name);
+      if (e.isDirectory()) { if (depth < 3) { const v = walk(f, depth + 1); if (v) return v; } continue; }
+      if (!SCRIPT_EXT.test(e.name) || /^(INSTRUCTIONS\.md)$/.test(e.name)) continue;
+      let txt; try { const st = statSync(f); if (st.size > 512 * 1024) continue; txt = readFileSync(f, 'utf8'); } catch { continue; }
+      const v = /\.(txt|md|json)$/i.test(e.name) ? (NET_RE.test(txt.replace(/https?:\/\/\S+/g, '')) && /\b(import|require|curl|wget|urllib|socket)\b/.test(txt) ? `網路存取(檔案內容)` : null) : checkCommand(txt, roots);
+      if (v) return `${relative(ws, f)}:${v.split(':')[0]}`;
+    }
+    return null; };
+  return walk(ws, 0);
+}
 const OK_ITEMS = new Set(['agent_message', 'reasoning', 'todo_list', 'error']);
 export function checkEvent(e, ws) {
   const it = e?.item; if (!it || !it.type) return null;
   const roots = wsRoots(ws), t = it.type;
   if (OK_ITEMS.has(t)) return null;
-  if (t === 'command_execution') { const v = checkCommand(it.command, roots); return v ? { type: t, detail: v } : null; }
+  if (t === 'command_execution') { const v = checkCommand(it.command, roots) ?? scanScripts(ws, roots); return v ? { type: t, detail: v } : null; }
   const pathOk = (x) => { if (!x) return true; let a = isAbsolute(x) ? resolve(x) : resolve(ws, x); try { a = realpathSync(a); } catch { try { a = join(realpathSync(dirname(a)), basename(a)); } catch { /* 不存在 */ } } return inside(a, roots); };
   if (t === 'file_change') { const bad = (it.changes ?? []).map(c => c.path).filter(x => !pathOk(x)); return bad.length ? { type: t, detail: `寫出工作目錄:${bad.join(', ')}` } : null; }
   if (/^(view_image|image_view)/.test(t)) return pathOk(it.path) ? null : { type: t, detail: `看工作目錄外的圖:${it.path}` };
@@ -321,8 +338,11 @@ async function stage(kind, f) {
     onEvent: (e) => { if (violation) return 'stop'; const v = checkEvent(e, p.ws); if (v) { violation = v; return 'stop'; } return null; } });
   if (r.spawnError) { finish('跑不了 codex'); die(`跑不了 codex:${r.spawnError.message}`, 3); }
   const ev = codexLib.parseEvents(r.out);
-  const after = listOutside(p).filter(x => !before.includes(x) && x !== 'work/live.json');
-  if (!violation && after.length) violation = { type: 'filesystem', detail: `工作目錄外多了:${after.slice(0, 10).join(', ')}` };
+  const afterAll = listOutside(p);
+  const diff = [...afterAll.filter(x => !before.includes(x)), ...before.filter(x => !afterAll.includes(x))].map(x => x.split('|')[0]);
+  if (!violation && diff.length) violation = { type: 'filesystem', detail: `工作目錄外有變動:${[...new Set(diff)].slice(0, 10).join(', ')}` };
+  // 錄影複本與指令要和 prepare 時一樣(兩段都檢查)
+  if (!violation) { const bad = inputsChanged(p, st); if (bad.length) violation = { type: 'filesystem', detail: `改了輸入檔:${bad.join(', ')}` }; }
   const usage = ev.usage; base.usage = usage;
   if (violation) {
     finish('違規', usage);
@@ -351,6 +371,14 @@ async function stage(kind, f) {
   const out = finalize(p, st, fin, cap);
   st.edit = { ok: true, at: new Date().toISOString() }; saveState(p, st);
   return { ok: true, ...base, deliver: out, reply: codexLib.redactSecrets(r.reply).slice(0, 300) };
+}
+function inputsChanged(p, st) {
+  const bad = [];
+  const rec = join(p.ws, `recording${st.recording.ext}`);
+  if (!existsSync(rec) || sha(rec) !== st.recording.sha256) bad.push(basename(rec));
+  const ins = join(p.ws, 'INSTRUCTIONS.md');
+  if (!existsSync(ins) || !readFileSync(ins, 'utf8').includes(st.instructions.text)) bad.push('INSTRUCTIONS.md');
+  return bad;
 }
 // 第二段不能動的檔:錄影複本、指令、第一段產出、配音、配樂音效
 function guardFiles(ws) {

@@ -186,12 +186,14 @@ try {
   writeFileSync(join(acct('cat'), 'inbox.txt'), `https://www.threads.com/@x/post/HOLD1\n作者:@x\n有人在賣私服,說可以免費抽。\n`);
   r = run('sources.mjs', ['fetch', 'cat', DATE2]);
   t('新的 inbox 來源出現', r.json?.new === 1, r.out);
-  r = run('sources.mjs', ['commit', 'cat', DATE2, '--hold', 'inbox:https://www.threads.com/@x/post/HOLD1']);
+  const holdKey = r.json && JSON.parse(readFileSync(join(acct('cat'), 'drafts', DATE2, 'sources.json'), 'utf8')).items.find((i) => i.permalink.endsWith('HOLD1'))?.key;
+  t('inbox 來源 key 是連結雜湊(可當指令參數)', /^inbox:[0-9a-f]{16}$/.test(holdKey || ''), holdKey);
+  r = run('sources.mjs', ['commit', 'cat', DATE2, '--hold', holdKey]);
   t('commit --hold 暫緩爭議來源', r.code === 0 && r.json.held.length === 1 && existsSync(join(acct('cat'), 'state', 'held.json')), r.out + r.err);
   rmSync(join(acct('cat'), 'drafts', DATE2, 'sources.json'));
   r = run('sources.mjs', ['fetch', 'cat', DATE2]);
   t('暫緩的來源不會自動再出現', r.json?.new === 0 && r.json.held.length === 1, r.out);
-  r = run('sources.mjs', ['fetch', 'cat', DATE2, '--release', 'inbox:https://www.threads.com/@x/post/HOLD1']);
+  r = run('sources.mjs', ['fetch', 'cat', DATE2, '--release', holdKey]);
   t('--release 放回暫緩的來源', r.json?.new === 1 && r.json.released.length === 1 && r.json.held.length === 0, r.out + r.err);
   writeFileSync(join(acct('cat'), 'inbox.txt'), '');
   r = run('profile.mjs', ['check', 'cat']);
@@ -302,7 +304,7 @@ try {
   ok('平行的另一個 agent 鎖定 dog', 'a2', 'Bash', { command: `node ${S('profile.mjs')} check dog` });
   no('同一個 agent 換帳號', 'a1', 'Bash', { command: `node ${S('profile.mjs')} check dog` });
   ok('sources fetch cat', 'a1', 'Bash', { command: `node ${S('sources.mjs')} fetch cat ${DATE}` });
-  ok('sources commit --hold', 'a1', 'Bash', { command: `node ${S('sources.mjs')} commit cat ${DATE} --hold 'inbox:https://www.threads.com/@x/post/HOLD1'` });
+  ok('sources commit --hold', 'a1', 'Bash', { command: `node ${S('sources.mjs')} commit cat ${DATE} --hold inbox:0123456789abcdef` });
   no('sources commit 別的帳號', 'a1', 'Bash', { command: `node ${S('sources.mjs')} commit dog ${DATE}` });
   ok('card 含標點的標題(單引號)', 'a1', 'Bash', { command: `node ${S('card.mjs')} ${draft('cat', 1)} --title '新角色!(限時)' --bg '#ffffff' --fg '#000000'` });
   ok('publish run 自己的帳號', 'a1', 'Bash', { command: `node ${S('publish.mjs')} run ${DATE} --account cat` });
@@ -330,6 +332,8 @@ try {
   { const rr = spawnSync(process.execPath, [S('guard.mjs'), '--test', JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } })], { env, encoding: 'utf8' });
     t('擋下:沒有 agent_id(不退回 session_id)', rr.status === 2, rr.stdout + rr.stderr); }
   no('ps eww(會印出環境變數)', 'a1', 'Bash', { command: 'ps eww' });
+  { const G2 = join(process.env.HOME, '.claude', 'skills', 'game-art-kit', 'scripts', 'sprite.mjs');
+    if (existsSync(G2)) no('sprite.mjs 用相對路徑碰其他帳號', 'a1', 'Bash', { command: `node ${G2} check ${join(ws, 'accounts', 'cat', 'drafts', DATE, '2', 'media', '1.jpg')} ../../dog/drafts/${DATE}/1/media/1.jpg` }); }
   no('review.mjs(主 agent 才能跑)', 'a1', 'Bash', { command: `node ${S('review.mjs')} ${DATE}` });
   no('讀 ~/.config 的其他工具設定', 'a1', 'Read', { file_path: join(process.env.HOME, '.config', 'game-art-kit', 'config') });
   no('讀 ~/.aws', 'a1', 'Read', { file_path: join(process.env.HOME, '.aws', 'credentials') });

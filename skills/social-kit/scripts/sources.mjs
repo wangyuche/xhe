@@ -48,7 +48,8 @@ export function parseInbox(text) {
     if (!text) { bad.push({ source: link.slice(0, 80), reason: '連結底下沒有貼原文或重點(不會去開連結)' }); continue; }
     const host = u.hostname.replace(/^www\./, '');
     const plat = /facebook\.com|fb\.com/.test(host) ? 'fb' : /instagram\.com/.test(host) ? 'ig' : /threads\.(net|com)/.test(host) ? 'threads' : 'web';
-    items.push({ key: `inbox:${link}`, platform: plat, id: link, author, text, permalink: link, timestamp: null, game: null });
+    // key 用連結的雜湊(FB 連結常有 ? = & ,,不適合當指令參數)
+    items.push({ key: `inbox:${sha256(link).slice(0, 16)}`, platform: plat, id: link, author, text, permalink: link, timestamp: null, game: null });
   }
   return { items, bad };
 }

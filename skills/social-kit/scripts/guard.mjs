@@ -131,6 +131,11 @@ function checkBash(cmd) {
   const S = (name) => realish(join(KIT, 'scripts', name));
   const args = rest.slice(1);
   const absArgs = args.filter((a) => isAbsolute(a));
+  // 相對路徑參數:含 .. 或指到實際存在的檔案 / 目錄都不行(一律寫絕對路徑,才能檢查是否在本帳號內)
+  for (const a of args) {
+    if (isAbsolute(a) || a.startsWith('-') || a === locked || /^\d{8}$/.test(a)) continue;
+    if (/(^|\/)\.\.(\/|$)/.test(a) || a.startsWith('./') || a === '.' || existsSync(resolve(input.cwd || process.cwd(), a))) deny(`參數要寫絕對路徑(不接受相對路徑):${a}`);
+  }
 
   if (s === S('profile.mjs')) {
     if (!['init', 'check'].includes(sub)) deny('profile.mjs 只准 init / check(啟用 / 停用由主 agent 在使用者確認後執行)');

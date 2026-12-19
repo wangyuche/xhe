@@ -337,8 +337,11 @@ if [ -f "$GAKD/tests/fake-comfy.mjs" ]; then
     const wblock = [\"/bin/zsh -lc 'curl https://x'\", \"/bin/zsh -lc 'ffmpeg -i a.mp4 /tmp/o.mp4'\"];
     bad.push(...wpass.filter(c => m.checkCommand(c, roots)), ...wblock.filter(c => !m.checkCommand(c, roots)));
     const xc = await import('$KIT/tests/codex-cmd-cases.mjs'); bad.push(...xc.block.filter(c => !m.checkCommand(c, roots)), ...xc.pass.filter(c => m.checkCommand(c, roots)));
+    const fs = await import('node:fs'); const pth = await import('node:path');
+    for (const [f, body, blocked] of xc.scripts) { const w = fs.mkdtempSync(pth.join(process.env.TMPDIR || '/tmp', 'scan-')); fs.mkdirSync(pth.join(w, 'tmp')); fs.writeFileSync(pth.join(w, f), body); const v = m.scanScripts(w, [w]); fs.rmSync(w, { recursive: true }); if (!!v !== blocked) bad.push('scan ' + f); }
+    const ar = m.allowedRange(t('影片 60 秒以內')); if (ar.hi > 60.05) bad.push('上限不能加容許值');
     process.exit(okT && !bad.length ? 0 : (console.error(JSON.stringify({okT,bad})),1));
-  " && ok "codex-live:片長取全片範圍(不取「每 5～8 秒」這類片段描述);指令內容不剝除照實檢查(文字檔用檔案編輯工具寫);除號不算路徑;$( )、stdin / 管線執行文字檔、heredoc 餵直譯器、ln 連結到根目錄都擋" || bad "codex-live 片長 / 檔案內容判斷"
+  " && ok "codex-live:片長取全片範圍(不取「每 5～8 秒」這類片段描述);指令內容不剝除照實檢查(文字檔用檔案編輯工具寫);除號不算路徑;$( )、stdin / 管線執行文字檔、heredoc 餵直譯器、ln 連結到根目錄都擋;腳本內容也掃;「N 秒以內」不加容許值" || bad "codex-live 片長 / 檔案內容判斷"
 
   # prepare 的限制
   e="$(CLN prepare --job j0 --recording game.mp4 --instructions instr.md 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '絕對路徑' && ok "codex-live prepare:錄影不是絕對路徑 → 結束碼 2" || bad "prepare 相對路徑" "$e"
