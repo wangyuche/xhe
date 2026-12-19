@@ -128,7 +128,7 @@ export function targetFromInstructions(text) {
   // 其次排除前面是「每 / 開場 / 前 / 結尾 / 停留 / hook」這類片段描述的,最後才退回第一個
   const RANGE = /(\d+(?:\.\d+)?)\s*(?:秒)?\s*[～~〜\-–—至到]\s*(\d+(?:\.\d+)?)\s*秒/g;
   const ranges = [...t.matchAll(RANGE)].map((x) => ({ a: Number(x[1]), b: Number(x[2]), src: x[0], before: t.slice(Math.max(0, x.index - 12), x.index).split(/[,，。;；、!！?？\n]/).pop() })).filter((x) => x.a > 0 && x.b >= x.a);
-  const WHOLE = /(全片|片長|影片長度|影片長|總長|總長度|整支|整部|成片|影片)/, PART = /(每|開場|前|頭|結尾|最後|停留|hook|Hook|笑點|段|句|畫面)/;
+  const WHOLE = /(全片|片長|影片長度|影片長|總長|總長度|整支|整部|成片|影片)/, PART = /(每|開場|前|頭|結尾|最後|停留|hook|Hook|笑點|(?:這|那|某|片|一|分)段|句|畫面)/;
   // 範圍全是片段描述時不退回第一個(「每段 2-3 秒,60 秒以內」要取 60 秒以內)
   const pick = ranges.find((x) => WHOLE.test(x.before) && !PART.test(x.before)) ?? ranges.find((x) => !PART.test(x.before.slice(-6)));
   if (pick) return { min: pick.a, max: pick.b, source: pick.src };
@@ -632,7 +632,9 @@ function narrate(f) {
 function audio(f) {
   const p = paths(f.job), st = loadState(p);
   if (!st.narrate) die('還沒配音(narrate):配樂長度依旁白長度', 2);
+  // 舊的配樂紀錄跟檔案一起清掉:這次中途失敗時 edit 會要求重跑 audio,不會拿到不存在的檔
   const dir = join(p.ws, 'audio'); rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+  if (st.audio || st.audioHashes) { delete st.audio; delete st.audioHashes; saveState(p, st); }
   const save = (a) => { writeFileSync(join(dir, 'audio.json'), JSON.stringify(a, null, 1)); st.audio = a; st.audioHashes = Object.fromEntries(readdirSync(dir).map(n => [`audio/${n}`, sha(join(dir, n))])); saveState(p, st); return { ok: true, ...a }; };
   if (f['no-comfy']) return save({ comfy: false, reason: '派工指定不用 ComfyUI', bgm: null, sfx: [] });
   if (!f.spec) die('缺 --spec <audio-spec.json>(或 --no-comfy)', 2);

@@ -352,6 +352,7 @@ try {
   no('cat ~/Library 底下的檔', 'a1', 'Bash', { command: `cat ${join(process.env.HOME, 'Library', 'Preferences', 'x.plist')}` });
   ok('讀 kit 的 SKILL.md', 'a1', 'Read', { file_path: join(KIT, 'SKILL.md') });
   ok('date +%a', 'a1', 'Bash', { command: 'date +%a' });
+  ok('card.mjs 不重複的參數 + 多個 --set 不算重複', 'a1', 'Bash', { command: `node ${S('card.mjs')} ${join(ws, 'accounts', 'cat', 'drafts', DATE, '1')} --title a --bg '#000000' --fg '#ffffff'` });
   no('重複的 --out', 'a1', 'Bash', { command: `node ${S('card.mjs')} ${join(ws, 'accounts', 'cat', 'drafts', DATE, '1')} --out ${join(ws, 'accounts', 'cat', 'drafts', DATE, '1')} --out foo` });
   no('--out 不是絕對路徑', 'a1', 'Bash', { command: `node ${S('card.mjs')} ${join(ws, 'accounts', 'cat', 'drafts', DATE, '1')} --out foo` });
   no('file -f 黏路徑讀設定', 'a1', 'Bash', { command: `file -f${join(process.env.HOME, '.config', 'social-kit', 'config')}` });

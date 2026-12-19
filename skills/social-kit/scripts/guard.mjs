@@ -156,7 +156,7 @@ function checkBash(cmd) {
   const PATH_FLAGS = new Set(['--out', '--record', '--frames-dir', '--dir', '--file', '--input', '--image', '--ref', '--workflow', '--deliver']);
   for (const [k, a] of args.entries()) {
     if (!/^--?[\w-]+$/.test(a)) continue;
-    if (seenFlags.has(a)) deny(`參數 ${a} 重複`);
+    if (seenFlags.has(a) && a !== '--set') deny(`參數 ${a} 重複`); // --set 本來就可以帶多個
     seenFlags.add(a);
     if (PATH_FLAGS.has(a) && !isAbsolute(args[k + 1] || '')) deny(`${a} 要寫絕對路徑`);
   }
