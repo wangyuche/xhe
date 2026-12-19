@@ -441,6 +441,8 @@ async function stage(kind, f) {
     onAbort: () => { finish('被中止'); st.stopped = `${kind} 被中止`; saveState(p, st); },
     onEvent: (e) => { if (violation) return 'stop'; const v = checkEvent(e, p.ws); if (v) { violation = v; return 'stop'; } return null; } });
   if (r.spawnError) { finish('跑不了 codex'); die(`跑不了 codex:${r.spawnError.message}`, 3); }
+  // 檢查程式自己出錯時 codex.mjs 會停掉 Codex(r.stopped),這裡也要當違規,不能收下中途的產出
+  if (r.stopped && !violation) violation = { type: 'checker', detail: '事件檢查出錯,已中止 Codex' };
   const ev = codexLib.parseEvents(r.out);
   const afterAll = listOutside(p);
   const diff = [...afterAll.filter(x => !before.includes(x)), ...before.filter(x => !afterAll.includes(x))].map(x => x.split('|')[0]);
@@ -485,7 +487,8 @@ function inputsChanged(p, st) {
 }
 // 第二段不能動的檔:錄影複本、指令、第一段產出、配音、配樂音效
 function guardFiles(ws, expected) {
-  const list = ['INSTRUCTIONS.md', 'narration.txt', 'edit-plan.json', 'narration.wav', 'narration.json', ...readdirSync(ws).filter(n => n.startsWith('recording.')),
+  // 只列有記下雜湊的檔(recording.json 這類 Codex 自己產生的檔不算輸入)
+  const list = ['INSTRUCTIONS.md', 'narration.txt', 'edit-plan.json', 'narration.wav', 'narration.json', ...Object.keys(expected).filter(n => /^recording\./.test(n)),
     ...(existsSync(join(ws, 'audio')) ? readdirSync(join(ws, 'audio')).map(n => `audio/${n}`) : [])];
   // 基準用各階段當時記下的雜湊(analyze / narrate / audio),不用 edit 開始時磁碟上的內容(上次逾時的 edit 可能已改過)
   const h = Object.fromEntries(list.map(n => [n, expected[n] ?? null]));
