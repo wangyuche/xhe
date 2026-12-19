@@ -141,8 +141,16 @@ export function targetFromInstructions(text) {
 export const allowedRange = (tg) => /預設/.test(tg.source) ? { lo: 0, hi: 60.05 } : tg.min === 0 ? { lo: 0, hi: tg.max + 0.05 } : { lo: Math.max(0, tg.min - 3), hi: tg.max + 3 };
 
 // ---------- 事件白名單 ----------
-const NET_RE = /\b(curl|wget|aria2c|ncat|netcat|telnet|ssh|scp|sftp|rsync|ftp|yt-dlp|youtube-dl|huggingface-cli|brew|apt-get|apt|gem\s+install|cargo\s+(?:install|add)|go\s+(?:get|install)|git\s+(?:clone|fetch|pull|push|ls-remote|submodule)|npm\s+(?:i|install|add|ci)|npx|pnpm|yarn|bun\s+(?:add|install|x)|pip3?\s+(?:install|download)|python3?\s+-m\s+(?:pip|http\.server|urllib)|uv\s+(?:pip|add|tool|run)|conda\s+install|nc)\b|\b(?:https?|ftp|wss?|rtmp|rtsp):\/\/|\burllib\b|\brequests\.(?:get|post|put|Session)|\bhttp\.client\b|\bsocket\.|\bfetch\(/i;
+// 網路指令(只在指令位置比對:行首、; && || | $( ` 之後;變數名稱 nc、ln 不算)
+const NET_CMD = /^(?:curl|wget|aria2c|ncat|netcat|nc|telnet|ssh|scp|sftp|rsync|ftp|yt-dlp|youtube-dl|huggingface-cli|brew|apt-get|apt|npx|pnpm|yarn|open|osascript)$/i;
+const NET_SUB = /^(?:gem\s+install|cargo\s+(?:install|add)|go\s+(?:get|install)|git\s+(?:clone|fetch|pull|push|ls-remote|submodule)|npm\s+(?:i|install|add|ci)|bun\s+(?:add|install|x)|pip3?\s+(?:install|download)|python3?(?:\.\d+)?\s+-m\s+(?:pip|http\.server|urllib)|uv\s+(?:pip|add|tool|run)|conda\s+install)\b/i;
+// 任何位置都算的網路函式庫 / 網址
 const NET_LIB = /\b(?:https?|ftp|wss?|rtmp|rtsp):\/\/|\burllib\b|\brequests\.(?:get|post|put|head|Session)|\bhttp\.client\b|\bsocket\.|\bfetch\(|\b(?:node:)?(?:https?|net|dgram|tls)['"]\)|\baiohttp\b|\bhttpx\b|\bftplib\b|\bsmtplib\b/i;
+const LINK_CMD = /^(?:ln|link|symlink|eval|exec|source|\.)$/;
+const ESCAPE_CMD = /^(?:dirname|realpath|readlink|pushd|popd)$/;
+const SHELL_RE = /^(?:\S*\/)?(?:ba|z|da|k)?sh$/;
+const INTERP_RE = /^(?:\S*\/)?(?:(?:ba|z|da|k)?sh|python3?(?:\.\d+)?|node|perl|ruby|php|lua|tclsh)$/;
+const TEXT_FILE = /\.(?:md|txt|json|srt|csv)$/i;
 const SYS_PREFIX = ['/bin/', '/usr/bin/', '/usr/sbin/', '/sbin/', '/usr/local/bin/', '/usr/local/Cellar/', '/usr/local/opt/', '/opt/homebrew/bin/', '/opt/homebrew/opt/', '/opt/homebrew/Cellar/', '/usr/lib/', '/System/Library/Fonts/', '/Library/Fonts/', '/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin'];
 // Codex 回報的指令常包成 `/bin/zsh -lc '…'`:拆開並照 shell 規則去掉引號,才能正確辨認 heredoc 與檔案內容
 export function unwrapShell(c) {
@@ -158,19 +166,72 @@ export function unwrapShell(c) {
   }
   return out;
 }
+// 拆出 heredoc 內容:{ shell: 去掉內容的指令, bodies: [{ owner: 開頭那行, quoted, text }] }
+export function splitHeredocs(c) {
+  const lines = c.split('\n'), shell = [], bodies = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]; shell.push(line);
+    for (const t of line.matchAll(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1/g)) {
+      const body = []; i++;
+      while (i < lines.length && lines[i].replace(/^\t+/, '') !== t[2]) { body.push(lines[i]); i++; }
+      bodies.push({ owner: line, quoted: !!t[1], text: body.join('\n') });
+    }
+  }
+  return { shell: shell.join('\n'), bodies };
+}
+const words = (seg) => (seg.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^["']|["']$/g, ''));
+// 程式碼內容(Python / JS 等,heredoc 給直譯器或非 shell 腳本):只看網路函式庫、外部指令 / 連結、路徑
+export function checkCode(txt, roots) {
+  if (NET_LIB.test(txt)) return '網路存取';
+  if (/\b(?:os\.symlink|os\.link|symlink_to|symlinkSync|linkSync|os\.system|os\.popen|subprocess\.\w+\([^)]*\b(?:curl|wget|ssh|nc|ln|open)\b|child_process)/.test(txt)) return '外部指令或建立連結';
+  if (/\bexpanduser\b|\bPath\.home\b|\bos\.environ\b|\bgetenv\(|\bprocess\.env\b|\bhomedir\(/.test(txt)) return '工作目錄外的路徑(家目錄 / 環境變數)';
+  return checkPaths(txt, '', roots);
+}
+// shell 指令(不含 heredoc 內容):逐段看指令位置的第一個字
+function checkShell(sh, c, roots) {
+  if (NET_LIB.test(sh)) return `網路存取:${c}`;
+  const parts = sh.split(/(\n|;|&&|\|\||\||\$\(|`|\(|\)|\{|\})/);
+  let prevSep = '';
+  for (let k = 0; k < parts.length; k += 2) {
+    let seg = parts[k].trim(); const sep = prevSep; prevSep = parts[k + 1] || '';
+    seg = seg.replace(/^(?:(?:\w+=\S*|then|do|else|elif|if|while|until|!|time|command|builtin|nohup|xargs(?:\s+-\S+)*)\s+)+/, '');
+    if (!seg) continue;
+    const w = words(seg);
+    const base = (w[0] || '').split('/').pop();
+    if (NET_CMD.test(base) || NET_SUB.test(seg)) return `網路存取:${c}`;
+    if (LINK_CMD.test(base)) return `執行文字檔或建立連結:${c}`;
+    if (ESCAPE_CMD.test(base) || (base === 'cd' && w[1] === '-')) return `工作目錄外的路徑:${c}`;
+    // 用 echo / printf 等寫 shell 腳本(內容無法逐行檢查):heredoc 以外一律不行
+    if (!/<</.test(seg) && /(?:>|\btee\s+(?:-a\s+)?)\s*\S+\.(?:sh|bash|zsh|command)\b/.test(seg)) return `用 shell 寫 shell 腳本:${c}`;
+    if (base === 'find') { const ex = w.findIndex((x) => /^-(?:exec|execdir|ok|okdir)$/.test(x)); if (ex >= 0) { const b = (w[ex + 1] || '').split('/').pop(); if (NET_CMD.test(b) || LINK_CMD.test(b) || ESCAPE_CMD.test(b) || INTERP_RE.test(b)) return `執行文字檔或建立連結:${c}`; } }
+    if (INTERP_RE.test(w[0] || '')) {
+      const args = w.slice(1);
+      const hasCode = args.some((a) => /^-(?:c|m|e|-eval)$/.test(a) || /^-\w*c$/.test(a));
+      const script = args.find((a) => !a.startsWith('-') && !/^[<>]/.test(a));
+      if (script && TEXT_FILE.test(script)) return `執行文字檔:${c}`;
+      // 從 stdin 讀程式:被管線餵(| python3)或重新導向文字檔(< x.txt);heredoc 另外檢查
+      const fromFile = /<\s*[^<\s]+/.test(seg) && !/<</.test(seg);
+      if (!hasCode && (!script || script === '-') && (sep === '|' || fromFile)) return `執行文字檔:${c}`;
+    }
+  }
+  return checkPaths(sh, c, roots);
+}
 export function checkCommand(cmd, roots) {
   const raw = Array.isArray(cmd) ? cmd.join(' ') : String(cmd ?? '');
   const c = unwrapShell(raw);
-  const cs = c; // 不剝任何內容:文字檔請 Codex 用檔案編輯工具寫(file_change 只檢查路徑)
-  if (NET_RE.test(cs)) return `網路存取:${c}`;
-  const TX = '[^\\s;&|<>]+\\.(?:md|txt|json|srt|csv)\\b', INTERP = '(?:(?:ba|z|da|k)?sh|python3?(?:\\.\\d+)?|node|perl|ruby|osascript|php|lua|tclsh)';
-  if (new RegExp(`\\b${INTERP}\\b[^;&|\\n]*<\\s*${TX}|${TX}[^;\\n]*\\|\\s*(?:\\S*\\/)?${INTERP}\\b|\\b(?:eval|exec)\\b|\\b(?:ln|link)\\b|\\bsymlink\\b`, 'i').test(cs)) return `執行文字檔或建立連結:${c}`;
-  if (/\b(?:ba|z|da)?sh\s+[^\s;&|]+\.(?:md|txt|json|srt|csv)\b|(?:^|[\s;&|(])(?:source|\.)\s+[^\s;&|]+|\bpython3?\s+[^\s;&|-][^\s;&|]*\.(?:md|txt|json|srt|csv)\b/i.test(cs)) return `執行文字檔:${c}`;
-  return checkPaths(cs, c, roots);
+  const { shell, bodies } = splitHeredocs(c);
+  const v = checkShell(shell, c, roots); if (v) return v;
+  for (const b of bodies) {
+    // heredoc 交給 shell 執行:內容逐行當指令;交給直譯器或寫成檔:當程式碼 / 資料;未加引號的 tag 會展開 $( ) 與 `
+    const toShell = /(?:>|\btee\s+(?:-a\s+)?)\s*\S+\.(?:sh|bash|zsh|command)\b/.test(b.owner) || /(?:^|[|;&]\s*)(?:\S*\/)?(?:ba|z|da|k)?sh\b(?![^|;&]*\.\w+\b)/.test(b.owner.replace(/^\s*(?:\S*\/)?(?:cat|tee)\b[^|]*$/, ''));
+    if (toShell || (!b.quoted && /\$\(|`/.test(b.text))) { const r = checkShell(b.text, c, roots); if (r) return r; }
+    const r = checkCode(b.text, roots); if (r) return `${r}:${c}`;
+  }
+  return null;
 }
 // 工作目錄外的路徑(~、$HOME、..、絕對路徑);指令與腳本內容共用
 function checkPaths(cs, c, roots) {
-  if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR|PWD|OLDPWD|USER|LOGNAME)\b|\b(?:dirname|realpath|readlink|pushd|popd)\b|\bcd\s+-(?:\s|$|;|&)|\bpwd\s+-P\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(cs)) return `工作目錄外的路徑:${c}`;
+  if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR|PWD|OLDPWD|USER|LOGNAME)\b|\bpwd\s+-P\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(cs)) return `工作目錄外的路徑:${c}`;
   for (const m of cs.matchAll(/(?:^|[\s'"=(:;&|<>,\[])(\/[^\s'";|&<>()\],]*)/g)) {
     const pth = m[1];
     if (/^\/[\d.]+$/.test(pth)) continue; // 除法(1080 /2、iw/16),不是路徑
@@ -194,7 +255,7 @@ export function scanScripts(ws, roots) {
       // shell 腳本逐行當指令檢查;其他語言只看網路函式庫、外部指令、連結與路徑(變數名稱像 nc、ln 不算)
       const v = /\.(txt|md|json)$/i.test(e.name) ? (NET_LIB.test(txt.replace(/https?:\/\/\S+/g, '')) ? '網路存取(檔案內容)' : null)
         : /\.(sh|bash|zsh)$/i.test(e.name) ? txt.split('\n').map((l) => checkCommand(l, roots)).find(Boolean) ?? null
-        : NET_LIB.test(txt) ? '網路存取' : /\b(?:os\.symlink|os\.link|Path\([^)]*\)\.symlink_to|symlinkSync|os\.system|subprocess\.[\w]+\([^)]*\b(?:curl|wget|ssh|nc|ln)\b)/.test(txt) ? '外部指令或建立連結' : checkPaths(txt, '', roots);
+        : checkCode(txt, roots);
       if (v) return `${relative(ws, f)}:${v.split(':')[0]}`;
     }
     return null; };

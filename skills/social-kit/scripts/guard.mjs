@@ -125,7 +125,10 @@ function checkBash(cmd) {
   const [prog, ...rest] = t;
   const RO = ['ls', 'cat', 'head', 'tail', 'wc', 'shasum', 'file', 'date', 'pwd'];
   if (RO.includes(prog)) {
-    for (const a of rest) {
+    // date 的參數只准 +格式 / 選項(不碰檔案);head / tail 的 -n 數值不是路徑
+    if (prog === 'date') { if (rest.some((a) => !/^[+-]/.test(a))) deny('date 只准 +格式 與選項'); if (rest.some((a) => /^-[a-zA-Z]*[rf]/.test(a))) deny('date 不能讀檔(-r / -f)'); return allow('date'); }
+    for (const [k, a] of rest.entries()) {
+      if (['head', 'tail'].includes(prog) && /^\d+$/.test(a) && /^-[nc]$/.test(rest[k - 1] || '')) continue;
       if (a.startsWith('-')) { if (prog === 'ls' && /R/.test(a)) deny('ls 不能遞迴'); continue; }
       const why = readBlocked(a, { tree: prog === 'ls' }); if (why) deny(`${prog} ${a}:${why}`);
     }
@@ -236,6 +239,8 @@ switch (tool) {
   case 'Grep': case 'Glob': {
     if (!ti.path) deny(`${tool} 要指定 path(本帳號目錄或 kit 目錄)`);
     const why = readBlocked(String(ti.path), { tree: true }); if (why) deny(`${tool} ${ti.path}:${why}`);
+    // pattern / glob 不能用 .. 或絕對路徑跳出 path
+    for (const g of [ti.pattern, ti.glob].filter((x) => tool === 'Glob' ? x != null : x === ti.glob && x != null)) if (/(^|[\/{,])\.\.([\/},]|$)|^[\/~]|[{,][\/~]/.test(String(g))) deny(`${tool} 的 pattern 不能用 .. 或絕對路徑:${g}`);
     allow(tool); break;
   }
   default: allow(tool);

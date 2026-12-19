@@ -344,6 +344,11 @@ try {
   no('讀 ~/.git-credentials(白名單外)', 'a1', 'Read', { file_path: join(process.env.HOME, '.git-credentials') });
   no('cat ~/Library 底下的檔', 'a1', 'Bash', { command: `cat ${join(process.env.HOME, 'Library', 'Preferences', 'x.plist')}` });
   ok('讀 kit 的 SKILL.md', 'a1', 'Read', { file_path: join(KIT, 'SKILL.md') });
+  ok('date +%a', 'a1', 'Bash', { command: 'date +%a' });
+  ok('head -n 5 kit 檔', 'a1', 'Bash', { command: `head -n 5 ${join(KIT, 'SKILL.md')}` });
+  no('date -r 讀檔', 'a1', 'Bash', { command: 'date -r /etc/hosts' });
+  no('Glob pattern 用 .. 跳到其他帳號', 'a1', 'Glob', { path: join(ws, 'accounts', 'cat'), pattern: '../dog/drafts/**/post.json' });
+  ok('Glob 自己帳號的 pattern', 'a1', 'Glob', { path: join(ws, 'accounts', 'cat'), pattern: 'drafts/**/post.json' });
   { const G3 = (ti, sid) => spawnSync(process.execPath, [S('guard.mjs'), '--test', JSON.stringify({ agent_id: 'a1', session_id: sid, tool_name: 'Read', tool_input: ti, cwd: root })], { env, encoding: 'utf8' });
     const sid = 'sess-12345678';
     t('讀這個 session 存的長工具輸出 → 允許', G3({ file_path: join(process.env.HOME, '.claude', 'projects', 'p', sid, 'tool-results', 'x.txt') }, sid).status === 0);

