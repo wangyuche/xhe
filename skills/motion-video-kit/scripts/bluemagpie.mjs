@@ -10,7 +10,7 @@
 //   node bluemagpie.mjs tts --text-file <檔> --out <wav> [--seed 1] [--rate 1.0] [--sample-rate 48000] [--timeout 180]
 //     → stdout {ok, file, seconds, seed, sampleRate, bytes};不印位址。
 // 結束碼:0 成功;1 服務回錯誤 / 輸出不是 WAV;2 參數 / 沒設定位址;4 逾時;5 連不上。
-import { readFileSync, writeFileSync, renameSync, existsSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, existsSync, realpathSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -54,7 +54,8 @@ export async function synth({ text, out, seed = 1, rate = 1.0, sampleRate = 4800
   const buf = r.buf;
   if (!r.ok) { let msg = `HTTP ${r.status}`; try { msg = JSON.parse(buf.toString('utf8')).error ?? msg; } catch { /* */ } throw new BmError(`BlueMagpie 回錯誤:${String(msg).slice(0, 300)}`); }
   if (buf.length < 44 || buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WAVE') throw new BmError('BlueMagpie 回的不是 WAV');
-  const tmp = `${out}.part`; writeFileSync(tmp, buf); renameSync(tmp, out);
+  // 暫存檔先刪(是連結也只刪連結本身),再用 wx 獨占建立:不會跟著符號連結寫到別處
+  const tmp = `${out}.part`; rmSync(tmp, { force: true }); writeFileSync(tmp, buf, { flag: 'wx' }); renameSync(tmp, out);
   return { ok: true, file: resolve(out), seconds: Number(r.headers.get('x-seconds')) || null, seed: Number(r.headers.get('x-seed')) || seed, sampleRate, bytes: buf.length };
 }
 

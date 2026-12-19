@@ -83,6 +83,12 @@ main(() => {
     if (!Array.isArray(prev) || prev.length !== lines.length) fail(`先前的 tts.json 有 ${prev?.length} 句,storyboard 有 ${lines.length} 句:改了句數要整份重跑(不加 --only)`, 2);
   }
 
+  // --only 只重生部分句子:聲音設定要和上一輪完全相同,否則成品會混兩種聲音
+  const voiceKey = JSON.stringify({ engine, mode, design: mode === 'design' ? design : null, ref: mode === 'design' ? ref : null, designSeed: mode === 'design' ? dseed : null, seed, preset: preset ?? null, instruct: a.instruct ?? null, voice: sayVoice, profile: vp?.sha256 ?? null });
+  if (only) {
+    let old = null; try { old = JSON.parse(readFileSync(join(outDir, 'tts-voice.json'), 'utf8')); } catch { /* */ }
+    if (!old || old.voiceKey !== voiceKey) fail('--only 的聲音設定和上一輪不同(或上一輪沒記錄):換聲音要整份重跑(不加 --only)', 2);
+  }
   if (!hasCmd('ffmpeg')) fail('缺 ffmpeg(brew install ffmpeg)', 3);
   const comfy = join(GAK, 'scripts', 'comfy.mjs');
   if (engine === 'qwen3' && !existsSync(comfy)) fail(`找不到 game-art-kit(${comfy})`, 3);
@@ -139,7 +145,7 @@ main(() => {
   } finally { rmSync(tmp, { recursive: true, force: true }); }
   const meta = vp ? { design, ref, designSeed: dseed, seed, profile: { path: vp.path, sha256: vp.sha256 }, models: vp.profile.models, ...modelInfo }
     : mode === 'design' ? { design, ref, designSeed: dseed } : mode === 'preset' ? { preset, instruct: a.instruct ?? '' } : { voice: sayVoice };
-  writeFileSync(join(outDir, 'tts-voice.json'), JSON.stringify({ engine, mode, ...meta }, null, 1));
+  writeFileSync(join(outDir, 'tts-voice.json'), JSON.stringify({ engine, mode, ...meta, voiceKey }, null, 1));
   console.log(JSON.stringify(results));
   if (code) { console.error('有句子重生 2 次仍不合格(ok:false):改寫該句念法(say)後用 --only 重跑'); process.exit(code); }
 

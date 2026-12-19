@@ -32,7 +32,7 @@
 //
 // 結束碼:0 成功;1 產出 / 驗證不通過;2 用法 / 設定 / 不是 ChatGPT 登入 / 前一步沒做;3 Codex 失敗或沒產出("quota":true = 額度上限);
 //         4 逾時(已殺程序群組);5 ComfyUI 連不上(配音);7 Codex 違規(網路 / 寫出工作目錄 / 白名單外工具),整批停止。
-import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, readdirSync, statSync, rmSync, realpathSync, lstatSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, readdirSync, statSync, rmSync, realpathSync, lstatSync, openSync, readSync, closeSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { join, resolve, dirname, basename, extname, isAbsolute, relative, sep } from 'node:path';
@@ -290,6 +290,7 @@ function checkPaths(cs, c, roots) {
 }
 // Codex 用檔案編輯工具寫的腳本(python3 tmp/x.py)內容也要檢查:每次執行指令前掃工作目錄裡的腳本與文字檔
 const SCRIPT_EXT = /\.(py|sh|bash|zsh|js|mjs|cjs|pl|rb|php|lua|txt|md|json)$/i;
+const scanCache = new Map(); // 檔案 → 上次檢查時的「大小|修改時間」(有問題的會在下面刪掉重查)
 export function scanScripts(ws, roots) {
   const walk = (d, depth) => { let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return null; }
     for (const e of es) {
@@ -297,12 +298,20 @@ export function scanScripts(ws, roots) {
       if (e.isDirectory()) { if (depth < 12) { const v = walk(f, depth + 1); if (v) return v; } continue; }
       if (/^(INSTRUCTIONS\.md)$/.test(e.name)) continue;
       // 不分副檔名:5 MB 以下、不是二進位(前 8 KB 沒有 \\0)的檔都檢查
-      let txt; try { const st = statSync(f); if (st.size > 5 * 1024 * 1024) continue; const buf = readFileSync(f); if (buf.subarray(0, 8192).includes(0)) continue; txt = buf.toString('utf8'); } catch { continue; }
+      if (/\.(?:png|jpe?g|webp|gif|bmp|tiff?|mp4|mov|m4v|mkv|webm|wav|m4a|mp3|aac|flac|ogg|opus)$/i.test(e.name)) continue;
+      let txt; try {
+        const st = statSync(f); if (st.size > 5 * 1024 * 1024) continue;
+        // 沒變過(大小 + 修改時間相同)且上次沒問題的檔不重讀
+        const key = `${st.size}|${st.mtimeMs}`; if (scanCache.get(f) === key) continue;
+        const fd = openSync(f, 'r'); const head = Buffer.alloc(Math.min(8192, st.size)); try { readSync(fd, head, 0, head.length, 0); } finally { closeSync(fd); }
+        if (head.includes(0)) { scanCache.set(f, key); continue; }
+        txt = readFileSync(f, 'utf8'); scanCache.set(f, key);
+      } catch { continue; }
       // shell 腳本逐行當指令檢查;其他語言只看網路函式庫、外部指令、連結與路徑(變數名稱像 nc、ln 不算)
       const v = /\.(txt|md|json|srt|ass|vtt|csv|log)$/i.test(e.name) ? (NET_LIB.test(txt.replace(/https?:\/\/\S+/g, '')) ? '網路存取(檔案內容)' : null)
         : /\.(sh|bash|zsh)$/i.test(e.name) ? txt.split('\n').map((l) => checkCommand(l, roots)).find(Boolean) ?? null
         : checkCode(txt, roots);
-      if (v) return `${relative(ws, f)}:${v.split(':')[0]}`;
+      if (v) { scanCache.delete(f); return `${relative(ws, f)}:${v.split(':')[0]}`; }
     }
     return null; };
   return walk(ws, 0);
@@ -453,8 +462,9 @@ async function stage(kind, f) {
 
   // 這一段的輸出先刪掉,才不會把上一輪(逾時、失敗)留下的檔當成這次的成果
   for (const n of kind === 'analyze' ? ['narration.txt', 'edit-plan.json'] : ['final.mp4', 'caption.md']) rmSync(join(p.ws, n), { force: true });
-  const before = listOutside(p);
   const ledger = resolve(f.ledger ?? defaultLedger()), uid = randomUUID(), t0 = Date.now();
+  if (ledger === resolve(p.job) || ledger.startsWith(resolve(p.job) + sep)) die('--ledger 不能放在 <job> 裡(會被當成 Codex 寫出工作目錄)', 2);
+  const before = listOutside(p);
   appendJsonItem(ledger, { uid, kind: `live-${kind}`, run: f.run, job: basename(p.job), at: new Date().toISOString(), status: 'pending', usage: null, seconds: null });
   const finish = (status, usage) => { base.seconds = Math.round((Date.now() - t0) / 1000); try { updateJsonItems(ledger, (items) => { const e = items.find(x => x.uid === uid); if (!e) return 0; Object.assign(e, { status, usage: usage ?? null, seconds: Math.round((Date.now() - t0) / 1000) }); return 1; }); } catch { /* 記帳失敗不影響結果 */ } base.ledger = ledgerSummary(ledger); };
   const base = { stage: kind, usage: null, seconds: null, ledger: null };
@@ -520,7 +530,9 @@ function guardFiles(ws, expected) {
     ...(existsSync(join(ws, 'audio')) ? readdirSync(join(ws, 'audio')).map(n => `audio/${n}`) : [])];
   // 基準用各階段當時記下的雜湊(analyze / narrate / audio),不用 edit 開始時磁碟上的內容(上次逾時的 edit 可能已改過)
   const h = Object.fromEntries(list.map(n => [n, expected[n] ?? null]));
-  return () => list.filter(n => !h[n] || !existsSync(join(ws, n)) || sha(join(ws, n)) !== h[n]);
+  // 結束時也重新列 audio/:Codex 新增的檔(expected 沒有的)也算改了輸入
+  return () => [...list.filter(n => !h[n] || !existsSync(join(ws, n)) || sha(join(ws, n)) !== h[n]),
+    ...(existsSync(join(ws, 'audio')) ? readdirSync(join(ws, 'audio')).map(n => `audio/${n}`).filter(n => !(n in expected)) : [])];
 }
 // Codex 的 final.mp4 → 交付:音訊兩階段響度正規化到 −14 LUFS(沿用 _mix.mjs)、faststart;影像符合規格就直接複製,否則只轉 30 fps / yuv420p / H.264(不縮放)
 function finalize(p, st, fin, cap) {
