@@ -44,6 +44,9 @@
 | 例外:`template` 模式的版型與配色由模板(`template.json`)決定;預設模板在 motion-video-kit 內(走 PR),專案模板在 `<out>/_templates/<名稱>/`(派工要求才建 / 改)。其他模式仍適用上一列 | 結構(motion-video-kit 只讀模板配色,storyboard 沒有配色欄位)+ 成功標準 20 | 使用者 2026-11-24 要求做成可快速大量產出的模板,並說「我們有一些預設模板,但它也可以創專案用的模板」 |
 | template 模式旁白用 Qwen3-TTS 聲音設計(台灣口音),不用 CustomVoice 預設聲音(大陸口音)、不用 `say`(除非派工寫「允許 say」) | 結構(`tts.mjs` 預設 `qwen3-tts-design`)+ 第 0 步檢查 | 使用者 2026-11-24 試聽後:「Qwen3 我不要預設大陸口音那個」;台灣女聲 / 男聲兩個設計都說可以 |
 | template 模式旁白:kit 念法對照表 `pronunciation.json` 自動套用(字幕不變);tts 後跑 `asr.mjs` 念錯字檢查,有出入的詞改寫 `say` 並以辨識結果驗證,仍不對的列給使用者聽 | 結構(`tts.mjs` 預設套用對照表,`spoken` 記實際念法)+ 檢查(`asr.mjs` → `asr.json`)+ 測試(kit tests 10b、10c)+ 成功標準 18 | 2026-11-25 使用者聽 craft-anything/5 發現「網站」念錯(whisper 聽成「獎斬」);換說法仍錯,拆成「網 站」才對。使用者明確指示把改善加回流程,依 improve.md 例外發生一次即改 |
+| 聲音設定檔(社群層級 `voice.json`):簡報給「聲音設定檔」時 template 模式一律 `tts.mjs --voice-profile`,不換描述 / seed、忽略「允許 say」;Qwen3-TTS 不可用 → BLOCKED;非 template / codex-live 模式 → BLOCKED;`script.md` 記 profile sha256。另支援「模板目錄:<絕對路徑>」(社群 9:16 模板) | 結構(`tts.mjs --voice-profile` 與 `--design`、`--ref`、`--design-seed`、`--preset`、`--voice`、`--instruct`、`--engine`、`--seed` 互斥 → 結束碼 2;模型和 ComfyUI 不同 → `modelMismatch`;`tts-voice.json` 記 profile 路徑與 sha256;`voice-audition.mjs` 寫入限社群目錄)+ 測試(kit tests 10b-2、tests 情境 13,待實跑)+ 成功標準 18 | 使用者 2026-12-19 指示人設換聲音要專案等級(社群小編管多個社群,每個社群影片聲音固定) |
+| Codex 實況模式(付費例外):派工要有「使用者同意用 Codex 額度」「錄影為使用者自有」並附錄影絕對路徑、Codex 影片指令、聲音設定檔,缺 → BLOCKED;Codex 只能寫新建的專用工作目錄、不能上網;偵測到網路存取 / 寫出工作目錄 / 白名單外工具 → 立刻殺程序群組、整批停止;每次呼叫記入用量累計(不設上限);verify 從原始錄影擷出 edit-plan 宣稱的分數與結算畫面,agent 逐張核對,對不上判 ISSUES | 結構(`codex-live.mjs`:ChatGPT 登入檢查、`codex exec -s workspace-write` + `network_access=false` + `web_search="disabled"` + `--ignore-user-config`、即時事件白名單、`<job>` 檔案前後比對、第二段輸入雜湊、edit-plan 驗證(時間在錄影內、旁白數字要有分數時間點)、ledger)+ 測試(short-video-kit tests 11:假 codex 的 net / escape / escapefs / websearch / patchout / badplan / missing / fakenum / fakescore / tamper / wrongsize / slow / quota;tests 情境 14–16)+ 成功標準 21–26 | 使用者 2026-12-19:Codex 是 ComfyUI 之外的影片選項,給了自己平常用的 Codex 指令範例;決定 Codex 只能寫專用工作目錄、不能上網,錄影由使用者放進社群 `recordings/` |
+| BlueMagpie-TTS V2 配音:聲音設定檔 `engine:"bluemagpie"`(`{seed, rate, sampleRate, sample, sampleSha256, chosenAt}`)只用在 Codex 實況模式,整篇一次送出(不逐句拼接、不送 description、固定 seed);模板模式給 bluemagpie → BLOCKED(tts.mjs 結束碼 2);位址只在本機設定 `BLUEMAGPIE_URL`;成品與 caption 標示「AI 合成語音」 | 結構(`bluemagpie.mjs`、`codex-live.mjs narrate` 依 engine 分派、`tts.mjs --voice-profile` 拒絕 bluemagpie、`voice-audition.mjs --engine bluemagpie`、caption 缺標示由 kit 補)+ 測試(motion-video-kit tests 10b-3、short-video-kit tests 11 假 BlueMagpie)+ 成功標準 25 | 使用者 2026-12-19 提供 BlueMagpie 服務(指令要求「優先 BlueMagpie-TTS V2」;服務說明:一次送整篇、輸出含官方浮水印要標示 AI 合成語音) |
 | 未 commit 檔案指紋要在 repo 根目錄算:`(cd <repo> && git ls-files -m -o --exclude-standard -z \| xargs -0 shasum \| shasum)` | 文字(agent 第 0 步)+ 說明空雜湊 `da39a3ee…` 的意義 | 2026-11-17 測試時在 repo 外執行,得到空輸入雜湊,比對永遠一致 |
 | 本機 repo clone 用 `file://` | 文字 | 2026-11-17 `--depth is ignored in local clones` |
 | repo-cards 封面不疊標題卡 | 結構(render.mjs `cover` 可不放圖片)+ 文字 | 2026-11-17 封面兩層標題 |
@@ -146,6 +149,17 @@
 | 規則 | 強制方式 | 來源(哪次錯誤) |
 |---|---|---|
 | 判斷能不能開 worktree,在每個 worker 的目標目錄跑 `git -C <目錄> rev-parse --show-toplevel`,不看 session 根目錄 | 僅文字(multi-agent.md 第 5 點,附失敗範例) | 2026-11-22 MahjongParty 開房券:三個 owner 共用 checkout,5 份回報 scope OUT 被汙染 |
+
+## social-editor / social-kit
+
+| 規則 | 強制方式 | 來源(哪次錯誤) |
+|---|---|---|
+| 只發使用者逐則核准、內容雜湊一致的草稿;核准檔只由主 agent 寫 | 結構(`approve.mjs` 需 `--user-text`、hook 擋 approve / approvals 寫入)+ 檢查(`publish.mjs` 重算雜湊)+ 測試(selftest、tests 情境 4、5) | 建立時就有(使用者 2026-12-19 選「草稿 + 核准後才發」) |
+| 一個 agent 只碰一個帳號,不讓帳號互相灌互動 | 結構(PreToolUse hook 以 agent_id 鎖定帳號、Bash 允許清單)+ 測試(selftest guard、tests 情境 4、6) | 建立時就有 |
+| 遊戲內抽卡、官方抽獎不算爭議話題;爭議來源用 `--hold` 暫緩、使用者同意後 `--release` 放回 | 文字(agent 每日第 3 步列出爭議定義)+ 結構(held.json)+ 測試(selftest) | 2026-12-19 實測:agent 把官方「登入送十連抽券」與抽獎名單判為爭議不寫,且來源已標為已處理撿不回來 |
+| 帳號目錄一律用 `profile.mjs check` 輸出的 `accountDir` / `workspace`,不自己猜 | 結構(check 輸出絕對路徑)+ 文字 + 測試(selftest) | 2026-12-19 實測:agent 回報路徑寫成預設 `~/Social`,實際工作區不同 |
+| 有影片的草稿內文要有「AI 合成語音」;實況影片不加圖片 AI 標示語 | 檢查(lint)+ 測試(selftest) | 使用者 2026-12-19 提供 BlueMagpie(文件要求標示 AI 合成語音);同日實測影片草稿被要求附「本圖由 AI 生成」 |
+| Codex 影片指令由 kit 原文抽出(`draft.mjs instructions`),不由 agent 轉寫 | 結構 + 測試(selftest) | 2026-12-19 整合時發現 brief 只寫 `persona.md#…` 錨點,short-video-maker 要檔案或原文 |
 
 ## 待辦(暫緩)
 

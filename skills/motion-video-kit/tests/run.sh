@@ -9,7 +9,7 @@ TPL="$KIT/templates/github-hot-pastel"
 export SHORT_VIDEO_KIT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/mvk-test-kit.XXXXXX")"
 T="$(mktemp -d "${TMPDIR:-/tmp}/mvk-test.XXXXXX")"
 FPID=""
-cleanup() { [ -n "$FPID" ] && kill "$FPID" 2>/dev/null; rm -rf "$T" "$SHORT_VIDEO_KIT_TMP"; }
+cleanup() { [ -n "$FPID" ] && kill "$FPID" 2>/dev/null; [ -n "${BPID:-}" ] && kill "$BPID" 2>/dev/null; rm -rf "$T" "$SHORT_VIDEO_KIT_TMP"; }
 trap cleanup EXIT
 
 PASS=0; FAIL=0; SKIP=0
@@ -192,6 +192,77 @@ o="$(CF lex-sb.json tl3 --no-lexicon 2>/dev/null)"; [ $? -eq 0 ] && ! grep -q '�
 echo '{"words":{"網站":""}}' > bad-lex.json
 e="$(CF lex-sb.json tl4 --lexicon bad-lex.json 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '網站' && ok "tts.mjs:對照表的值是空字串 → 結束碼 2 並指出詞" || bad "tts.mjs 壞對照表" "$e"
 node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).words["網站"]==="網 站"||process.exit(1)' "$KIT/pronunciation.json" && ok "kit pronunciation.json 格式正確(含 2026-11-25 使用者回報的「網站」)" || bad "kit pronunciation.json"
+# 10b-2. 社群聲音:voice-audition.mjs(試聽 / --choose)與 tts.mjs --voice-profile(假 ComfyUI)
+VA() { COMFYUI_URL="http://127.0.0.1:$PORT" HOME="$T/fh" GAK_CACHE_DIR="$T/fh/cache" node "$S/voice-audition.mjs" "$@"; }
+mkdir -p acct-a acct-b acct-c acct-d
+printf '# 人設\n\n## 聲音\n- 描述:台灣年輕男生,沉穩低音\n- 參考句:大家好,今天來看一款新遊戲。\n\n## 內容主題\n- 遊戲\n' > acct-a/persona.md
+printf '## 聲音\n- 參考句:大家好。\n\n## 內容主題\n- 描述:不是這段的\n' > acct-b/persona.md
+printf '## 聲音\n- 描述:台灣女生\n- 參考句:\n' > acct-c/persona.md
+printf '## 定位與人設\nx\n' > acct-d/persona.md
+e="$(VA --account acct-b 2>&1)"; rc=$?; e2="$(VA --account acct-c 2>&1)"; rc2=$?; e3="$(VA --account acct-d 2>&1)"; rc3=$?
+[ $rc -eq 2 ] && echo "$e" | grep -q '缺「- 描述:」' && ! echo "$e" | grep -q '參考句' && [ $rc2 -eq 2 ] && echo "$e2" | grep -q '缺「- 參考句:」' && [ $rc3 -eq 2 ] && echo "$e3" | grep -q '缺「## 聲音」' \
+  && [ ! -e acct-b/voice-audition ] && [ ! -e acct-c/voice-audition ] && ok "voice-audition.mjs:persona.md 的 ## 聲音 缺描述 / 參考句(空白也算缺)/ 整段 → 結束碼 2 並說缺哪個,不寫檔" || bad "voice-audition 缺段落" "$rc $e | $rc2 $e2 | $rc3 $e3"
+o="$(VA --account acct-a 2>va.err)"; rc=$?; ad="$(ls acct-a/voice-audition)"
+[ $rc -eq 0 ] && [ "$ad" = "$(date +%Y%m%d)" ] && [ -f "acct-a/voice-audition/$ad/1.wav" ] && [ -f "acct-a/voice-audition/$ad/3.wav" ] && [ ! -e "acct-a/voice-audition/$ad/.work" ] \
+  && node -e 'const fs=require("fs"),c=require("crypto");const d=process.argv[1];const j=JSON.parse(fs.readFileSync(d+"/audition.json"));
+const ok=j.design==="台灣年輕男生,沉穩低音"&&j.ref==="大家好,今天來看一款新遊戲。"&&j.seed===7&&j.models.design==="local:Qwen3-TTS-12Hz-1.7B-VoiceDesign"&&j.models.base==="local:Qwen3-TTS-12Hz-1.7B-Base"&&j.createdAt
+ &&j.samples.map(s=>s.designSeed).join()==="11,23,37"&&j.samples.every(s=>s.ok&&s.seed===7&&s.sha256===c.createHash("sha256").update(fs.readFileSync(d+"/"+s.file)).digest("hex"));process.exit(ok?0:1)' "acct-a/voice-audition/$ad" \
+  && grep -q 'design seed 37' va.err \
+  && ok "voice-audition.mjs:3 個 design seed(11,23,37)各念參考句 → voice-audition/<YYYYMMDD>/1–3.wav + audition.json(design、ref、seed、模型檔名、sha256、時間),不留暫存" || bad "voice-audition 試聽" "rc=$rc $o $(tail -3 va.err)"
+o="$(VA --choose 2 --account acct-a 2>&1)"; rc=$?
+[ $rc -eq 0 ] && node -e 'const fs=require("fs"),c=require("crypto");const v=JSON.parse(fs.readFileSync("acct-a/voice.json"));
+const ok=v.engine==="qwen3"&&v.design==="台灣年輕男生,沉穩低音"&&v.designSeed===23&&v.seed===7&&v.models.base&&v.sample===`voice-audition/${process.argv[1]}/2.wav`&&v.chosenAt
+ &&v.sampleSha256===c.createHash("sha256").update(fs.readFileSync("acct-a/"+v.sample)).digest("hex");process.exit(ok?0:1)' "$ad" \
+  && ok "voice-audition.mjs --choose 2:取最新試聽寫 voice.json(design、ref、designSeed 23、seed、models、sample、sampleSha256、chosenAt)" || bad "voice-audition --choose" "rc=$rc $o"
+o="$(VA --account acct-a --seeds 5,6 2>/dev/null)"; rc=$?; e="$(VA --choose 3 --account acct-a 2>&1)"; rc2=$?; o3="$(VA --choose 1 --account acct-a 2>&1)"; rc3=$?
+[ $rc -eq 0 ] && [ -d "acct-a/voice-audition/$ad-2" ] && [ -f "acct-a/voice-audition/$ad/3.wav" ] && [ $rc2 -eq 2 ] && [ $rc3 -eq 0 ] && [ "$(jget "$o3" designSeed)" = 5 ] && [ "$(jget "$o3" sample)" = "voice-audition/$ad-2/1.wav" ] \
+  && ok "voice-audition.mjs:同一天再試聽 → <YYYYMMDD>-2(不覆蓋);--choose 取最新一次(沒有第 3 個 → 結束碼 2)" || bad "voice-audition 最新一次" "rc=$rc rc2=$rc2 $e rc3=$rc3 $o3"
+cp acct-a/voice.json voice-keep.json; echo x >> "acct-a/voice-audition/$ad-2/2.wav"
+e="$(VA --choose 2 --account acct-a 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'sha256' && cmp -s acct-a/voice.json voice-keep.json && ok "voice-audition.mjs --choose:樣本 sha256 和 audition.json 不同 → 結束碼 2,不動 voice.json" || bad "voice-audition 樣本被改" "$e"
+mkdir -p acct-e outside && cp acct-a/persona.md acct-e/ && ln -s "$T/outside" acct-e/voice-audition
+e="$(VA --account acct-e 2>&1)"; rc=$?; mkdir -p acct-f && cp -R acct-a/voice-audition acct-f/ && ln -s "$T/outside/x.json" acct-f/voice.json
+e2="$(VA --choose 1 --account acct-f 2>&1)"; rc2=$?
+[ $rc -eq 2 ] && echo "$e" | grep -q '不在社群目錄' && [ -z "$(ls -A outside)" ] && [ $rc2 -eq 2 ] && echo "$e2" | grep -q '符號連結' && [ -z "$(ls -A outside)" ] && ok "voice-audition.mjs:寫入只限 --account 目錄(voice-audition / voice.json 是指到外面的符號連結 → 結束碼 2,外面沒有檔案)" || bad "voice-audition 寫入範圍" "rc=$rc $e | rc2=$rc2 $e2 | $(ls -A outside)"
+# tts.mjs --voice-profile
+VP="$T/acct-a/voice.json"
+o="$(CF tts-sb.json vp1 --voice-profile acct-a/voice.json 2>vp1.err)"; rc=$?
+[ $rc -eq 0 ] && grep -q '"dseed": "5"' vp1/raw/workflows/001-try0.json && grep -q '"seed": "7"' vp1/raw/workflows/001-try0.json && grep -q '台灣年輕男生,沉穩低音' vp1/raw/workflows/002-try0.json && grep -q '今天來看一款新遊戲' vp1/raw/workflows/003-try0.json \
+  && node -e 'const fs=require("fs"),c=require("crypto");const v=JSON.parse(fs.readFileSync("vp1/tts-voice.json"));const p=process.argv[1];
+const ok=v.engine==="qwen3"&&v.mode==="design"&&v.designSeed===5&&v.seed===7&&v.design==="台灣年輕男生,沉穩低音"&&v.profile.path===fs.realpathSync(p)&&v.profile.sha256===c.createHash("sha256").update(fs.readFileSync(p)).digest("hex")&&v.modelMismatch===false;process.exit(ok?0:1)' "$VP" \
+  && ! grep -q '警告' vp1.err && ok "tts.mjs --voice-profile:design / ref / designSeed / 逐句 seed 以 voice.json 為準,tts-voice.json 記 profile 絕對路徑、sha256、modelMismatch:false" || bad "tts.mjs --voice-profile" "rc=$rc $o $(tail -3 vp1.err)"
+for x in "--engine qwen3" "--design x" "--ref x" "--design-seed 3" "--preset Vivian" "--voice Meijia" "--instruct x" "--seed 3"; do
+  e="$(node "$S/tts.mjs" tts-sb.json vpx --voice-profile "$VP" $x 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q -- "與 ${x%% *} 互斥" && [ ! -e vpx ] && ok "tts.mjs --voice-profile 與 ${x%% *} 互斥 → 結束碼 2" || bad "tts.mjs 互斥 ${x%% *}" "$e"
+done
+node -e 'const fs=require("fs");const v=JSON.parse(fs.readFileSync(process.argv[1]));v.models.design="local:Qwen3-TTS-12Hz-0.6B-VoiceDesign";fs.writeFileSync("vp-old.json",JSON.stringify(v))' "$VP"
+o="$(CF tts-sb.json vp2 --voice-profile vp-old.json 2>vp2.err)"; rc=$?
+[ $rc -eq 0 ] && grep -q '警告' vp2.err && grep -q '0.6B' vp2.err && [ "$(jget "$(cat vp2/tts-voice.json)" modelMismatch)" = true ] && ok "tts.mjs --voice-profile:模型檔名和 ComfyUI 目前的不同 → stderr 警告、tts-voice.json modelMismatch:true(照做)" || bad "tts.mjs 模型不同" "rc=$rc $(cat vp2.err)"
+e="$(COMFYUI_URL="http://127.0.0.1:1" HOME="$T/fh" GAK_CACHE_DIR="$T/fh/c3" node "$S/tts.mjs" tts-sb.json vp3 --voice-profile "$VP" 2>&1)"; [ $? -eq 5 ] && echo "$e" | grep -q 'unknown' && ok "tts.mjs --voice-profile:comfy.mjs check 拿不到 → 警告 modelMismatch 記 unknown(之後連不上照結束碼 5)" || bad "tts.mjs 模型 unknown" "$e"
+node -e 'const fs=require("fs");const v=JSON.parse(fs.readFileSync(process.argv[1]));v.engine="say";delete v.designSeed;fs.writeFileSync("vp-bad.json",JSON.stringify(v))' "$VP"
+e="$(node "$S/tts.mjs" tts-sb.json vp4 --voice-profile vp-bad.json 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'engine' && echo "$e" | grep -q 'designSeed' && ok "tts.mjs --voice-profile:設定檔欄位不合格(engine 不是 qwen3、缺 designSeed)→ 結束碼 2 並列出" || bad "tts.mjs 壞設定檔" "$e"
+# 10b-3. BlueMagpie-TTS V2(假 HTTP 服務):bluemagpie.mjs、voice-audition --engine bluemagpie、tts.mjs 模板模式拒絕
+BPORT="$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
+node "$KIT/tests/fake-bluemagpie.mjs" "$BPORT" "$T/bm.log" > "$T/bm.out" 2>&1 & BPID=$!
+sleep 0.4
+BM() { BLUEMAGPIE_URL="http://127.0.0.1:$BPORT" HOME="$T/fh" "$@"; }
+e="$(HOME="$T/fh-empty" BLUEMAGPIE_URL= node "$S/bluemagpie.mjs" health 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q 'BLUEMAGPIE_URL' && ok "bluemagpie.mjs:沒設定位址 → 結束碼 2,說明設定方式" || bad "bluemagpie 沒位址" "$e"
+mkdir -p "$T/fh-cfg/.config/game-art-kit"; echo "BLUEMAGPIE_URL=http://127.0.0.1:$BPORT" > "$T/fh-cfg/.config/game-art-kit/config"
+o="$(HOME="$T/fh-cfg" BLUEMAGPIE_URL= node "$S/bluemagpie.mjs" health 2>&1)"; [ $? -eq 0 ] && echo "$o" | grep -q 'BlueMagpie-TTS-v2' && ! echo "$o" | grep -q '127.0.0.1' && ok "bluemagpie.mjs:位址從 ~/.config/game-art-kit/config 的 BLUEMAGPIE_URL 讀,輸出不含位址" || bad "bluemagpie 設定檔" "$o"
+printf '好，來來來，這一把我真的超期待的。結果一開場就被打爆。' > bm-in.txt
+o="$(BM node "$S/bluemagpie.mjs" tts --text-file bm-in.txt --out bm.wav --seed 5 --rate 1.1 2>&1)"; rc=$?
+[ $rc -eq 0 ] && [ "$(ffprobe -v error -show_entries stream=sample_rate -of csv=p=0 bm.wav)" = 48000 ] && node -e 'const l=require("fs").readFileSync(process.argv[1],"utf8").trim().split("\n").map(JSON.parse).pop();process.exit(l.seed===5&&l.rate===1.1&&l.sample_rate===48000&&!l.hasDescription&&/打爆/.test(l.text)&&/期待/.test(l.text)?0:1)' "$T/bm.log" \
+  && ok "bluemagpie.mjs tts:整篇一次送出(seed、rate、sample_rate 48000,不送 description)→ 48 kHz WAV" || bad "bluemagpie tts" "rc=$rc $o"
+printf 'FAIL 測試' > bm-fail.txt; e="$(BM node "$S/bluemagpie.mjs" tts --text-file bm-fail.txt --out bmf.wav 2>&1)"; [ $? -eq 1 ] && echo "$e" | grep -q 'model crashed' && [ ! -e bmf.wav ] && ok "bluemagpie.mjs:服務回錯誤 → 結束碼 1 附錯誤訊息,不留檔" || bad "bluemagpie 錯誤" "$e"
+e="$(BLUEMAGPIE_URL=http://127.0.0.1:1 node "$S/bluemagpie.mjs" tts --text-file bm-in.txt --out bmx.wav 2>&1)"; [ $? -eq 5 ] && ok "bluemagpie.mjs:連不上 → 結束碼 5" || bad "bluemagpie 連不上" "$e"
+mkdir -p acct-bm; printf '## 聲音\n- 參考句:大家好,今天來看一款新遊戲。\n' > acct-bm/persona.md
+o="$(BM node "$S/voice-audition.mjs" --account acct-bm --engine bluemagpie 2>/dev/null)"; rc=$?; bd="$(ls acct-bm/voice-audition)"
+[ $rc -eq 0 ] && [ -f "acct-bm/voice-audition/$bd/3.wav" ] && node -e 'const fs=require("fs");const j=JSON.parse(fs.readFileSync(process.argv[1]+"/audition.json"));const L=fs.readFileSync(process.argv[2],"utf8").trim().split("\n").map(JSON.parse).slice(-3);
+  process.exit(j.engine==="bluemagpie"&&j.description===null&&j.samples.map(s=>s.seed).join()==="1,2,3"&&j.samples.every(s=>s.ok)&&L.every(l=>l.text==="大家好,今天來看一款新遊戲。"&&!l.hasDescription&&l.sample_rate===48000)?0:1)' "acct-bm/voice-audition/$bd" "$T/bm.log" \
+  && ok "voice-audition.mjs --engine bluemagpie:3 個 seed 各念參考句(描述可省略、不送出),audition.json 記 engine / seed" || bad "voice-audition bluemagpie" "rc=$rc $o"
+o="$(node "$S/voice-audition.mjs" --choose 2 --account acct-bm 2>&1)"; rc=$?
+[ $rc -eq 0 ] && node -e 'const v=JSON.parse(require("fs").readFileSync("acct-bm/voice.json"));const k=Object.keys(v).sort().join();process.exit(v.engine==="bluemagpie"&&v.seed===2&&v.rate===1&&v.sampleRate===48000&&k==="chosenAt,engine,rate,sample,sampleRate,sampleSha256,seed"?0:1)' \
+  && ok "voice-audition.mjs --choose(bluemagpie)→ voice.json {engine, seed, rate, sampleRate, sample, sampleSha256, chosenAt}(沒有 design / ref)" || bad "voice-audition bluemagpie choose" "rc=$rc $o"
+e="$(node "$S/tts.mjs" tts-sb.json vpbm --voice-profile acct-bm/voice.json 2>&1)"; [ $? -eq 2 ] && echo "$e" | grep -q '模板模式只支援 qwen3' && [ ! -e vpbm ] && ok "tts.mjs --voice-profile bluemagpie(模板模式)→ 結束碼 2,說明只給 Codex 實況模式" || bad "tts.mjs bluemagpie" "$e"
+kill "$BPID" 2>/dev/null; wait "$BPID" 2>/dev/null; BPID=""
 kill "$FPID" 2>/dev/null; wait "$FPID" 2>/dev/null; FPID=""
 if say -v '?' 2>/dev/null | grep -q '^Meijia '; then
   o="$(node "$S/tts.mjs" tts-sb.json ts --engine say 2>/dev/null)"; [ $? -eq 0 ] && node -e 'const a=JSON.parse(process.argv[1]);process.exit(a.length===3&&a.every(x=>x.ok&&x.voice==="Meijia"&&x.duration>0.5)?0:1)' "$o" && ok "tts.mjs --engine say(Meijia)" || bad "tts.mjs say" "$o"

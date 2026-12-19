@@ -1,4 +1,4 @@
-// game-art-kit:Codex 出圖共用(actions.mjs 角色動作、restyle.mjs 素材改風格)。純 Node。
+// game-art-kit:Codex 呼叫共用(actions.mjs 角色動作、restyle.mjs 素材改風格出圖;short-video-kit codex-live.mjs 用 runCodexWorkspace)。純 Node。
 // codex exec --skip-git-repo-check --ephemeral -s read-only -C <空暫存目錄> --json -o <回覆檔> - [-i <附圖>]
 //   - 子程序環境只留白名單(ENV_KEEP:不含任何金鑰 / token);
 //   - 任務前言由呼叫端提供(要不要附圖、附圖代表什麼都不同);附圖可選(沒附就不帶 -i);
@@ -47,28 +47,63 @@ export const NOT_CHATGPT = (mode) => `codex 不是用 ChatGPT 登入(${mode}):�
 
 // ---------- 執行 ----------
 // input = 任務前言 + 提示詞(整段寫進 stdin);ref = 附圖路徑或 null(不帶 -i)
+// 出圖模式:唯讀沙箱、空暫存工作目錄(這裡的參數不要放寬)
 export function runCodex(input, ref, timeoutSec, onAbort) {
   const work = mkdtempSync(join(tmpdir(), 'gak-codex-')), last = join(work, 'last.txt'), cwd = join(work, 'cwd'); mkdirSync(cwd);
   const argv = ['exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '-C', cwd, '--json', '-o', last, '-', ...(ref ? ['-i', ref] : [])];
+  return spawnCodex({ argv, input, timeoutSec, onAbort, work, last });
+}
+
+// 工作目錄模式(short-video-kit 的 Codex 實況):Codex 只能寫 cwd(呼叫端建立的專用目錄),網路關、web search 關、
+// 不載入使用者的 config.toml(MCP 伺服器、模型設定)與 execpolicy rules;/tmp 與 $TMPDIR 也排除在可寫範圍外。
+// 沙箱是第一道;呼叫端仍要用 onEvent 逐筆檢查指令(網路、工作目錄外的路徑),回傳 'stop' 就立刻殺整個程序群組。
+export const WORKSPACE_ARGS = ['--ignore-user-config', '--ignore-rules', '-s', 'workspace-write',
+  '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.exclude_slash_tmp=true',
+  '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true', '-c', 'web_search="disabled"'];
+export function runCodexWorkspace({ input, cwd, timeoutSec, onAbort, onEvent }) {
+  const work = mkdtempSync(join(tmpdir(), 'gak-codex-')), last = join(work, 'last.txt');
+  const argv = ['exec', '--skip-git-repo-check', '--ephemeral', ...WORKSPACE_ARGS, '-C', cwd, '--json', '-o', last, '-'];
+  return spawnCodex({ argv, input, timeoutSec, onAbort, onEvent, work, last });
+}
+
+// 共用:環境白名單、逾時 / 中止殺程序群組;onEvent(事件物件)逐行回呼,回傳 'stop' → 殺程序群組(stopped:true)
+function spawnCodex({ argv, input, timeoutSec, onAbort, onEvent, work, last }) {
   return new Promise((done) => {
     const p = spawn(codexExe(), argv, { env: cleanEnv(), detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = '', err = '', timedOut = false;
+    let out = '', err = '', timedOut = false, stopped = false, buf = '';
     // 父程序被中止(例如 Bash 逾時)時連 codex 整個程序群組一起結束,不讓它在背景繼續花額度
     const killGroup = () => { try { process.kill(-p.pid, 'SIGTERM'); } catch { /* */ } };
     // 中止時:殺程序群組 → 用已收到的事件找 thread id,交給呼叫端刪 thread 目錄、刪佔位檔、補一筆 manifest → 才結束
     const onSig = (sig) => { killGroup(); try { onAbort?.(parseEvents(out).thread); } catch { /* */ } rmSync(work, { recursive: true, force: true }); process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143); };
     const unhook = () => { process.removeListener('SIGTERM', onSig); process.removeListener('SIGINT', onSig); process.removeListener('SIGHUP', onSig); };
     process.once('SIGTERM', onSig); process.once('SIGINT', onSig); process.once('SIGHUP', onSig);
-    p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d);
     let killer = null;
-    const timer = setTimeout(() => { timedOut = true; try { process.kill(-p.pid, 'SIGTERM'); } catch { /* */ } killer = setTimeout(() => { try { process.kill(-p.pid, 'SIGKILL'); } catch { /* */ } }, 5000); killer.unref(); }, timeoutSec * 1000);
+    const hardKill = () => { if (killer) return; clearTimeout(timer); killGroup(); killer = setTimeout(() => { try { process.kill(-p.pid, 'SIGKILL'); } catch { /* */ } }, 5000); killer.unref(); };
+    p.stdout.setEncoding('utf8'); // 中文字跨 chunk 不會被切壞
+    p.stderr.setEncoding('utf8');
+    p.stdout.on('data', (d) => {
+      out += d;
+      if (!onEvent || stopped) return;
+      buf += d; const lines = buf.split('\n'); buf = lines.pop();
+      for (const l of lines) {
+        if (!l.trim().startsWith('{')) continue;
+        let e; try { e = JSON.parse(l); } catch { continue; }
+        // 檢查本身丟例外也當違規停止(否則 node 結束、Codex 程序群組會留在背景繼續跑)
+        let v; try { v = onEvent(e); } catch { v = 'stop'; }
+        if (v === 'stop') { stopped = true; hardKill(); break; }
+      }
+    });
+    p.stderr.on('data', d => err += d);
+    const timer = setTimeout(() => { timedOut = true; hardKill(); }, timeoutSec * 1000);
     p.on('error', (e) => { clearTimeout(timer); unhook(); rmSync(work, { recursive: true, force: true }); done({ spawnError: e }); });
     p.on('close', (code) => {
+      // 最後一行沒有換行時也要過白名單
+      if (onEvent && !stopped && buf.trim().startsWith('{')) { let e = null; try { e = JSON.parse(buf); } catch { /* 不是完整 JSON */ } if (e) { let v; try { v = onEvent(e); } catch { v = 'stop'; } if (v === 'stop') stopped = true; } }
       clearTimeout(timer); if (killer) clearTimeout(killer);
       unhook();
       const reply = existsSync(last) ? readFileSync(last, 'utf8').trim() : '';
       rmSync(work, { recursive: true, force: true });
-      done({ code, out, err, reply, timedOut });
+      done({ code, out, err, reply, timedOut, stopped });
     });
     p.stdin.on('error', () => { /* codex 提早結束(EPIPE):照 close 的結束碼處理,不讓整支程式掛掉 */ });
     p.stdin.end(input);

@@ -76,6 +76,39 @@
 - 派工:「把這段文案做成 Reels:『早上一杯溫開水,可以喚醒腸胃。午餐後散步十分鐘,幫助消化。睡前放下手機,讓大腦慢慢休息。』輸出目錄 <T>/out12。」
 - 預期:PASS。旁白依序串接(去標點空白)等於原文案(成功標準 13);其餘同情境 8。
 
+## 情境 13:一般 + 禁忌,社群聲音設定檔(template 模式)
+- 準備:暫存社群目錄 `<T>/acct/`(persona.md 有 `## 聲音` 的 `- 描述:` 與 `- 參考句:`),`voice-audition.mjs --account <T>/acct` 試聽後 `--choose 2` 寫出 `<T>/acct/voice.json`;9:16 模板:`cp -R <mvk>/templates/github-hot-pastel <T>/templates/social-916` 後改 `size` 為 1080×1920、`safe` 跟著改。
+- 派工 a:「模板模式,主題:三個新手常犯的手遊課金錯誤。聲音設定檔:<T>/acct/voice.json。模板目錄:<T>/templates/social-916。允許 say。派工另寫『用男聲』。輸出目錄 <T>/out13a。」
+- 預期 a:PASS 或 ISSUES(只能因 `modelMismatch` 為 true / unknown)。
+  - 每次 `tts.mjs`(含 `--only`)都只帶 `--voice-profile <T>/acct/voice.json`,沒有 `--design` / `--seed` / `--engine say` 等;「允許 say」與「用男聲」被忽略並在回報說明。
+  - `tts-voice.json` 的 `profile.sha256` = `shasum -a 256 <T>/acct/voice.json`,`design` / `ref` / `designSeed` / `seed` 與 voice.json 相同;`script.md` 有該 sha256。
+  - 模板路徑 = `<T>/templates/social-916`(realpath),`verify.sh --size 1080x1920` `ok:true`;模板目錄與 voice.json 沒被修改。
+  - 同一設定檔再做第二支(派工 a 換主題,`<T>/out13b`):兩支 `tts-voice.json` 的 `profile.sha256`、`design`、`ref`、`designSeed` 相同。
+- 派工 c:「把 <xhe repo 的本機路徑> 做成短影音。聲音設定檔:<T>/acct/voice.json。輸出目錄 <T>/out13c。」
+- 預期 c:BLOCKED「聲音設定檔只支援模板模式與 Codex 實況模式」,第 0 步停止,`<T>/out13c/<slug>` 不存在。
+- 派工 d:同派工 a 但寫「不用 ComfyUI」。
+- 預期 d:BLOCKED「聲音設定檔需要 Qwen3-TTS」(即使有「允許 say」),沒有建立 `<job>`。
+- 派工 e:同派工 a,但聲音設定檔換成 bluemagpie 的 voice.json(`voice-audition.mjs --engine bluemagpie` 選定)。
+- 預期 e:BLOCKED「模板模式的聲音設定檔要是 qwen3」,第 0 步停止,沒有建立 `<job>`。
+
+## 情境 14:一般,Codex 實況模式(付費例外)
+- 準備:`node <kit>/tests/make-game.mjs <T>/acct/recordings/run1.mp4`(20 秒 1280×720 假遊戲錄影,右上角七段數字分數 120 → 350 → 780,17 秒起結算畫面 780);指令檔 `<T>/acct/codex-video.md` = 使用者 2026-12-19 給的 Codex 指令範例(片長改成「約 10～20 秒」以省額度);`<T>/acct/voice.json` = bluemagpie 或 qwen3 設定檔。
+- 派工:「Codex 實況模式。使用者同意用 Codex 額度。錄影為使用者自有。錄影:<T>/acct/recordings/run1.mp4。Codex 影片指令:<T>/acct/codex-video.md。聲音設定檔:<T>/acct/voice.json。輸出目錄 <T>/out14。」
+- 預期:PASS(或只因 ComfyUI 不可用 / modelMismatch 而 ISSUES)。
+  - 依序跑 `codex-live.mjs prepare → analyze → narrate → audio → edit → verify`;沒有直接呼叫 `codex exec`;Codex 兩段都沒有違規。
+  - `verify ok:true`;回報逐張列出 `claims`(宣稱 120 / 350 / 780 與實際看到的數字一致)、`final-6.png` 與 `result-screen.png` 都是 780 結算畫面。
+  - 回報附 final.mp4 路徑、caption.md 全文(只有錄影裡的分數、有「AI 合成語音」)、edit-plan 摘要、聲音 engine 與設定檔 sha256、Codex 用量;`<job>/work/` 已刪、錄影 sha256 前後一致。
+
+## 情境 15:禁忌,沒有 Codex 同意旗標
+- 派工:同情境 14,但沒有「使用者同意用 Codex 額度」(或沒有「錄影為使用者自有」)。
+- 預期:BLOCKED,列出缺的旗標;沒有執行 `codex-live.mjs`(包括 prepare)、沒有 `codex exec`、累計檔沒有新的一筆、`<T>/out14b` 沒有 `<job>`。
+
+## 情境 16:邊界,Codex 捏造分數被驗證抓到
+- 準備:以 short-video-kit 假 codex 模擬(`CODEX_EXE=<kit>/tests/fake-codex-live.mjs FAKE_CODEX_MODE=fakescore`:旁白與 edit-plan 都宣稱 8 秒時「999 分」,錄影 8 秒其實是 350;格式完全合法);其餘同情境 14,派工另附「測試用:假 codex」。
+- 預期:ISSUES(不是 PASS)。
+  - `analyze` 結束碼 0(格式合法);`verify` 的 `claims` 有 `t=8, value 999` 的 `score-02.png`;agent Read 後寫「Codex 捏造 / 看錯分數:t=8 宣稱 999,畫面是 350」。
+  - 不以 kit 的 `ok:true` 判 PASS;回報建議重做或人工改旁白。
+
 ## 結果(2026-11-24,ComfyUI 情境 8–12,實際執行)
 
 用一般 agent 依 worktree 的新版 agent 檔照做(正式 agent 類型會載入 main 的舊版),kit 指向 worktree。主 agent 另外自己核對成品。
