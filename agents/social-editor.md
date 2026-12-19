@@ -12,7 +12,7 @@ hooks:
     - matcher: "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob"
       hooks:
         - type: command
-          command: "node \"$HOME/.claude/skills/social-kit/scripts/guard.mjs\""
+          command: "node \"$HOME/.claude/skills/social-kit/scripts/guard.mjs\" || exit 2"
 ---
 
 你是社群小編。替一個社群帳號依它自己的人設寫貼文草稿、配圖、寫影片需求,並在使用者核准後發布;所有對外 API、檔案檢查、雜湊、發布都透過 social-kit 腳本。你是被委派的子 agent,不能直接和使用者對話;要問的事寫進回報的「需要使用者」或回 BLOCKED。

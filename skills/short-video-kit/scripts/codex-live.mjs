@@ -367,8 +367,8 @@ ${st.instructions.text}
 const norm = (s) => String(s ?? '').replace(/[\s\p{P}\p{S}]/gu, '');
 const toAscii = (s) => String(s ?? '').replace(/[０-９．]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));
 const digits = (s) => toAscii(s).replace(/[,，\s]/g, '').match(/\d+(?:\.\d+)?/g) ?? [];
-// 旁白裡像分數的數字:後面接 分 / 點 / 萬 / 千 / k,或三位數以上(「前 3 秒」這類不算)
-export const scoreNums = (s) => { const t = toAscii(s).replace(/(\d)[,，](?=\d{3})/g, '$1').replace(/\d+(?:\.\d+)?\s*(?:分鐘|分半|點(?:鐘|多|半|整))/g, ' '); return [...t.matchAll(/(\d+(?:\.\d+)?)\s*(分|點|萬|千|[kK])(?![鐘球半之差享析開數秒])|(\d{3,}(?:\.\d+)?)(?!\s*(?:年|月|日|號|秒|次|個|人|幀|[fF][pP][sS]|[pP]\b|%|％|[xX×]|倍|元|塊|萬|千|[kK]|\d))/g)].map((m) => m[1] ?? m[3]).filter(Boolean); };
+// 旁白裡的分數:後面接 分 / 點 / 萬 / 千 / k 的數字(「第 120 關」「前 3 秒」「2026 年」不算)
+export const scoreNums = (s) => { const t = toAscii(s).replace(/(\d)[,，](?=\d{3})/g, '$1').replace(/\d+(?:\.\d+)?\s*(?:分鐘|分半|點(?:鐘|多|半|整))/g, ' '); return [...t.matchAll(/(\d+(?:\.\d+)?)\s*(分|點|萬|千|[kK])(?![鐘球半之差享析開數秒])/g)].map((m) => m[1]); };
 export function validatePlan(ws, recDuration) {
   const errs = [];
   const nf = join(ws, 'narration.txt'), pf = join(ws, 'edit-plan.json');

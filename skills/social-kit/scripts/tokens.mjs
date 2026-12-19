@@ -44,7 +44,7 @@ if (cmd === 'secret') {
     if (p === 'threads') {
       const secret = secretGet('threads-app-secret');
       if (!secret) fail('先執行 node tokens.mjs secret threads', 2);
-      const j = await graph(cfg, 'threads', 'GET', '/access_token', { grant_type: 'th_exchange_token', client_secret: secret }, short);
+      const j = await graph(cfg, 'threads-oauth', 'GET', '/access_token', { grant_type: 'th_exchange_token', client_secret: secret }, short);
       rec = { token: j.access_token, expires_at: Math.floor(Date.now() / 1000) + (j.expires_in || 5184000), scopes: [] };
       const me = await graph(cfg, 'threads', 'GET', '/me', { fields: 'id,username' }, rec.token);
       if (String(me.id) !== String(account.platforms.threads.user_id)) fail(`這個 token 是 @${me.username}(${me.id}),和 account.json 的 user_id 不同`, 2);
@@ -74,7 +74,7 @@ if (cmd === 'secret') {
       const days = t.expires_at ? (t.expires_at * 1000 - Date.now()) / 864e5 : Infinity;
       if (p === 'threads' && days < 30 && days > 0) {
         try {
-          const j = await graph(cfg, 'threads', 'GET', '/refresh_access_token', { grant_type: 'th_refresh_token' }, t.token);
+          const j = await graph(cfg, 'threads-oauth', 'GET', '/refresh_access_token', { grant_type: 'th_refresh_token' }, t.token);
           secretSet(`${id}/${p}`, JSON.stringify({ ...t, token: j.access_token, expires_at: Math.floor(Date.now() / 1000) + (j.expires_in || 5184000) }));
           rows.push({ account: id, platform: p, status: 'refreshed' });
         } catch (e) { rows.push({ account: id, platform: p, status: 'failed', detail: redact(e.message) }); }

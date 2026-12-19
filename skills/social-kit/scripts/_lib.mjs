@@ -156,7 +156,8 @@ export function tokenGet(id, platform) {
 
 // ---------- Graph API ----------
 export function graphBase(platform, cfg) {
-  if (testMode()) return `${process.env.SK_GRAPH_BASE}/${platform === 'threads' ? 'threads' : 'graph'}`;
+  if (testMode()) return `${process.env.SK_GRAPH_BASE}/${platform.startsWith('threads') ? 'threads' : 'graph'}`;
+  if (platform === 'threads-oauth') return 'https://graph.threads.net'; // token 交換 / 續期不帶版本
   if (platform === 'fb-video') return `https://graph-video.facebook.com/${cfg.SK_GRAPH_VERSION || 'v25.0'}`; // 粉專影片上傳要走 graph-video
   return platform === 'threads' ? 'https://graph.threads.net/v1.0' : `https://graph.facebook.com/${cfg.SK_GRAPH_VERSION || 'v25.0'}`;
 }
