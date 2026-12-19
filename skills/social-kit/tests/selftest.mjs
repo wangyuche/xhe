@@ -127,6 +127,8 @@ try {
 
   console.log('drafts + lint');
   const ig1 = srcJson.items.find((i) => i.id === 'ig1');
+  { const e = run('draft.mjs', ['next', 'cat', DATE]); const e2 = run('draft.mjs', ['next', 'cat', DATE]);
+    t('沒寫 post.json 的空草稿目錄不佔編號、不卡 lint', e.code === 0 && JSON.parse(e.out).n === JSON.parse(e2.out).n, e.out + e2.out); }
   r = run('draft.mjs', ['next', 'cat', DATE]);
   t('draft next = 1', r.json?.n === 1, r.out + r.err);
   writePost('cat', 1, { account: 'cat', platform: 'threads', kind: 'original', text: '店長今天整理了冬季改版的三個重點喵 #星夜', media: [], ai_generated: false });
@@ -348,7 +350,9 @@ try {
     t('讀別的 session 的工具輸出 → 擋下', G3({ file_path: join(process.env.HOME, '.claude', 'projects', 'p', 'other-session', 'tool-results', 'x.txt') }, sid).status === 2); }
   no('讀 ~/.claude 其他檔', 'a1', 'Read', { file_path: join(process.env.HOME, '.claude', 'projects', 'p', 'session.jsonl') });
   { const G2 = join(process.env.HOME, '.claude', 'skills', 'game-art-kit', 'scripts', 'sprite.mjs');
-    if (existsSync(G2)) no('sprite.mjs 用相對路徑碰其他帳號', 'a1', 'Bash', { command: `node ${G2} check ${join(ws, 'accounts', 'cat', 'drafts', DATE, '2', 'media', '1.jpg')} ../../dog/drafts/${DATE}/1/media/1.jpg` }); }
+    if (existsSync(G2)) no('sprite.mjs 用相對路徑碰其他帳號', 'a1', 'Bash', { command: `node ${G2} check ${join(ws, 'accounts', 'cat', 'drafts', DATE, '2', 'media', '1.jpg')} ../../dog/drafts/${DATE}/1/media/1.jpg` });
+    if (existsSync(G2)) no('sprite.mjs 輸出寫成新的相對檔名', 'a1', 'Bash', { command: `node ${G2} fit ${join(ws, 'accounts', 'cat', 'drafts', DATE, '2', 'media', '1.jpg')} --out x.png --width 10 --height 10` });
+    if (existsSync(G2)) no('sprite.mjs 用 --out=/帳號外', 'a1', 'Bash', { command: `node ${G2} fit ${join(ws, 'accounts', 'cat', 'drafts', DATE, '2', 'media', '1.jpg')} --out=/private/tmp/x.png` }); }
   no('review.mjs(主 agent 才能跑)', 'a1', 'Bash', { command: `node ${S('review.mjs')} ${DATE}` });
   no('讀 ~/.config 的其他工具設定', 'a1', 'Read', { file_path: join(process.env.HOME, '.config', 'game-art-kit', 'config') });
   no('讀 ~/.aws', 'a1', 'Read', { file_path: join(process.env.HOME, '.aws', 'credentials') });

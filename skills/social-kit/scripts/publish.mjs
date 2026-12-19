@@ -48,7 +48,10 @@ process.on('exit', release);
 // 中斷時:刪掉這次上傳還沒刪的物件、清 gcloud 暫存設定,再放鎖
 const pending = new Set();
 let storageRef = null;
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { try { for (const o of pending) { try { storageRef?.remove(o); } catch { /* lifecycle 1 天會刪 */ } } storageRef?.close(); } finally { release(); process.exit(130); } });
+let inFlight = null; // { dir, ctx, h }:發文請求進行中的草稿
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { try {
+  // 已送出發文請求(phase=final)時被中斷:結果不明,寫 publish-unknown.json,之後不重發
+  if (inFlight?.ctx.phase === 'final' && !existsSync(join(inFlight.dir, 'published.json'))) { try { writeJSON(join(inFlight.dir, 'publish-unknown.json'), { at: new Date().toISOString(), sha256: inFlight.h, error: `發布中被 ${sig} 中斷` }); } catch { /* */ } } for (const o of pending) { try { storageRef?.remove(o); } catch { /* lifecycle 1 天會刪 */ } } storageRef?.close(); } finally { release(); process.exit(130); } });
 
 const results = [];
 const storage = new Storage(cfg);
@@ -94,6 +97,7 @@ try {
       try {
         const media = (post.media || []).map((m) => ({ ...m, path: mediaAbs(dir, m) }));
         if (mod.needsPublicUrl) for (const m of media) { const u = storage.upload(m.path); uploaded.push(u.object); pending.add(u.object); m.url = u.url; }
+        inFlight = { dir, ctx, h };
         const res = await mod.publish(ctx, post, media);
         const rec = { platform: post.platform, id: res.id, permalink: res.permalink, publishedAt: new Date().toISOString(), sha256: h, attempt };
         writeJSON(join(dir, 'published.json'), rec);

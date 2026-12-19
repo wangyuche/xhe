@@ -42,7 +42,8 @@ export function draftHash(dir) {
 
 /** 列出某天某帳號的草稿編號(數字排序) */
 export function draftNumbers(accountDir, date) {
-  return listDirs(join(accountDir, 'drafts', date)).filter((d) => /^\d+$/.test(d)).map(Number).sort((a, b) => a - b);
+  // 只算有 post.json 的(next 建了目錄卻沒寫成的不算,不會卡住整天;下次 next 會重用這個編號)
+  return listDirs(join(accountDir, 'drafts', date)).filter((d) => /^\d+$/.test(d) && existsSync(join(accountDir, 'drafts', date, d, 'post.json'))).map(Number).sort((a, b) => a - b);
 }
 
 export function sourcesFile(accountDir, date) { return join(accountDir, 'drafts', date, 'sources.json'); }

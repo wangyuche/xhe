@@ -81,10 +81,11 @@ const rows = items.map((i) => {
   const st = i.published ? '已發布' : !i.enabled ? '帳號未啟用' : { pass: '可核准', pending: '等影片(不可核准)', fail: '檢查未過(不可核准)' }[i.lint.status];
   const cls = i.published ? 'done' : i.lint.status === 'pass' && i.enabled ? 'ok' : 'bad';
   const media = (i.post.media || []).map((m) => { try { return thumb(i.dir, m); } catch (e) { return `<small>${esc(e.message)}</small>`; } }).join('');
+  const lnk = i.post.link ? `<p class="src">連結預覽:${esc(i.post.link)}</p>` : '';
   const src = i.post.source ? `<p class="src">來源:${esc(i.post.source.author)}(${esc(i.post.source.platform)})${esc(i.post.source.permalink)}</p>` : '';
   const errs = [...i.lint.errors.map((e) => `<li>✗ ${esc(e)}</li>`), ...i.lint.warnings.map((w) => `<li>△ ${esc(w)}</li>`)].join('');
   return `<section class="${cls}" id="${esc(i.account)}-${i.n}"><h3>${esc(i.account)} #${i.n} · ${esc(i.post.platform)} · ${i.post.kind === 'reshare' ? '轉分享' : '原創'} · <span>${st}</span></h3>
-<div class="row"><pre>${esc(i.post.text)}</pre><div class="media">${media}</div></div>${src}${errs ? `<ul>${errs}</ul>` : ''}
+<div class="row"><pre>${esc(i.post.text)}</pre><div class="media">${media}</div></div>${lnk}${src}${errs ? `<ul>${errs}</ul>` : ''}
 <p class="hash">核准用:${esc(i.account)}:${i.n} sha256 ${i.hash}</p></section>`;
 }).join('\n');
 const html = `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>草稿總覽 ${date}</title>

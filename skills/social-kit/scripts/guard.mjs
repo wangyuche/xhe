@@ -137,12 +137,14 @@ function checkBash(cmd) {
   if (!isAbsolute(script)) deny('腳本要寫絕對路徑');
   const s = realish(script);
   const S = (name) => realish(join(KIT, 'scripts', name));
-  const args = rest.slice(1);
+  // --out=/x 這類寫法:把 = 後面的值也當參數檢查
+  const args = rest.slice(1).flatMap((a) => (/^--?[\w-]+=/.test(a) ? [a.split('=')[0], a.slice(a.indexOf('=') + 1)] : [a]));
   const absArgs = args.filter((a) => isAbsolute(a));
   // 相對路徑參數:含 .. 或指到實際存在的檔案 / 目錄都不行(一律寫絕對路徑,才能檢查是否在本帳號內)
   for (const a of args) {
     if (isAbsolute(a) || a.startsWith('-') || a === locked || /^\d{8}$/.test(a)) continue;
-    if (/(^|\/)\.\.(\/|$)/.test(a) || a.startsWith('./') || a === '.' || existsSync(resolve(input.cwd || process.cwd(), a))) deny(`參數要寫絕對路徑(不接受相對路徑):${a}`);
+    // 像路徑的(含 /、有副檔名、~ 開頭、.. / .)或實際存在的都要寫絕對路徑;新檔名用相對路徑會寫到帳號外
+    if (/(^|\/)\.\.(\/|$)/.test(a) || a.startsWith('./') || a === '.' || a.startsWith('~') || (a.includes('/') && !/^https?:\/\//.test(a)) || /\.[A-Za-z][A-Za-z0-9]{0,4}$/.test(a) || existsSync(resolve(input.cwd || process.cwd(), a))) deny(`參數要寫絕對路徑(不接受相對路徑):${a}`);
   }
 
   if (s === S('profile.mjs')) {

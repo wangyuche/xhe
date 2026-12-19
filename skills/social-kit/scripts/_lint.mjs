@@ -48,7 +48,12 @@ export function lintDraft(dir, ctx) {
   if (countChars(text) > L.text) errors.push(`字數 ${countChars(text)} 超過 ${mod.label} 上限 ${L.text}`);
   const ht = hashtags(text);
   if (ht > Math.min(account.hashtags_max ?? 30, L.hashtags)) errors.push(`hashtag ${ht} 個,超過上限 ${Math.min(account.hashtags_max ?? 30, L.hashtags)}`);
-  if (post.platform === 'threads' && links(text) + (post.link ? 1 : 0) > L.links) errors.push(`Threads 連結超過 ${L.links} 個`);
+  if (post.platform === 'threads' && links(text) > L.links) errors.push(`Threads 連結超過 ${L.links} 個`);
+  // link 欄位只有 FB 文字貼文會送出(連結預覽):其他平台會被丟掉;FB 也要寫在內文,使用者核准時才看得到
+  if (post.link != null && post.link !== '') {
+    if (post.platform !== 'fb' || (post.media || []).length) errors.push('link 欄位只用在 FB 無媒體的貼文;其他情況把連結寫在內文');
+    else if (!/^https:\/\/\S+$/.test(String(post.link)) || !text.includes(String(post.link))) errors.push('FB 的 link 要是 https 網址,且要出現在內文');
+  }
   for (const w of bannedWords(persona)) if (text.includes(w)) errors.push(`含禁用詞「${w}」`);
   if (typeof post.ai_generated !== 'boolean') errors.push('ai_generated 必填(true / false)');
   // 實況影片(codex-gameplay)畫面是真實錄影,只有配音是 AI:標「AI 合成語音」即可,不要求 persona 的(圖片)AI 標示語
