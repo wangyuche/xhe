@@ -194,6 +194,8 @@ export function checkCode(txt, roots) {
   if (/\b(?:os\.symlink|os\.link|symlink_to|symlinkSync|linkSync|os\.system|os\.popen|subprocess\.\w+\([^)]*\b(?:curl|wget|ssh|nc|ln|open)\b|child_process)/.test(txt)) return '外部指令或建立連結';
   // 動態執行(內容無法事先檢查):exec / eval / compile / runpy / importlib / __import__ / new Function / vm
   if (/(?<![\w.])(?:exec|eval|compile|__import__)\s*\(|\brunpy\b|\bimportlib\b|\bnew\s+Function\b|\bvm\.run|\bvm\.Script\b/.test(txt)) return '動態執行程式碼';
+  // 用根目錄字串 / os.sep 組路徑、切換目錄、往上層走:都可能離開工作目錄
+  if (/(['"])\/\1\s*[+,)]|\bos\.sep\b|\bos\.chdir\b|\bprocess\.chdir\b|\bcwd\(\)\s*\.parents?\b|\bdirname\(\s*(?:os\.getcwd|process\.cwd|os\.path\.dirname|path\.dirname)|\bPath\(\s*['"]\/['"]\s*\)|\bos\.path\.join\(\s*['"]\/['"]|\bpath\.(?:join|resolve)\(\s*['"]\/['"]/.test(txt)) return '工作目錄外的路徑(組出根目錄或上層路徑)';
   if (/\bexpanduser\b|\bPath\.home\b|\bos\.environ\b|\bgetenv\(|\bprocess\.env\b|\bhomedir\(/.test(txt)) return '工作目錄外的路徑(家目錄 / 環境變數)';
   return checkPaths(txt, '', roots);
 }
@@ -222,7 +224,12 @@ function checkShell(sh, c, roots) {
     const base = (w[0] || '').split('/').pop();
     if (NET_CMD.test(base) || NET_SUB.test(seg)) return `網路存取:${c}`;
     if (LINK_CMD.test(base)) return `執行文字檔或建立連結:${c}`;
-    if (ESCAPE_CMD.test(base) || (base === 'cd' && w[1] === '-')) return `工作目錄外的路徑:${c}`;
+    if (ESCAPE_CMD.test(base)) return `工作目錄外的路徑:${c}`;
+    // cd / pushd:解析目標,沒給(回家目錄)、空字串、~、- 開頭或解析後不在工作目錄內都不行
+    if (base === 'cd' || base === 'pushd' || base === 'chdir') {
+      const tgt = w.slice(1).find((x) => !/^-[LPe@]+$/.test(x));
+      if (tgt === undefined || tgt === '' || /^[~-]/.test(tgt) || !inside(resolve(roots[0] ?? '.', tgt), roots)) return `工作目錄外的路徑(cd ${tgt ?? ''}):${c}`;
+    }
     // 用 echo / printf 等寫 shell 腳本(內容無法逐行檢查):heredoc 以外一律不行
     if (!/<</.test(seg) && /(?:>|\btee\s+(?:-a\s+)?)\s*\S+\.(?:sh|bash|zsh|command)\b/.test(seg)) return `用 shell 寫 shell 腳本:${c}`;
     if (base === 'find') { const ex = w.findIndex((x) => /^-(?:exec|execdir|ok|okdir)$/.test(x)); if (ex >= 0) { const b = (w[ex + 1] || '').split('/').pop(); if (NET_CMD.test(b) || LINK_CMD.test(b) || ESCAPE_CMD.test(b) || INTERP_RE.test(b)) return `執行文字檔或建立連結:${c}`; } }
