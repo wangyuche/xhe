@@ -352,6 +352,7 @@ try {
   no('cat ~/Library 底下的檔', 'a1', 'Bash', { command: `cat ${join(process.env.HOME, 'Library', 'Preferences', 'x.plist')}` });
   ok('讀 kit 的 SKILL.md', 'a1', 'Read', { file_path: join(KIT, 'SKILL.md') });
   ok('date +%a', 'a1', 'Bash', { command: 'date +%a' });
+  ok('card.mjs 標題含 / 與 .Up', 'a1', 'Bash', { command: `node ${S('card.mjs')} ${join(ws, 'accounts', 'cat', 'drafts', DATE, '1')} --title '12/25 聖誕 Ver.Up' --bg '#112233' --fg '#ffffff'` });
   ok('head -n 5 kit 檔', 'a1', 'Bash', { command: `head -n 5 ${join(KIT, 'SKILL.md')}` });
   no('date -r 讀檔', 'a1', 'Bash', { command: 'date -r /etc/hosts' });
   no('Glob pattern 用 .. 跳到其他帳號', 'a1', 'Glob', { path: join(ws, 'accounts', 'cat'), pattern: '../dog/drafts/**/post.json' });

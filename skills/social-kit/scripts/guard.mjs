@@ -146,7 +146,10 @@ function checkBash(cmd) {
   const args = rest.slice(1).flatMap((a) => (/^--?[\w-]+=/.test(a) ? [a.split('=')[0], a.slice(a.indexOf('=') + 1)] : [a]));
   const absArgs = args.filter((a) => isAbsolute(a));
   // 相對路徑參數:含 .. 或指到實際存在的檔案 / 目錄都不行(一律寫絕對路徑,才能檢查是否在本帳號內)
-  for (const a of args) {
+  // 文字參數(標題、提示詞、顏色…)不是路徑:不套相對路徑規則
+  const TEXT_FLAGS = new Set(['--title', '--sub', '--set', '--name', '--seeds', '--seed', '--text', '--prompt', '--bg', '--fg', '--note', '--size', '--width', '--height', '--lang']);
+  for (const [k, a] of args.entries()) {
+    if (TEXT_FLAGS.has(args[k - 1])) continue;
     if (isAbsolute(a) || a.startsWith('-') || a === locked || /^\d{8}$/.test(a)) continue;
     // 像路徑的(含 /、有副檔名、~ 開頭、.. / .)或實際存在的都要寫絕對路徑;新檔名用相對路徑會寫到帳號外
     if (/(^|\/)\.\.(\/|$)/.test(a) || a.startsWith('./') || a === '.' || a.startsWith('~') || (a.includes('/') && !/^https?:\/\//.test(a)) || /\.[A-Za-z][A-Za-z0-9]{0,4}$/.test(a) || existsSync(resolve(input.cwd || process.cwd(), a))) deny(`參數要寫絕對路徑(不接受相對路徑):${a}`);

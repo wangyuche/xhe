@@ -171,7 +171,7 @@ export class GraphError extends Error {
 }
 
 /** 呼叫 Graph API。form:FormData(檔案上傳);token 只放在 query / body,錯誤訊息會遮蔽。 */
-export async function graph(cfg, platform, method, path, params = {}, token, form) {
+export async function graph(cfg, platform, method, path, params = {}, token, form, { timeoutMs } = {}) {
   const url = new URL(graphBase(platform, cfg) + (path.startsWith('/') ? path : `/${path}`));
   const body = method === 'GET' ? undefined : (form || new URLSearchParams());
   for (const [k, v] of Object.entries(params)) {
@@ -181,7 +181,7 @@ export async function graph(cfg, platform, method, path, params = {}, token, for
   if (token) { if (method === 'GET') url.searchParams.set('access_token', token); else body.append('access_token', token); }
   let res;
   try {
-    res = await fetch(url, { method, body, signal: AbortSignal.timeout(Number(process.env.SK_HTTP_TIMEOUT_MS || 60000)) });
+    res = await fetch(url, { method, body, signal: AbortSignal.timeout(timeoutMs ?? Number(process.env.SK_HTTP_TIMEOUT_MS || 60000)) });
   } catch (e) {
     const err = new Error(`連線失敗:${redact(String(e.cause?.code || e.message))}`); err.network = true; throw err;
   }

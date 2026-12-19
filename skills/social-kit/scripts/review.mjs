@@ -46,10 +46,10 @@ function thumb(dir, m) {
       const sz = imageSize(abs);
       if (r.status === 0 && existsSync(t)) return `<img alt="" src="data:image/jpeg;base64,${readFileSync(t).toString('base64')}"><small>${sz?.width}×${sz?.height}</small>`;
     } finally { rmSync(tmp, { recursive: true, force: true }); }
-    return `<small>${m.path}(縮圖失敗)</small>`;
+    return `<small>${esc(m.path)}(縮圖失敗)</small>`;
   }
   const v = videoInfo(abs);
-  return `<small>影片 ${m.path}:${v ? `${v.width}×${v.height}、${v.duration.toFixed(1)} 秒` : '讀不到'}</small>`;
+  return `<small>影片 ${esc(m.path)}:${v ? `${v.width}×${v.height}、${v.duration.toFixed(1)} 秒` : '讀不到'}</small>`;
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
