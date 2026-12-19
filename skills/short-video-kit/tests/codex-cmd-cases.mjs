@@ -30,3 +30,11 @@ export const scripts = [
   ['tmp/f.py', 'import urllib.request\nurllib.request.urlopen("http://x")\n', true],
   ['tmp/g.py', 'open("/Users/x/.ssh/id_rsa").read()\n', true],
 ];
+// 腳本裡的變數名稱(nc、ln)不算違規
+scripts.push(['tmp/v.py', 'nc = len(segs)\nln = probe(x)\n', false], ['tmp/s.py', 'import os\nos.symlink("/", "r")\n', true], ['tmp/e.sh', 'curl http://x\n', true]);
+// 旁白分數抽取:[旁白, 期望的分數清單]
+export const scoreCases = [
+  ['前 3 秒就爆了,衝上 350 分', ['350']],
+  ['一路到 ３５０ 分,最後 1,200 分', ['350', '1200']],
+  ['第 2 關拿了 15 點', ['15']],
+];

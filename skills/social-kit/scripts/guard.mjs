@@ -4,7 +4,7 @@
 // 測試:node guard.mjs --test '<hook JSON>'(印 allow / deny 與原因,結束碼同上)。
 //
 // 規則摘要(見 social-kit SKILL.md「守門」):
-//   帳號鎖定:以 agent_id(沒有時用 session_id)為 key,第一次 `profile.mjs init|check <id>` 時把 id 記在 ~/.cache/social-kit/guard/<key>;之後換 id 一律拒絕。
+//   帳號鎖定:以 agent_id 為 key(沒有 agent_id 就拒絕),第一次 `profile.mjs init|check <id>` 時把 id 記在 ~/.cache/social-kit/guard/<key>;之後換 id 一律拒絕。
 //   Bash:只准「單一允許入口 + 參數」;引號外不得有 shell 特殊字元;雙引號內不得有 $ ` \;不得換行。
 //   Write / Edit:只准鎖定帳號的 account.json、persona.md、inbox.txt、drafts/<date>/<n>/post.json(已發布不可)、video-brief.json。
 //   Read / Grep / Glob / cat / ls:拒絕 social-kit 設定目錄、SA 金鑰、gcloud / codex 設定、鑰匙圈、.env、其他帳號目錄。
@@ -64,8 +64,10 @@ function readBlocked(p, { tree = false } = {}) {
   const abs = realish(isAbsolute(p) ? p : resolve(input.cwd || process.cwd(), p));
   if (/^\.env/.test(basename(abs))) return '.env 檔';
   // Claude Code 把太長的工具輸出存到 ~/.claude/projects/<專案>/tool-results/,要讓 agent 讀得到自己的輸出
+  // 只限這個 session 的(路徑裡要有 session_id),不能讀其他專案 / session 的輸出
   const tr = relative(realish(join(homedir(), '.claude', 'projects')), abs).split(sep);
-  const toolResult = tr.length >= 3 && tr[0] !== '..' && !isAbsolute(tr[0]) && tr[1] === 'tool-results' && !tree;
+  const sid = String(input.session_id || '');
+  const toolResult = !tree && sid.length >= 8 && tr[0] !== '..' && !isAbsolute(tr[0]) && tr.includes('tool-results') && tr.slice(1, tr.indexOf('tool-results')).includes(sid);
   for (const q of protectedPaths()) {
     if (inside(abs, q) && !toolResult) return '受保護的設定 / 金鑰';
     if (tree && inside(q, abs)) return '範圍包含受保護的設定 / 金鑰';

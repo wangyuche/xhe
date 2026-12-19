@@ -71,7 +71,10 @@ function gcs() {
 
 if (arg === 'gcs-ls') {
   const st = new Storage(cfg);
-  try { const l = st.list(); out({ leftover: l.length, objects: l }); process.exit(l.length ? 1 : 0); } catch (e) { out({ error: redact(e.message) }); process.exit(1); } finally { st.close(); }
+  // 不在 try 裡 process.exit(finally 才會刪掉 gcloud 暫存設定)
+  let code = 1;
+  try { const l = st.list(); out({ leftover: l.length, objects: l }); code = l.length ? 1 : 0; } catch (e) { out({ error: redact(e.message) }); } finally { st.close(); }
+  process.exit(code);
 } else if (arg === 'all') {
   const ids = listDirs(join(ws, 'accounts')).filter((x) => ID_RE.test(x)).sort();
   if (!ids.length) add('帳號', 'warn', '還沒有任何社群');

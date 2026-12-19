@@ -141,6 +141,7 @@ export const allowedRange = (tg) => /預設/.test(tg.source) ? { lo: 0, hi: 60.0
 
 // ---------- 事件白名單 ----------
 const NET_RE = /\b(curl|wget|aria2c|ncat|netcat|telnet|ssh|scp|sftp|rsync|ftp|yt-dlp|youtube-dl|huggingface-cli|brew|apt-get|apt|gem\s+install|cargo\s+(?:install|add)|go\s+(?:get|install)|git\s+(?:clone|fetch|pull|push|ls-remote|submodule)|npm\s+(?:i|install|add|ci)|npx|pnpm|yarn|bun\s+(?:add|install|x)|pip3?\s+(?:install|download)|python3?\s+-m\s+(?:pip|http\.server|urllib)|uv\s+(?:pip|add|tool|run)|conda\s+install|nc)\b|\b(?:https?|ftp|wss?|rtmp|rtsp):\/\/|\burllib\b|\brequests\.(?:get|post|put|Session)|\bhttp\.client\b|\bsocket\.|\bfetch\(/i;
+const NET_LIB = /\b(?:https?|ftp|wss?|rtmp|rtsp):\/\/|\burllib\b|\brequests\.(?:get|post|put|head|Session)|\bhttp\.client\b|\bsocket\.|\bfetch\(|\b(?:node:)?(?:https?|net|dgram|tls)['"]\)|\baiohttp\b|\bhttpx\b|\bftplib\b|\bsmtplib\b/i;
 const SYS_PREFIX = ['/bin/', '/usr/bin/', '/usr/sbin/', '/sbin/', '/usr/local/bin/', '/usr/local/Cellar/', '/usr/local/opt/', '/opt/homebrew/bin/', '/opt/homebrew/opt/', '/opt/homebrew/Cellar/', '/usr/lib/', '/System/Library/Fonts/', '/Library/Fonts/', '/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin'];
 // Codex 回報的指令常包成 `/bin/zsh -lc '…'`:拆開並照 shell 規則去掉引號,才能正確辨認 heredoc 與檔案內容
 export function unwrapShell(c) {
@@ -164,6 +165,10 @@ export function checkCommand(cmd, roots) {
   const TX = '[^\\s;&|<>]+\\.(?:md|txt|json|srt|csv)\\b', INTERP = '(?:(?:ba|z|da|k)?sh|python3?(?:\\.\\d+)?|node|perl|ruby|osascript|php|lua|tclsh)';
   if (new RegExp(`\\b${INTERP}\\b[^;&|\\n]*<\\s*${TX}|${TX}[^;\\n]*\\|\\s*(?:\\S*\\/)?${INTERP}\\b|\\b(?:eval|exec)\\b|\\b(?:ln|link)\\b|\\bsymlink\\b`, 'i').test(cs)) return `執行文字檔或建立連結:${c}`;
   if (/\b(?:ba|z|da)?sh\s+[^\s;&|]+\.(?:md|txt|json|srt|csv)\b|(?:^|[\s;&|(])(?:source|\.)\s+[^\s;&|]+|\bpython3?\s+[^\s;&|-][^\s;&|]*\.(?:md|txt|json|srt|csv)\b/i.test(cs)) return `執行文字檔:${c}`;
+  return checkPaths(cs, c, roots);
+}
+// 工作目錄外的路徑(~、$HOME、..、絕對路徑);指令與腳本內容共用
+function checkPaths(cs, c, roots) {
   if (/(^|[\s'"=(:;&|<>])~(\/|[\s'";]|$)|\$\{?(HOME|TMPDIR)\b|(^|[\s'"=/(:])\.\.(\/|[\s'";]|$)/.test(cs)) return `工作目錄外的路徑:${c}`;
   for (const m of cs.matchAll(/(?:^|[\s'"=(:;&|<>,\[])(\/[^\s'";|&<>()\],]*)/g)) {
     const pth = m[1];
@@ -185,7 +190,10 @@ export function scanScripts(ws, roots) {
       if (e.isDirectory()) { if (depth < 3) { const v = walk(f, depth + 1); if (v) return v; } continue; }
       if (!SCRIPT_EXT.test(e.name) || /^(INSTRUCTIONS\.md)$/.test(e.name)) continue;
       let txt; try { const st = statSync(f); if (st.size > 512 * 1024) continue; txt = readFileSync(f, 'utf8'); } catch { continue; }
-      const v = /\.(txt|md|json)$/i.test(e.name) ? (NET_RE.test(txt.replace(/https?:\/\/\S+/g, '')) && /\b(import|require|curl|wget|urllib|socket)\b/.test(txt) ? `網路存取(檔案內容)` : null) : checkCommand(txt, roots);
+      // shell 腳本逐行當指令檢查;其他語言只看網路函式庫、外部指令、連結與路徑(變數名稱像 nc、ln 不算)
+      const v = /\.(txt|md|json)$/i.test(e.name) ? (NET_LIB.test(txt.replace(/https?:\/\/\S+/g, '')) ? '網路存取(檔案內容)' : null)
+        : /\.(sh|bash|zsh)$/i.test(e.name) ? txt.split('\n').map((l) => checkCommand(l, roots)).find(Boolean) ?? null
+        : NET_LIB.test(txt) ? '網路存取' : /\b(?:os\.symlink|os\.link|Path\([^)]*\)\.symlink_to|symlinkSync|os\.system|subprocess\.[\w]+\([^)]*\b(?:curl|wget|ssh|nc|ln)\b)/.test(txt) ? '外部指令或建立連結' : checkPaths(txt, '', roots);
       if (v) return `${relative(ws, f)}:${v.split(':')[0]}`;
     }
     return null; };
@@ -266,7 +274,10 @@ ${st.instructions.text}
 
 // ---------- 第一段產出驗證 ----------
 const norm = (s) => String(s ?? '').replace(/[\s\p{P}\p{S}]/gu, '');
-const digits = (s) => String(s ?? '').replace(/[,，\s]/g, '').match(/\d+(?:\.\d+)?/g) ?? [];
+const toAscii = (s) => String(s ?? '').replace(/[０-９．]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xFEE0));
+const digits = (s) => toAscii(s).replace(/[,，\s]/g, '').match(/\d+(?:\.\d+)?/g) ?? [];
+// 旁白裡像分數的數字:後面接 分 / 點 / 萬 / 千 / k,或三位數以上(「前 3 秒」這類不算)
+export const scoreNums = (s) => { const t = toAscii(s).replace(/(\d)[,，](?=\d{3})/g, '$1'); return [...t.matchAll(/(\d+(?:\.\d+)?)\s*(分|點|萬|千|[kK])|(\d{3,}(?:\.\d+)?)/g)].map((m) => m[1] ?? m[3]); };
 export function validatePlan(ws, recDuration) {
   const errs = [];
   const nf = join(ws, 'narration.txt'), pf = join(ws, 'edit-plan.json');
@@ -300,8 +311,9 @@ export function validatePlan(ws, recDuration) {
   // 旁白裡的阿拉伯數字都要有可核對的分數時間點
   if (!errs.length) {
     const known = new Set([...(scores ?? []).flatMap(s => digits(s.value)), ...digits(rs.score)]);
-    const missing = [...new Set(digits(narration))].filter(d => !known.has(d));
-    if (missing.length) errs.push(`旁白提到的數字 ${missing.join('、')} 沒有對應的 scores 時間點(不能核對,可能是捏造)`);
+    const missing = [...new Set(scoreNums(narration))].filter(d => !known.has(d));
+    if (missing.length) errs.push(`旁白提到的分數 ${missing.join('、')} 沒有對應的 scores 時間點(不能核對,可能是捏造)`);
+    if (/[零〇一二三四五六七八九十百千萬兩]+\s*分/.test(narration.replace(/(?:幾|部|十足|百分之|萬分|十分|一分鐘|分鐘|分享|分析|分開|分數)/g, ''))) errs.push('旁白的分數要用阿拉伯數字寫(中文數字無法核對)');
   }
   if (errs.length) return { ok: false, errors: errs };
   const used = segs.reduce((a, s) => a + (s.out - s.in), 0);

@@ -337,7 +337,10 @@ try {
   { const rr = spawnSync(process.execPath, [S('guard.mjs'), '--test', JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' } })], { env, encoding: 'utf8' });
     t('擋下:沒有 agent_id(不退回 session_id)', rr.status === 2, rr.stdout + rr.stderr); }
   no('ps eww(會印出環境變數)', 'a1', 'Bash', { command: 'ps eww' });
-  ok('讀 Claude Code 存的長工具輸出', 'a1', 'Read', { file_path: join(process.env.HOME, '.claude', 'projects', 'p', 'tool-results', 'x.txt') });
+  { const G3 = (ti, sid) => spawnSync(process.execPath, [S('guard.mjs'), '--test', JSON.stringify({ agent_id: 'a1', session_id: sid, tool_name: 'Read', tool_input: ti, cwd: root })], { env, encoding: 'utf8' });
+    const sid = 'sess-12345678';
+    t('讀這個 session 存的長工具輸出 → 允許', G3({ file_path: join(process.env.HOME, '.claude', 'projects', 'p', sid, 'tool-results', 'x.txt') }, sid).status === 0);
+    t('讀別的 session 的工具輸出 → 擋下', G3({ file_path: join(process.env.HOME, '.claude', 'projects', 'p', 'other-session', 'tool-results', 'x.txt') }, sid).status === 2); }
   no('讀 ~/.claude 其他檔', 'a1', 'Read', { file_path: join(process.env.HOME, '.claude', 'projects', 'p', 'session.jsonl') });
   { const G2 = join(process.env.HOME, '.claude', 'skills', 'game-art-kit', 'scripts', 'sprite.mjs');
     if (existsSync(G2)) no('sprite.mjs 用相對路徑碰其他帳號', 'a1', 'Bash', { command: `node ${G2} check ${join(ws, 'accounts', 'cat', 'drafts', DATE, '2', 'media', '1.jpg')} ../../dog/drafts/${DATE}/1/media/1.jpg` }); }

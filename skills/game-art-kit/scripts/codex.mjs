@@ -78,7 +78,7 @@ function spawnCodex({ argv, input, timeoutSec, onAbort, onEvent, work, last }) {
     const unhook = () => { process.removeListener('SIGTERM', onSig); process.removeListener('SIGINT', onSig); process.removeListener('SIGHUP', onSig); };
     process.once('SIGTERM', onSig); process.once('SIGINT', onSig); process.once('SIGHUP', onSig);
     let killer = null;
-    const hardKill = () => { killGroup(); killer = setTimeout(() => { try { process.kill(-p.pid, 'SIGKILL'); } catch { /* */ } }, 5000); killer.unref(); };
+    const hardKill = () => { if (killer) return; clearTimeout(timer); killGroup(); killer = setTimeout(() => { try { process.kill(-p.pid, 'SIGKILL'); } catch { /* */ } }, 5000); killer.unref(); };
     p.stdout.setEncoding('utf8'); // 中文字跨 chunk 不會被切壞
     p.stderr.setEncoding('utf8');
     p.stdout.on('data', (d) => {

@@ -40,10 +40,14 @@ function takeLock() {
 if (!takeLock()) { out({ date, account: id, status: 'busy', message: '發布進行中(另一個發布程序持有鎖),這次略過' }); process.exit(4); }
 const release = () => { try { if (readFileSync(lockPath, 'utf8').trim() === String(process.pid)) rmSync(lockPath, { force: true }); } catch { /* 已不存在 */ } };
 process.on('exit', release);
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { release(); process.exit(130); });
+// 中斷時:刪掉這次上傳還沒刪的物件、清 gcloud 暫存設定,再放鎖
+const pending = new Set();
+let storageRef = null;
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { try { for (const o of pending) { try { storageRef?.remove(o); } catch { /* lifecycle 1 天會刪 */ } } storageRef?.close(); } finally { release(); process.exit(130); } });
 
 const results = [];
 const storage = new Storage(cfg);
+storageRef = storage;
 try {
   const ap = join(ws, 'approvals', `${date}.json`);
   if (!existsSync(ap)) { out({ date, account: id, results: [], message: '沒有核准檔' }); process.exit(3); }
@@ -84,7 +88,7 @@ try {
       const uploaded = [];
       try {
         const media = (post.media || []).map((m) => ({ ...m, path: mediaAbs(dir, m) }));
-        if (mod.needsPublicUrl) for (const m of media) { const u = storage.upload(m.path); uploaded.push(u.object); m.url = u.url; }
+        if (mod.needsPublicUrl) for (const m of media) { const u = storage.upload(m.path); uploaded.push(u.object); pending.add(u.object); m.url = u.url; }
         const res = await mod.publish(ctx, post, media);
         const rec = { platform: post.platform, id: res.id, permalink: res.permalink, publishedAt: new Date().toISOString(), sha256: h, attempt };
         writeJSON(join(dir, 'published.json'), rec);
@@ -101,7 +105,7 @@ try {
           writeJSON(join(dir, 'publish-unknown.json'), { at: new Date().toISOString(), sha256: h, error: redact(e.message) });
         }
       } finally {
-        for (const o of uploaded) { try { storage.remove(o); } catch (e) { r.cleanupError = redact(e.message); } }
+        for (const o of uploaded) { try { storage.remove(o); pending.delete(o); } catch (e) { r.cleanupError = redact(e.message); } }
       }
       if (!lastErr || r.status === 'unknown') break;
       ctx.phase = 'prepare';
