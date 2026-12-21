@@ -10,7 +10,9 @@
                 後低 b 價格更低、D 沒有創低(D[b] > D[a]),且 D[b] < 30。
                 背離確認後保留到跌破背離低點才失效,不受 --days 限制,最多往回 --keep-days 個交易日(Gg 2026-11-27 3A);
                 回看範圍開始前就被跌破的舊背離當作沒有,繼續往回找更早、仍有效的背離
- ③ 黃金交叉  : 背離低點 b(含)之後,K 由下往上穿越 D,交叉那根 D < 50(Gg 2026-11-27 1C 維持)
+                沒有仍有效的一般背離時,改看破底翻背離(Gg 2026-12-16,見 _pdf_divergence)
+ ③ 黃金交叉  : 背離低點 b(含)之後,K 由下往上穿越 D,交叉那根 D < 50(Gg 2026-11-27 1C 維持);
+                破底翻背離從跌破那根(含)起找(Gg 2026-12-16 確認)
  ④ 突破 20MA : 黃金交叉之後,看「當下這根」收盤是否在 MA20 上方(跌回就不算)
  ⑤ 突破下降壓力線: 黃金交叉之後,當下這根收盤站上任一條就算(Gg 2026-11-27 2D):
                 高點連線 = 背離低點 b 之前,最近兩個「後高 < 前高」的確認波段高點連線;
@@ -120,6 +122,63 @@ class Series:
 
     def t(self, i): return tstr(self.bars[i])[5:].replace("-", "/")
 
+    def _pdf_divergence(self):
+        """破底翻背離(Gg 2026-12-16「1B 2A」+ 破底翻 A):先認出破底翻,再看 KD 是否背離。
+        鈍化區 = 連續 D<20 的一段;前低 a = 跌破那根之前、這段裡 D 值最低那根(鈍化區常延續到新低,
+        新低那根的 D 可能更低,所以只看跌破之前的部分);
+        跌破 = a 之後第一根低點 < L[a] 的 K 棒 br;破底翻 = br(含)之後第一根紅 K r(收 > 開),不必站回前低;
+        背離 = L[r] < L[a] 且 D[r] > D[a] 且 D[r] < 30。
+        失效 = r 之後任何一根跌破這次破底的最低點(br～r 的最低價)。從最新的鈍化區往回找,最多到 --keep-days。"""
+        L, D, O, C, last = self.L, self.D, self.O, self.C, self.last
+        # 跨 --keep-days 起點(k0)的鈍化區往回接到它真正的開頭,但最多再往回 --keep-days 個交易日(不無限往回);
+        # 前低 a 可以在 k0 之前,但跌破 br 一定要在 k0 之後(破底這件事要在保留範圍內)
+        xd = sorted({b["date"][:10] for b in self.bars[:self.k0]})[-max(days, keep_days):]
+        lim = next((j for j, b in enumerate(self.bars) if xd and b["date"][:10] >= xd[0]), self.k0)
+        i = lim                                                    # 從往回延伸的起點開始找鈍化區(跌破要在 k0 之後,見下)
+        runs = []
+        while i <= last:
+            if D[i] < 20:
+                j = i
+                while j + 1 <= last and D[j+1] < 20: j += 1
+                runs.append((i, j)); i = j + 1
+            else:
+                i += 1
+        allc = []                                                  # 所有鈍化區、所有下跌腳的破底翻(時間順序)
+        for s, e in runs:
+            # 一段鈍化區裡可能跌破好幾次:每一段「下跌腳」= 前低 a 被跌破(br)→ 第一根紅 K(r);
+            # a 只從這一腳跌破之前的鈍化區 K 棒選(跌破那根與 br～r 之間的 K 棒不能當前低),
+            # 下一腳從紅 K r(含)起重新選前低(r 是止跌那根,它的低點是正常的前低候選)
+            cands, g = [], s                                       # g = 這一腳可選前低的起點
+            while g <= e:
+                a, br = g, None
+                for k in range(g+1, min(e+1, last)+1):            # 跌破要在鈍化區內或結束後下一根,
+                                                                   # 鈍化區結束很久後再跌破不算「破底」
+                    if (D[k-1], -(k-1)) < (D[a], -a):              # D 最低;同值取較晚那根
+                        a = k - 1
+                    if L[k] < L[a]:
+                        br = k; break
+                if br is None: break                               # 這段之後沒有再跌破
+                # 紅 K 要在 D 離開低檔(D>=30)之前出現;D 已經回升過 30 才出現的紅 K 不算這次破底翻
+                r = None
+                for k in range(br, last+1):
+                    if C[k] > O[k]: r = k; break
+                    if D[k] >= 30: r = -1; break
+                cands.append((a, br, r))
+                if r == -1: break
+                if r is None: break                                # 已破底、還沒出現紅 K
+                g = r                                              # br > 上一個 r,所以 g 一定往後走
+            for a, br, r in cands:
+                if br >= self.k0 and r is not None and r >= 0 and L[r] < L[a] and D[r] > D[a] and D[r] < 30:
+                    lo = min(range(br, r+1), key=lambda k: L[k])
+                    allc.append({"a": a, "i": r, "confirm": r, "kept": a < self.w0, "kind": "破底翻", "br": br, "lo": lo})
+        self.pdf_all = allc                                        # ③ 起點注入用(不受之後行情影響)
+        # 跟一般背離一樣:成立後保留到跌破這次破底的最低點才失效(Gg 2026-11-27 3A 同一原則);
+        # 較新的破底還沒跌破這個低點(還沒紅 K 或不背離)時,不影響已成立的破底翻。最新且仍有效的優先
+        for c in reversed(allc):
+            if not any(L[k] < L[c["lo"]] for k in range(c["i"]+1, last+1)):
+                return c
+        return None
+
     def run(self):
         """回傳 {stage, steps:{1..5: dict|None}}"""
         L, D, K, C, MA, H = self.L, self.D, self.K, self.C, self.MA, self.H
@@ -141,6 +200,25 @@ class Series:
                     div = {"a": a, "i": b, "confirm": b + W, "kept": a < w0}; break
                 if broken is None and brk >= w0:   # 最新一組「在回看範圍內」被跌破的,用來報失效或附註
                     broken = {"a": a, "b": b, "i": brk, "low": min(L[b+1:last+1])}
+        # 破底翻背離(Gg 2026-12-16):沒有仍有效的一般背離時用它。
+        # 一般背離的後低 b 就是這次破底的低點(br～r 之間)時,一般背離照用(舊結果不變),
+        # 但破底翻比 b 被確認(右邊 3 根走完)更早出現,③ 交叉沿用破底翻從 br 起找,
+        # 不會因為低點晚一點被確認、交叉起點往後挪而 STAGE 倒退
+        pdf = self._pdf_divergence()
+        if div and pdf and div["a"] <= pdf["i"] < div["i"]:
+            # 一般背離的後低在破底翻紅 K 之後才出現(還沒跌破破底低點):破底翻已先成立,維持破底翻,
+            # 不因為之後才確認的一般背離讓 ③ 起點往後挪、STAGE 倒退
+            div = pdf
+        elif div:
+            # 用成立過、且還沒被跌破的破底翻找(不依賴當下最新那個),前低 a 要在跌破之前,交叉才不會早於前低
+            m = next((c for c in reversed(self.pdf_all) if div["a"] < c["br"] <= div["i"] <= c["i"] < div["confirm"]
+                      and not any(L[k] < L[c["lo"]] for k in range(c["i"]+1, last+1))), None)
+            if m: div["br"] = m["br"]
+        elif pdf:
+            div = pdf
+            if broken and pdf["br"] > broken["b"]:
+                self.pdf_replaced = broken      # 附註:原背離已跌破,改用(較晚的)破底翻背離
+                broken = None                   # 破底翻較早時,broken 走下面的 newer_broken 附註
         if div is None and broken:
             self.div_broken = broken            # 找不到仍有效的背離 → 報「失效 ❌」(不管 ① 是否成立)
         elif div and broken:
@@ -153,8 +231,9 @@ class Series:
         # ③ 黃金交叉(背離低點那根本身的交叉也算,Gg 2026-11-18)
         st[3] = None
         if st[2]:
-            b = st[2]["i"]
-            for i in range(b, last+1):
+            # 破底翻背離:從跌破前低那根(含)起找交叉(Gg 2026-12-16 確認 A;當天交叉在紅 K 前一根)
+            b = st[2].get("br", st[2]["i"])
+            for i in range(max(b, 1), last+1):
                 if K[i-1] <= D[i-1] and K[i] > D[i] and D[i] < 50:
                     st[3] = {"i": i}; break
         # ④ 20MA(當下這根)
@@ -171,7 +250,7 @@ class Series:
             # ⑤ 下降壓力線,兩條任一條當下收盤站上就成立(Gg 2026-11-27 2D)
             #   線 A:背離低點之前的最近兩個下降波段高點連線
             #   線 B:下降通道上緣 = 下緣(低點 1 → 背離低點 b)的平行線,通過兩低點之間離下緣最遠的高點
-            b = st[2]["i"]
+            b = st[2].get("lo", st[2]["i"])     # 破底翻用這次破底的最低那根當錨點(不是紅 K)
             hs = [h for h in self.highs if h < b]
             lines = []
             for j in range(len(hs)-1, 0, -1):
@@ -236,15 +315,27 @@ def report(S, r, label):
     if not s1 and not getattr(S, "div_broken", None): out.append("② 底部背離: " + skip)
     elif st[2]:
         a, b = st[2]["a"], st[2]["i"]
-        kept = f";前低已超出回看 {days} 天,未跌破背離低點 {L[b]:,.0f} 所以保留" if st[2].get("kept") else ""
-        out.append(f"② 底部背離: 有 ✅ 前低 {t(a)} {L[a]:,.0f}(D{D[a]:.1f})→ 後低 {t(b)} {L[b]:,.0f}(D{D[b]:.1f}),{t(st[2]['confirm'])} 確認{kept}")
+        if st[2].get("kind") == "破底翻":
+            br, lo = st[2]["br"], st[2]["lo"]
+            kept = f";前低已超出回看 {days} 天,未跌破破底低點 {px(L[lo])} 所以保留" if st[2].get("kept") else ""
+            out.append(f"② 底部背離: 有 ✅(破底翻)前低 {t(a)} {px(L[a])}(D{D[a]:.1f},鈍化區 D 最低)→ {t(br)} 跌破、最低 {t(lo)} {px(L[lo])}"
+                       f" → 破底翻紅 K {t(b)} 低 {px(L[b])}(D{D[b]:.1f}),價更低、D 較高{kept}"
+                       + ("  ⚠️ 紅 K 是還沒走完的最後一根,收盤變黑 K 就不算" if live and b == last else ""))
+            pr = getattr(S, "pdf_replaced", None)
+            if pr:
+                out.append(f"　附註:原背離 {t(pr['a'])} {px(L[pr['a']])} → {t(pr['b'])} {px(L[pr['b']])} 已在 {t(pr['i'])} 跌破失效,改用破底翻背離;跌破 {px(L[lo])} 才失效")
+            else:
+                out.append(f"　附註:跌破破底低點 {px(L[lo])} 才失效")
+        else:
+            kept = f";前低已超出回看 {days} 天,未跌破背離低點 {L[b]:,.0f} 所以保留" if st[2].get("kept") else ""
+            out.append(f"② 底部背離: 有 ✅ 前低 {t(a)} {L[a]:,.0f}(D{D[a]:.1f})→ 後低 {t(b)} {L[b]:,.0f}(D{D[b]:.1f}),{t(st[2]['confirm'])} 確認{kept}")
         nb = getattr(S, "newer_broken", None)
         if nb:
             out.append(f"　附註:較新的背離 {t(nb['a'])} {px(L[nb['a']])} → {t(nb['b'])} {px(L[nb['b']])} 已在 {t(nb['i'])} 跌破失效,改用上面這組仍沒被跌破的背離")
     elif getattr(S, "div_broken", None):
         e = S.div_broken
         out.append(f"② 底部背離: 失效 ❌ {t(e['i'])} 跌破背離低點 {px(L[e['b']])}(原背離 {t(e['a'])} {px(L[e['a']])} → {t(e['b'])} {px(L[e['b']])};之後最低 {px(e['low'])}),要等新低點確認後重新判斷")
-    else: out.append("② 底部背離: 沒有 ❌(需前低 D<20、後低價更低且 D 較高、D<30)")
+    else: out.append("② 底部背離: 沒有 ❌(需前低 D<20、後低價更低且 D 較高、D<30;或破底翻紅 K 比鈍化區 D 最低那根價更低、D 較高)")
     if not st[2]: out.append("③ 黃金交叉 D<50: " + skip)
     elif st[3]: out.append(f"③ 黃金交叉 D<50: 有 ✅ {t(st[3]['i'])} K{K[st[3]['i']]:.1f} 上穿 D{D[st[3]['i']]:.1f}")
     else: out.append(f"③ 黃金交叉 D<50: 沒有 ❌(目前 K{K[last]:.1f} {'>' if K[last] > D[last] else '<'} D{D[last]:.1f})")
@@ -369,7 +460,8 @@ if svg and r30["stage"] >= 2:
     o.append(f'<line x1="{X(a):.1f}" y1="{Y(L[a]):.1f}" x2="{X(b):.1f}" y2="{Y(L[b]):.1f}" stroke="{GRN}" stroke-width="3" stroke-dasharray="8 5"/>')
     o.append(f'<line x1="{X(a):.1f}" y1="{YK(D[a]):.1f}" x2="{X(b):.1f}" y2="{YK(D[b]):.1f}" stroke="{GRN}" stroke-width="3" stroke-dasharray="8 5"/>')
     badge(X(b), Y(L[b]) + 34, 2, GRN)
-    legend.append((2, GRN, f"背離 {t(a)} {L[a]:,.0f}(D{D[a]:.0f}) → {t(b)} {L[b]:,.0f}(D{D[b]:.0f})"))
+    nm2 = "破底翻背離" if st[2].get("kind") == "破底翻" else "背離"
+    legend.append((2, GRN, f"{nm2} {t(a)} {L[a]:,.0f}(D{D[a]:.0f}) → {t(b)} {L[b]:,.0f}(D{D[b]:.0f})"))
     if st[3]:
         i = st[3]["i"]
         o.append(f'<circle cx="{X(i):.1f}" cy="{YK(D[i]):.1f}" r="9" fill="none" stroke="{BLU}" stroke-width="3"/>')

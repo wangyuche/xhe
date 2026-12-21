@@ -56,8 +56,11 @@ o = run(F30, F60, "--asof", "2026-11-10 13:30", "--keep-days", "4")
 check("keep-days 4 超出回看就不算", "STAGE 1/6" in o.split("⑦")[0])
 
 # 5. 不偷看未來:截到 11/06 10:00,11/06 09:00 低點還沒有右邊 3 根,背離不能成立
+#    破底翻也不成立:11/04 的鈍化區 12:30 就結束,11/05 12:00 跌破時 D 已回到 26,不算破底(PR #61 第二輪 review)
 o = run(F30, F60, "--asof", "2026-11-06 10:00")
 check("背離需等右邊 3 根確認", "② 底部背離: 沒有" in o)
+o2 = run(F30, "--asof", "2026-11-06 10:30")
+check("10:30 一般背離確認", "② 底部背離: 有 ✅ 前低 11/04 12:00 41,856(D9.5)→ 後低 11/06 09:00 37,837" in o2 and "STAGE 3/6" in o2)
 
 # 6. 有到 ② 才畫圖,只有 ① 不畫
 svg = os.path.join(TMP, "bs_test.svg")
@@ -154,6 +157,55 @@ try:
           "② 底部背離: 有 ✅ 前低 11/04 12:00 41,856(D9.5)→ 後低 11/06 09:00 37,837(D15.3)" in o and "背離保留自 11/04 12:00" in o)
 finally:
     if os.path.exists(old): os.remove(old)
+
+# 6f. 破底翻背離(Gg 2026-12-16「1B 2A」+ 破底翻 A):12/16 早盤跌破 12/15 鈍化區、09:30 最低 34,848 後 V 轉
+#     前低 = 跌破前的鈍化區 D 最低(12/15 13:00 35,998 D11.7);破底翻 = 跌破後第一根紅 K(10:00 低 35,078 D17.2)
+F30d = os.path.join(HERE, "fixtures", "ix0001_30m_to_20261216.json")
+F60d = os.path.join(HERE, "fixtures", "ix0001_60m_to_20261216.json")
+o = run(F30d, "--asof", "2026-12-16 09:30")
+check("破底翻:還沒出現紅 K → 原背離失效 1/6", "② 底部背離: 失效 ❌ 12/16 09:00" in o and "破底翻" not in o and "STAGE 1/6" in o)
+o = run(F30d, "--asof", "2026-12-16 10:00")
+check("破底翻:第一根紅 K 出現 → 背離成立",
+      "② 底部背離: 有 ✅(破底翻)前低 12/15 13:00 35,997.55(D11.7" in o and "破底翻紅 K 12/16 10:00 低 35,077.99(D17.2)" in o
+      and "附註:原背離 12/11 13:00 36,814.39 → 12/15 10:00 35,980.87 已在 12/16 09:00 跌破失效" in o)
+check("破底翻:交叉從跌破那根(含)起找", "③ 黃金交叉 D<50: 有 ✅ 12/16 09:00" in o and "STAGE 4/6" in o)
+svg4 = os.path.join(TMP, "bs_test4.svg")
+try:
+    o = run(F30d, F60d, "--svg", svg4)
+    check("破底翻:收盤 30 分 K 5/6、60 分 K 也走破底翻 5/6",
+          o.count("(破底翻)") == 2 and "STAGE 5/6\n\n⑦ 60 分 K 確認" in o and o.rstrip().split("\n")[-2] == "STAGE 5/6")
+    check("破底翻:60 分 K 前低取跌破前的 D 最低(不是新低那根)", "【60分K】" in o and "前低 12/15 13:00 35,997.55(D11.5" in o)
+    # 60 分 K 鈍化區 12/14～12/16 內跌破好幾次:每一腳的前低只從跌破前選,止跌紅 K(12/15 13:00)可當下一腳前低
+    o60 = run(F60d, "--asof", "2026-12-16 10:00")
+    # 鈍化區從 --keep-days 起點之前就開始:往回接到真正的開頭,前低仍是 12/15 13:00(PR #61 review)
+    ok = run(F30d, "--days", "1", "--keep-days", "1")
+    check("破底翻:鈍化區跨 keep-days 起點往回接", "前低 12/15 13:00 35,997.55(D11.7" in ok)
+    check("破底翻:鈍化區內多次跌破,逐腳找前低", "② 底部背離: 有 ✅(破底翻)前低 12/15 13:00" in o60 and "跌破、最低 12/16 09:00 34,847.88" in o60)
+    check("破底翻:圖例標「破底翻背離」", os.path.exists(svg4) and "破底翻背離 12/15 13:00" in open(svg4).read())
+finally:
+    if os.path.exists(svg4): os.remove(svg4)
+# 跌破紅 K 低點 35,078、但沒跌破破底低點 34,847.88(還沒出紅 K)→ 破底翻保留(PR #61 第四輪 review)
+keep = os.path.join(TMP, "bs_pdf_keep.json")
+try:
+    d = json.load(open(F30d))
+    for hm, o_, l_, c_ in (("09:00", 36800, 35000, 35050), ("09:30", 35050, 34950, 34960), ("10:00", 34960, 34900, 34910)):
+        d["data"].append({"date": f"2026-12-17T{hm}:00.000+08:00", "open": o_, "high": o_, "low": l_, "close": c_, "volume": 1})
+    json.dump(d, open(keep, "w"))
+    o = run(keep)
+    check("破底翻:沒跌破破底低點就保留", "② 底部背離: 有 ✅(破底翻)前低 12/15 13:00" in o)
+finally:
+    if os.path.exists(keep): os.remove(keep)
+# 破底翻後又跌破這次的最低點 34,847.88 → 失效
+brk = os.path.join(TMP, "bs_pdf_brk.json")
+try:
+    d = json.load(open(F30d))
+    d["data"].append({"date": "2026-12-17T09:00:00.000+08:00", "open": 36000, "high": 36000, "low": 34800,
+                      "close": 34900, "volume": 1})
+    json.dump(d, open(brk, "w"))
+    o = run(brk)
+    check("破底翻:跌破破底低點 → 不算", "破底翻" not in o and "STAGE 1/6" in o)
+finally:
+    if os.path.exists(brk): os.remove(brk)
 
 # 6f. 第二輪 review:保留的背離在回看範圍內被跌破、但回看範圍內 D 沒有 <20 → ① 沒有,② 仍要報「失效」(不是 ⏸)
 o = run(F30c, "--asof", "2026-11-19 09:30", "--days", "1")
